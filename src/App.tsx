@@ -1,0 +1,1943 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { AnimatePresence, MotionConfig, motion } from 'motion/react';
+import type { FeatureCollection, Geometry } from 'geojson';
+import { CHOROPLETH_METRICS } from './data/africaConstants';
+import { popoverZoomVariants } from './utils/motionPresets';
+import {
+  clearLiveDataCache,
+  fetchCountriesMetadata,
+  fetchCountryAiIntelligence,
+  fetchCountryBriefing,
+  fetchCountryDossier,
+  fetchCountryFullIndicators,
+  fetchCountryHumanInterest,
+  fetchCountryLiveFeed,
+  fetchCountryOfficialStats,
+  fetchCountrySectorReport,
+  fetchCountryTrendsSentiment,
+  fetchGlobalWeatherDisruptions,
+  fetchOceanTurmoil,
+  fetchOverviewMetricsBatch,
+  fetchSectorWorkforceProfile,
+  fetchWorldAtlasFeatures,
+  type WorldFeatureProperties,
+} from './services/dataService';
+import type {
+  AfricaSubregion,
+  AtlasBookmark,
+  ChoroplethMetricKey,
+  CountryAiIntelligence,
+  CountryBriefing,
+  CountryDossierData,
+  CountryFullIndicators,
+  CountryHumanInterestData,
+  CountryLiveFeedItem,
+  CountryLiveFeedPayload,
+  CountryMetadata,
+  CountryOfficialStatsPayload,
+  CountryOverviewMetrics,
+  CountrySectorReport,
+  CountryTrendsSentiment,
+  DrawerTab,
+  EncyclopediaSourceId,
+  GlobalWeatherDisruptionsPayload,
+  IndustrySectorId,
+  MapParticleLayers,
+  OceanTurmoilEvent,
+  OceanTurmoilPayload,
+  ProjectionMode,
+  RegionFocus,
+  SectorWorkforceProfile,
+  TimeHorizon,
+  UniversalSearchSuggestion,
+  ViewVisibilityConfig,
+  VisualTheme,
+  WeatherDisruptionEvent,
+} from './types/atlas';
+import {
+  computeChoroplethScale,
+  computeContinentalAverages,
+  computeRegionRank,
+  computeRegionalSummary,
+  formatCompactCurrency,
+  formatCompactNumber,
+  formatPercent,
+  getOverviewMetricPoint,
+  getTopRankedCountries,
+  matchesRegionFocus,
+  pickNextDiscoveryCountry,
+} from './utils/atlasMath';
+import {
+  buildDeepLinkSearchParams,
+  parseDeepLinkSearchParams,
+} from './utils/intelligenceUtils';
+import {
+  MAX_SAVED_BOOKMARKS,
+  buildDefaultBookmarkName,
+  loadBookmarksFromStorage,
+  saveBookmarksToStorage,
+} from './utils/bookmarks';
+import { AtlasMap, type AtlasMapHandle } from './components/AtlasMap';
+import { TopBar } from './components/TopBar';
+import { MapControlsHud } from './components/MapControlsHud';
+import { TradeChannelInspector } from './components/TradeChannelInspector';
+import { ContinentalSummaryBar } from './components/ContinentalSummaryBar';
+import { CountryDrawer } from './components/CountryDrawer';
+import { CompareModal } from './components/CompareModal';
+import { SourcesModal } from './components/SourcesModal';
+import { WeatherDisruptionsPanel } from './components/WeatherDisruptionsPanel';
+import { InAppResearchWindow } from './components/InAppResearchWindow';
+import { MetricFlowPopup } from './components/MetricFlowPopup';
+import { CountryLiveFeedBar } from './components/CountryLiveFeedBar';
+import { buildMergedCountryLiveFeed } from './utils/officialSources';
+import { findNearbyDisruptions } from './utils/weatherDisruptions';
+
+const THEME_STORAGE_KEY = 'terrapulse_visual_theme_v1';
+const REDUCED_TRANSPARENCY_KEY = 'terrapulse_reduced_transparency_v1';
+const AUTO_FLOW_POPUP_KEY = 'lefatshe_auto_flow_popup_v1';
+const VIEW_VISIBILITY_KEY = 'lefatshe_view_visibility_v1';
+const THEME_CYCLE: VisualTheme[] = ['dark', 'light', 'photoreal'];
+
+const DEFAULT_VIEW_VISIBILITY: ViewVisibilityConfig = {
+  oceanContours: true,
+  hazards: true,
+  heatmap: true,
+  countryBorders: true,
+  graticule: true,
+  smallNationPins: true,
+  atmosphereClouds: true,
+  layersPanel: true,
+  rightControls: true,
+  bottomDock: true,
+  countryLiveFeed: true,
+  tradeInspector: true,
+  mapHints: true,
+};
+
+function readInitialTheme(): VisualTheme {
+  try {
+    const saved = localStorage.getItem(THEME_STORAGE_KEY);
+    if (saved === 'dark' || saved === 'light' || saved === 'photoreal') {
+      return saved;
+    }
+  } catch {
+    // Ignore restricted storage contexts
+  }
+  return 'dark';
+}
+
+function readInitialReducedTransparency(): boolean {
+  try {
+    return localStorage.getItem(REDUCED_TRANSPARENCY_KEY) === 'true';
+  } catch {
+    return false;
+  }
+}
+
+function readInitialAutoFlowPopup(): boolean {
+  try {
+    const saved = localStorage.getItem(AUTO_FLOW_POPUP_KEY);
+    if (saved === 'false') return false;
+    return true;
+  } catch {
+    return true;
+  }
+}
+
+function readInitialViewVisibility(): ViewVisibilityConfig {
+  try {
+    const raw = localStorage.getItem(VIEW_VISIBILITY_KEY);
+    if (!raw) return DEFAULT_VIEW_VISIBILITY;
+    const parsed = JSON.parse(raw) as Partial<ViewVisibilityConfig>;
+    return {
+      ...DEFAULT_VIEW_VISIBILITY,
+      ...(typeof parsed === 'object' && parsed !== null ? parsed : {}),
+    };
+  } catch {
+    return DEFAULT_VIEW_VISIBILITY;
+  }
+}
+
+export default function App() {
+  const initialDeepLink = useMemo(
+    () =>
+      typeof window !== 'undefined'
+        ? parseDeepLinkSearchParams(window.location.search)
+        : {},
+    []
+  );
+
+  const pendingDeepLinkCountryRef = useRef<string | null>(initialDeepLink.country ?? null);
+  const atlasMapRef = useRef<AtlasMapHandle>(null);
+  const bookmarkNoticeTimerRef = useRef<number | null>(null);
+  const attemptedAiRef = useRef<Set<string>>(new Set());
+  const attemptedTrendsRef = useRef<Set<string>>(new Set());
+  const attemptedWorkforceRef = useRef<Set<string>>(new Set());
+  const attemptedHumanInterestRef = useRef<Set<string>>(new Set());
+
+  const [worldFeatures, setWorldFeatures] = useState<
+    FeatureCollection<Geometry, WorldFeatureProperties> | null
+  >(null);
+  const [countries, setCountries] = useState<CountryMetadata[]>([]);
+  const [hasLoadedGlobalMeta, setHasLoadedGlobalMeta] = useState(false);
+
+  const [overviewByIso3, setOverviewByIso3] = useState<Record<string, CountryOverviewMetrics>>({});
+  const [indicatorsByIso3, setIndicatorsByIso3] = useState<Record<string, CountryFullIndicators>>(
+    {}
+  );
+  const [loadingIndicatorsIso3, setLoadingIndicatorsIso3] = useState<Record<string, boolean>>({});
+
+  const [dossiersByIso3, setDossiersByIso3] = useState<Record<string, CountryDossierData>>({});
+  const [loadingDossierIso3, setLoadingDossierIso3] = useState<Record<string, boolean>>({});
+
+  // Multi-agency official statistics (WHO GHO, UNSD SDG, IMF WEO) & live bottom Country Feed
+  const [officialStatsByIso3, setOfficialStatsByIso3] = useState<
+    Record<string, CountryOfficialStatsPayload>
+  >({});
+  const [loadingOfficialStatsIso3, setLoadingOfficialStatsIso3] = useState<Record<string, boolean>>(
+    {}
+  );
+  const [liveFeedByIso3, setLiveFeedByIso3] = useState<Record<string, CountryLiveFeedPayload>>({});
+  const [loadingLiveFeedIso3, setLoadingLiveFeedIso3] = useState<Record<string, boolean>>({});
+
+  const [briefingsByIso3, setBriefingsByIso3] = useState<Record<string, CountryBriefing>>({});
+  const [loadingBriefingIso3, setLoadingBriefingIso3] = useState<Record<string, boolean>>({});
+  const [briefingErrorByIso3, setBriefingErrorByIso3] = useState<Record<string, string | null>>({});
+
+  const [sectorReportsByKey, setSectorReportsByKey] = useState<Record<string, CountrySectorReport>>(
+    {}
+  );
+  const [loadingSectorKeys, setLoadingSectorKeys] = useState<Record<string, boolean>>({});
+  const [sectorErrorsByKey, setSectorErrorsByKey] = useState<Record<string, string | null>>({});
+
+  // AI Penetration, Tech/Business Trends & Sentiment, Human Interest, and Sector Workforce state
+  const [aiIntelByIso3, setAiIntelByIso3] = useState<Record<string, CountryAiIntelligence>>({});
+  const [loadingAiIso3, setLoadingAiIso3] = useState<Record<string, boolean>>({});
+  const [aiErrorByIso3, setAiErrorByIso3] = useState<Record<string, string | null>>({});
+
+  const [trendsByKey, setTrendsByKey] = useState<Record<string, CountryTrendsSentiment>>({});
+  const [loadingTrendsKeys, setLoadingTrendsKeys] = useState<Record<string, boolean>>({});
+  const [trendsErrorByKey, setTrendsErrorByKey] = useState<Record<string, string | null>>({});
+
+  const [humanInterestByIso3, setHumanInterestByIso3] = useState<
+    Record<string, CountryHumanInterestData>
+  >({});
+  const [loadingHumanInterestIso3, setLoadingHumanInterestIso3] = useState<
+    Record<string, boolean>
+  >({});
+  const [humanInterestErrorByIso3, setHumanInterestErrorByIso3] = useState<
+    Record<string, string | null>
+  >({});
+
+  const [workforceByKey, setWorkforceByKey] = useState<Record<string, SectorWorkforceProfile>>({});
+  const [loadingWorkforceKeys, setLoadingWorkforceKeys] = useState<Record<string, boolean>>({});
+  const [workforceErrorByKey, setWorkforceErrorByKey] = useState<Record<string, string | null>>(
+    {}
+  );
+
+  const [visualTheme, setVisualTheme] = useState<VisualTheme>(readInitialTheme);
+  const [reducedTransparency, setReducedTransparency] = useState<boolean>(
+    readInitialReducedTransparency
+  );
+  const [photorealOverlayOpacity, setPhotorealOverlayOpacity] = useState(0.28);
+  const [globeAutoSpin, setGlobeAutoSpin] = useState(false);
+
+  const [regionFocus, setRegionFocus] = useState<RegionFocus>(
+    initialDeepLink.region ?? 'africa'
+  );
+  const [subregion, setSubregion] = useState<AfricaSubregion>('All');
+  const [projectionMode, setProjectionMode] = useState<ProjectionMode>(
+    initialDeepLink.projection ?? '2d'
+  );
+  const [activeMetric, setActiveMetric] = useState<ChoroplethMetricKey>(
+    initialDeepLink.metric ?? 'gdp'
+  );
+  const [particleLayers, setParticleLayers] = useState<MapParticleLayers>({
+    shippingLanes: Boolean(initialDeepLink.shipping),
+    airRoutes: Boolean(initialDeepLink.air),
+    railCorridors: Boolean(initialDeepLink.rail),
+    internetCables: Boolean(initialDeepLink.cables),
+  });
+  const [selectedCorridorId, setSelectedCorridorId] = useState<string | null>(null);
+
+  // Unified View Visibility, Shoreward Topo Waves, 24–48h Ocean Turmoil & Weather Disruptions state
+  const [viewVisibility, setViewVisibility] = useState<ViewVisibilityConfig>(
+    readInitialViewVisibility
+  );
+  const showOceanWaves = viewVisibility.oceanContours;
+  const showWeatherDisruptions = viewVisibility.hazards;
+
+  // Saved 2D/3D camera viewpoint & layer bookmarks persisted in localStorage
+  const [bookmarks, setBookmarks] = useState<AtlasBookmark[]>(() => loadBookmarksFromStorage());
+  const [activeBookmarkId, setActiveBookmarkId] = useState<string | null>(null);
+  const [isCapturingBookmark, setIsCapturingBookmark] = useState(false);
+  const [bookmarkNotice, setBookmarkNotice] = useState<string | null>(null);
+
+  const [weatherDisruptionsPayload, setWeatherDisruptionsPayload] =
+    useState<GlobalWeatherDisruptionsPayload | null>(null);
+  const [loadingWeatherDisruptions, setLoadingWeatherDisruptions] = useState(false);
+  const [oceanTurmoilPayload, setOceanTurmoilPayload] = useState<OceanTurmoilPayload | null>(null);
+  const [loadingOceanTurmoil, setLoadingOceanTurmoil] = useState(false);
+  const [weatherPanelOpen, setWeatherPanelOpen] = useState(false);
+  const [selectedDisruptionId, setSelectedDisruptionId] = useState<string | null>(null);
+  const [selectedTurmoilId, setSelectedTurmoilId] = useState<string | null>(null);
+  const [focusCoords, setFocusCoords] = useState<{
+    lon: number;
+    lat: number;
+    seq: number;
+    label?: string;
+  } | null>(null);
+  const [researchWindow, setResearchWindow] = useState<{
+    open: boolean;
+    country: CountryMetadata | null;
+    source: EncyclopediaSourceId;
+  }>({ open: false, country: null, source: 'grokipedia' });
+  const [lastCountrySyncByIso3, setLastCountrySyncByIso3] = useState<Record<string, number>>({});
+
+  const [selectedIso3, setSelectedIso3] = useState<string | null>(null);
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const [autoFlowPopup, setAutoFlowPopup] = useState<boolean>(readInitialAutoFlowPopup);
+  const [flowPopup, setFlowPopup] = useState<{
+    open: boolean;
+    metric: ChoroplethMetricKey;
+  }>({ open: false, metric: initialDeepLink.metric ?? 'gdp' });
+  const [activeDrawerTab, setActiveDrawerTab] = useState<DrawerTab>(
+    initialDeepLink.tab ?? 'overview'
+  );
+  const [activeSectorId, setActiveSectorId] = useState<IndustrySectorId>(
+    initialDeepLink.sector ?? 'all'
+  );
+  const [trendsHorizon, setTrendsHorizon] = useState<TimeHorizon>(
+    initialDeepLink.horizon ?? '30d'
+  );
+
+  const [compareSlots, setCompareSlots] = useState<
+    [string | null, string | null, string | null]
+  >([null, null, null]);
+  const [compareOpen, setCompareOpen] = useState(false);
+  const [sourcesOpen, setSourcesOpen] = useState(false);
+
+  const [isInitialLoading, setIsInitialLoading] = useState(true);
+  const [isRefreshing, setIsRefreshing] = useState(false);
+  const [lastUpdatedTs, setLastUpdatedTs] = useState<number | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
+
+  const [zoomCommand, setZoomCommand] = useState<{ seq: number; type: 'in' | 'out' | 'reset' }>({
+    seq: 0,
+    type: 'reset',
+  });
+
+  // Synchronize Tailwind v4 `.dark`, `data-theme`, and `data-reduced-transparency` on <html>
+  useEffect(() => {
+    const root = document.documentElement;
+    const isDarkSurface = visualTheme === 'dark' || visualTheme === 'photoreal';
+    root.classList.toggle('dark', isDarkSurface);
+    root.setAttribute('data-theme', visualTheme);
+    try {
+      localStorage.setItem(THEME_STORAGE_KEY, visualTheme);
+    } catch {
+      // Ignore storage write errors
+    }
+  }, [visualTheme]);
+
+  useEffect(() => {
+    const root = document.documentElement;
+    root.setAttribute('data-reduced-transparency', reducedTransparency ? 'true' : 'false');
+    try {
+      localStorage.setItem(REDUCED_TRANSPARENCY_KEY, reducedTransparency ? 'true' : 'false');
+    } catch {
+      // Ignore storage write errors
+    }
+  }, [reducedTransparency]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(AUTO_FLOW_POPUP_KEY, autoFlowPopup ? 'true' : 'false');
+    } catch {
+      // Ignore storage write errors
+    }
+  }, [autoFlowPopup]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(VIEW_VISIBILITY_KEY, JSON.stringify(viewVisibility));
+    } catch {
+      // Ignore storage write errors
+    }
+  }, [viewVisibility]);
+
+  // Load 50m World Atlas geometry, country metadata, and batch World Bank + AI overview independently
+  const loadBaseData = useCallback(
+    async (scope: 'africa' | 'all', forceRefresh = false) => {
+      setLoadError(null);
+      const errors: string[] = [];
+      let newestTs = 0;
+
+      const [featuresRes, metaRes, overviewRes] = await Promise.allSettled([
+        fetchWorldAtlasFeatures(),
+        fetchCountriesMetadata(scope, forceRefresh),
+        fetchOverviewMetricsBatch(forceRefresh),
+      ]);
+
+      if (featuresRes.status === 'fulfilled') {
+        setWorldFeatures(featuresRes.value);
+      } else {
+        errors.push('World Atlas 50m geometry failed to load.');
+      }
+
+      if (metaRes.status === 'fulfilled') {
+        setCountries(metaRes.value.countries);
+        if (scope === 'all') setHasLoadedGlobalMeta(true);
+        newestTs = Math.max(newestTs, metaRes.value.timestamp);
+      } else {
+        errors.push('Country metadata failed to load.');
+      }
+
+      if (overviewRes.status === 'fulfilled') {
+        setOverviewByIso3(overviewRes.value.metricsByIso3);
+        newestTs = Math.max(newestTs, overviewRes.value.timestamp);
+      } else {
+        errors.push('World Bank indicators failed to load.');
+      }
+
+      if (newestTs > 0) {
+        setLastUpdatedTs(newestTs);
+      }
+      if (errors.length > 0) {
+        setLoadError(errors.join(' '));
+      }
+      setIsInitialLoading(false);
+      setIsRefreshing(false);
+    },
+    []
+  );
+
+  const loadWeatherDisruptions = useCallback(async (forceRefresh = false) => {
+    setLoadingWeatherDisruptions(true);
+    try {
+      const payload = await fetchGlobalWeatherDisruptions(forceRefresh);
+      setWeatherDisruptionsPayload(payload);
+    } catch {
+      // Non-fatal: keep previous events if transient upstream timeout occurs
+    } finally {
+      setLoadingWeatherDisruptions(false);
+    }
+  }, []);
+
+  const loadOceanTurmoil = useCallback(async (forceRefresh = false) => {
+    setLoadingOceanTurmoil(true);
+    try {
+      const payload = await fetchOceanTurmoil(forceRefresh);
+      setOceanTurmoilPayload(payload);
+    } catch {
+      // Non-fatal: calm coastal waves continue rendering smoothly
+    } finally {
+      setLoadingOceanTurmoil(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    const initialScope =
+      initialDeepLink.region && initialDeepLink.region !== 'africa' ? 'all' : 'africa';
+    let cancelled = false;
+    void loadWeatherDisruptions(false);
+    void loadOceanTurmoil(false);
+    void loadBaseData(initialScope, false).then(() => {
+      // Quietly prefetch full world country metadata so continent selector counts and switching are instant
+      if (initialScope === 'africa' && !cancelled) {
+        void fetchCountriesMetadata('all', false)
+          .then((res) => {
+            if (!cancelled && res.countries.length > 0) {
+              setCountries(res.countries);
+              setHasLoadedGlobalMeta(true);
+            }
+          })
+          .catch(() => {
+            // Non-fatal background warm-up
+          });
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [loadBaseData, loadWeatherDisruptions, loadOceanTurmoil, initialDeepLink.region]);
+
+  // Global keyboard shortcuts: G (2D/3D projection), T (Cycle Dark / Light / Photorealism)
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      const target = e.target as HTMLElement | null;
+      const tag = target?.tagName?.toLowerCase();
+      if (tag === 'input' || tag === 'textarea' || tag === 'select' || target?.isContentEditable) {
+        return;
+      }
+      if (e.key === 'g' || e.key === 'G') {
+        setProjectionMode((prev) => (prev === '2d' ? '3d' : '2d'));
+      } else if (e.key === 't' || e.key === 'T') {
+        setVisualTheme((prev) => {
+          const idx = THEME_CYCLE.indexOf(prev);
+          return THEME_CYCLE[(idx + 1) % THEME_CYCLE.length];
+        });
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
+
+  // Switch between any of the 6 continents or Global View, ensuring full world metadata is loaded
+  const handleChangeRegion = useCallback(
+    async (nextRegion: RegionFocus) => {
+      setRegionFocus(nextRegion);
+      if (nextRegion !== 'africa') {
+        setSubregion('All');
+        if (!hasLoadedGlobalMeta) {
+          setIsRefreshing(true);
+          try {
+            const res = await fetchCountriesMetadata('all', false);
+            setCountries(res.countries);
+            setHasLoadedGlobalMeta(true);
+          } catch (err) {
+            setLoadError(
+              err instanceof Error ? err.message : 'Failed to load global country metadata.'
+            );
+          } finally {
+            setIsRefreshing(false);
+          }
+        }
+      }
+    },
+    [hasLoadedGlobalMeta]
+  );
+
+  const handleToggleParticleLayer = useCallback((layer: keyof MapParticleLayers) => {
+    setParticleLayers((prev) => ({ ...prev, [layer]: !prev[layer] }));
+  }, []);
+
+  const handleToggleViewVisibility = useCallback((key: keyof ViewVisibilityConfig) => {
+    setViewVisibility((prev) => ({ ...prev, [key]: !prev[key] }));
+  }, []);
+
+  const handleSetAllVisibility = useCallback((visible: boolean) => {
+    setViewVisibility({
+      oceanContours: visible,
+      hazards: visible,
+      heatmap: visible,
+      countryBorders: visible,
+      graticule: visible,
+      smallNationPins: visible,
+      atmosphereClouds: visible,
+      layersPanel: visible,
+      rightControls: visible,
+      bottomDock: visible,
+      countryLiveFeed: visible,
+      tradeInspector: visible,
+      mapHints: visible,
+    });
+  }, []);
+
+  const handleCleanMapView = useCallback(() => {
+    setViewVisibility((prev) => ({
+      ...prev,
+      layersPanel: false,
+      rightControls: false,
+      bottomDock: false,
+      countryLiveFeed: false,
+      tradeInspector: false,
+      mapHints: false,
+    }));
+    setWeatherPanelOpen(false);
+  }, []);
+
+  const handleDisableAllFlows = useCallback(() => {
+    setParticleLayers({
+      shippingLanes: false,
+      airRoutes: false,
+      railCorridors: false,
+      internetCables: false,
+    });
+    setSelectedCorridorId(null);
+  }, []);
+
+  // Lookup maps
+  const countriesByIso3 = useMemo(() => {
+    const map: Record<string, CountryMetadata> = {};
+    for (const c of countries) {
+      map[c.cca3] = c;
+    }
+    return map;
+  }, [countries]);
+
+  const countriesByCcn3 = useMemo(() => {
+    const map: Record<string, CountryMetadata> = {};
+    for (const c of countries) {
+      if (c.ccn3) map[c.ccn3] = c;
+    }
+    return map;
+  }, [countries]);
+
+  // Lazy-fetch full World Bank + ILO indicators (10-year series)
+  const ensureCountryIndicators = useCallback(
+    async (iso3: string, forceRefresh = false) => {
+      const upper = iso3.toUpperCase();
+      if (!forceRefresh && indicatorsByIso3[upper]) return;
+      if (loadingIndicatorsIso3[upper]) return;
+
+      setLoadingIndicatorsIso3((prev) => ({ ...prev, [upper]: true }));
+      try {
+        const { indicators } = await fetchCountryFullIndicators(upper, forceRefresh);
+        setIndicatorsByIso3((prev) => ({ ...prev, [upper]: indicators }));
+        setLastCountrySyncByIso3((prev) => ({ ...prev, [upper]: Date.now() }));
+      } finally {
+        setLoadingIndicatorsIso3((prev) => ({ ...prev, [upper]: false }));
+      }
+    },
+    [indicatorsByIso3, loadingIndicatorsIso3]
+  );
+
+  // Lazy-fetch Wikipedia summary/photo + Open-Meteo real-time weather dossier
+  const ensureCountryDossier = useCallback(
+    async (country: CountryMetadata, forceRefresh = false) => {
+      const upper = country.cca3.toUpperCase();
+      if (!forceRefresh && dossiersByIso3[upper]) return;
+      if (loadingDossierIso3[upper]) return;
+
+      setLoadingDossierIso3((prev) => ({ ...prev, [upper]: true }));
+      try {
+        const dossier = await fetchCountryDossier(country, forceRefresh);
+        setDossiersByIso3((prev) => ({ ...prev, [upper]: dossier }));
+        setLastCountrySyncByIso3((prev) => ({ ...prev, [upper]: Date.now() }));
+      } catch {
+        // Non-fatal
+      } finally {
+        setLoadingDossierIso3((prev) => ({ ...prev, [upper]: false }));
+      }
+    },
+    [dossiersByIso3, loadingDossierIso3]
+  );
+
+  // Lazy-fetch Country AI Penetration & Readiness Intelligence (guarded against retry loops)
+  const ensureCountryAiIntel = useCallback(
+    async (country: CountryMetadata, forceRefresh = false) => {
+      const upper = country.cca3.toUpperCase();
+      if (!forceRefresh && (aiIntelByIso3[upper] || attemptedAiRef.current.has(upper))) return;
+      if (loadingAiIso3[upper]) return;
+
+      attemptedAiRef.current.add(upper);
+      setLoadingAiIso3((prev) => ({ ...prev, [upper]: true }));
+      setAiErrorByIso3((prev) => ({ ...prev, [upper]: null }));
+      try {
+        const data = await fetchCountryAiIntelligence({
+          iso3: upper,
+          countryName: country.name,
+          subregion: country.africaSubregion ?? country.subregion,
+          forceRefresh,
+        });
+        setAiIntelByIso3((prev) => ({ ...prev, [upper]: data }));
+      } catch (err) {
+        setAiErrorByIso3((prev) => ({
+          ...prev,
+          [upper]: err instanceof Error ? err.message : 'Unable to load AI intelligence.',
+        }));
+      } finally {
+        setLoadingAiIso3((prev) => ({ ...prev, [upper]: false }));
+      }
+    },
+    [aiIntelByIso3, loadingAiIso3]
+  );
+
+  // Lazy-fetch Live Google Trends + Sentiment Over Time (guarded against retry loops)
+  const ensureCountryTrends = useCallback(
+    async (country: CountryMetadata, horizon: TimeHorizon, forceRefresh = false) => {
+      const key = `${country.cca3.toUpperCase()}:${horizon}`;
+      if (!forceRefresh && (trendsByKey[key] || attemptedTrendsRef.current.has(key))) return;
+      if (loadingTrendsKeys[key]) return;
+
+      attemptedTrendsRef.current.add(key);
+      setLoadingTrendsKeys((prev) => ({ ...prev, [key]: true }));
+      setTrendsErrorByKey((prev) => ({ ...prev, [key]: null }));
+      try {
+        const data = await fetchCountryTrendsSentiment({
+          iso3: country.cca3.toUpperCase(),
+          iso2: country.cca2.toUpperCase(),
+          countryName: country.name,
+          subregion: country.africaSubregion ?? country.subregion,
+          horizon,
+          forceRefresh,
+        });
+        setTrendsByKey((prev) => ({ ...prev, [key]: data }));
+      } catch (err) {
+        setTrendsErrorByKey((prev) => ({
+          ...prev,
+          [key]: err instanceof Error ? err.message : 'Unable to load live trends & sentiment.',
+        }));
+      } finally {
+        setLoadingTrendsKeys((prev) => ({ ...prev, [key]: false }));
+      }
+    },
+    [trendsByKey, loadingTrendsKeys]
+  );
+
+  // Lazy-fetch Deep Sector Workforce & Demographic Profile (guarded against retry loops)
+  const ensureSectorWorkforce = useCallback(
+    async (country: CountryMetadata, sectorId: IndustrySectorId, forceRefresh = false) => {
+      const iso3 = country.cca3.toUpperCase();
+      const key = `${iso3}:${sectorId}`;
+      if (!forceRefresh && (workforceByKey[key] || attemptedWorkforceRef.current.has(key))) return;
+      if (loadingWorkforceKeys[key]) return;
+
+      attemptedWorkforceRef.current.add(key);
+      setLoadingWorkforceKeys((prev) => ({ ...prev, [key]: true }));
+      setWorkforceErrorByKey((prev) => ({ ...prev, [key]: null }));
+
+      const ind = indicatorsByIso3[iso3];
+      const ov = overviewByIso3[iso3];
+
+      try {
+        const profile = await fetchSectorWorkforceProfile({
+          iso3,
+          countryName: country.name,
+          subregion: country.africaSubregion ?? country.subregion,
+          sectorId,
+          laborContext: {
+            totalLaborForce: ind?.['SL.TLF.TOTL.IN']?.latest?.value ?? null,
+            population: ind?.['SP.POP.TOTL']?.latest?.value ?? ov?.population?.value ?? null,
+            gdpUsd: ind?.['NY.GDP.MKTP.CD']?.latest?.value ?? ov?.gdp?.value ?? null,
+            agrEmplPct: ind?.['SL.AGR.EMPL.ZS']?.latest?.value ?? null,
+            indEmplPct: ind?.['SL.IND.EMPL.ZS']?.latest?.value ?? null,
+            srvEmplPct: ind?.['SL.SRV.EMPL.ZS']?.latest?.value ?? null,
+            urbanPct: ind?.['SP.URB.TOTL.IN.ZS']?.latest?.value ?? null,
+            femalePopPct: ind?.['SP.POP.TOTL.FE.ZS']?.latest?.value ?? null,
+            literacyPct: ind?.['SE.ADT.LITR.ZS']?.latest?.value ?? null,
+            aiReadinessIndex: ov?.aiReadiness?.value ?? null,
+          },
+          forceRefresh,
+        });
+        setWorkforceByKey((prev) => ({ ...prev, [key]: profile }));
+      } catch (err) {
+        setWorkforceErrorByKey((prev) => ({
+          ...prev,
+          [key]: err instanceof Error ? err.message : 'Unable to load sector workforce profile.',
+        }));
+      } finally {
+        setLoadingWorkforceKeys((prev) => ({ ...prev, [key]: false }));
+      }
+    },
+    [workforceByKey, loadingWorkforceKeys, indicatorsByIso3, overviewByIso3]
+  );
+
+  // Lazy-fetch Live Human Interest Stories (UN OCHA ReliefWeb + Google News)
+  const ensureCountryHumanInterest = useCallback(
+    async (country: CountryMetadata, forceRefresh = false) => {
+      const upper = country.cca3.toUpperCase();
+      if (
+        !forceRefresh &&
+        (humanInterestByIso3[upper] || attemptedHumanInterestRef.current.has(upper))
+      ) {
+        return;
+      }
+      if (loadingHumanInterestIso3[upper]) return;
+
+      attemptedHumanInterestRef.current.add(upper);
+      setLoadingHumanInterestIso3((prev) => ({ ...prev, [upper]: true }));
+      setHumanInterestErrorByIso3((prev) => ({ ...prev, [upper]: null }));
+      try {
+        const data = await fetchCountryHumanInterest(country, forceRefresh);
+        setHumanInterestByIso3((prev) => ({ ...prev, [upper]: data }));
+      } catch (err) {
+        setHumanInterestErrorByIso3((prev) => ({
+          ...prev,
+          [upper]: err instanceof Error ? err.message : 'Unable to load human interest dispatches.',
+        }));
+      } finally {
+        setLoadingHumanInterestIso3((prev) => ({ ...prev, [upper]: false }));
+      }
+    },
+    [humanInterestByIso3, loadingHumanInterestIso3]
+  );
+
+  // Lazy-fetch Multi-Agency Official Stats (WHO GHO, UNSD SDG, IMF WEO)
+  const ensureCountryOfficialStats = useCallback(
+    async (country: CountryMetadata, forceRefresh = false) => {
+      const upper = country.cca3.toUpperCase();
+      if (!forceRefresh && officialStatsByIso3[upper]) return;
+      if (loadingOfficialStatsIso3[upper]) return;
+      setLoadingOfficialStatsIso3((prev) => ({ ...prev, [upper]: true }));
+      try {
+        const data = await fetchCountryOfficialStats(country, forceRefresh);
+        setOfficialStatsByIso3((prev) => ({ ...prev, [upper]: data }));
+      } catch {
+        // Non-blocking: drawer displays explicit "Data not available" states if an agency is offline
+      } finally {
+        setLoadingOfficialStatsIso3((prev) => ({ ...prev, [upper]: false }));
+      }
+    },
+    [officialStatsByIso3, loadingOfficialStatsIso3]
+  );
+
+  // Lazy-fetch Bottom Country Live Feed (UN OCHA ReliefWeb + live headlines)
+  const ensureCountryLiveFeed = useCallback(
+    async (country: CountryMetadata, forceRefresh = false) => {
+      const upper = country.cca3.toUpperCase();
+      if (!forceRefresh && liveFeedByIso3[upper]) return;
+      if (loadingLiveFeedIso3[upper]) return;
+      setLoadingLiveFeedIso3((prev) => ({ ...prev, [upper]: true }));
+      try {
+        const data = await fetchCountryLiveFeed(country, forceRefresh);
+        setLiveFeedByIso3((prev) => ({ ...prev, [upper]: data }));
+      } catch {
+        // Official institutional metrics still populate the merged live feed
+      } finally {
+        setLoadingLiveFeedIso3((prev) => ({ ...prev, [upper]: false }));
+      }
+    },
+    [liveFeedByIso3, loadingLiveFeedIso3]
+  );
+
+  const openCountryWithTarget = useCallback(
+    (
+      country: CountryMetadata,
+      targetTab: DrawerTab,
+      targetSector?: IndustrySectorId,
+      presentation: 'drawer' | 'flow' = 'drawer'
+    ) => {
+      const upper = country.cca3.toUpperCase();
+      setSelectedIso3(country.cca3);
+      setActiveDrawerTab(targetTab);
+      if (targetSector) {
+        setActiveSectorId(targetSector);
+      }
+      if (presentation === 'flow') {
+        setDrawerOpen(false);
+        setFlowPopup({ open: true, metric: activeMetric });
+      } else {
+        setFlowPopup((prev) => ({ ...prev, open: false }));
+        setDrawerOpen(true);
+      }
+      if (!matchesRegionFocus(country, regionFocus, 'All')) {
+        void handleChangeRegion('global');
+      }
+
+      // Reset per-country tab attempt guards so opening AI/Trends/Human Interest/Sectors
+      // after a fresh country click also pulls fresh live data from reputable sources
+      attemptedAiRef.current.delete(upper);
+      attemptedHumanInterestRef.current.delete(upper);
+      for (const k of Array.from(attemptedTrendsRef.current)) {
+        if (k.startsWith(`${upper}:`)) attemptedTrendsRef.current.delete(k);
+      }
+      for (const k of Array.from(attemptedWorkforceRef.current)) {
+        if (k.startsWith(`${upper}:`)) attemptedWorkforceRef.current.delete(k);
+      }
+
+      // ALWAYS pull fresh live data from World Bank, WHO, UNSD, IMF, Wikipedia, Open-Meteo & Live Feed
+      // (existing state remains rendered during the live sync for zero flicker)
+      void ensureCountryIndicators(country.cca3, true);
+      void ensureCountryDossier(country, true);
+      void ensureCountryOfficialStats(country, true);
+      void ensureCountryLiveFeed(country, true);
+      if (targetTab === 'ai-trends') {
+        void ensureCountryAiIntel(country, true);
+        void ensureCountryTrends(country, trendsHorizon, true);
+      } else if (targetTab === 'human-interest') {
+        void ensureCountryHumanInterest(country, true);
+      }
+    },
+    [
+      activeMetric,
+      regionFocus,
+      trendsHorizon,
+      handleChangeRegion,
+      ensureCountryIndicators,
+      ensureCountryDossier,
+      ensureCountryOfficialStats,
+      ensureCountryLiveFeed,
+      ensureCountryAiIntel,
+      ensureCountryTrends,
+      ensureCountryHumanInterest,
+    ]
+  );
+
+  const handleOpenResearchWindow = useCallback(
+    (country: CountryMetadata, source: EncyclopediaSourceId) => {
+      setResearchWindow({ open: true, country, source });
+    },
+    []
+  );
+
+  const handleOpenMetricFlow = useCallback((metric: ChoroplethMetricKey) => {
+    setFlowPopup({ open: true, metric });
+  }, []);
+
+  const handleLocateDisruption = useCallback((event: WeatherDisruptionEvent) => {
+    const [lon, lat] = event.coordinates;
+    setSelectedDisruptionId(event.id);
+    setSelectedTurmoilId(null);
+    setViewVisibility((prev) => (prev.hazards ? prev : { ...prev, hazards: true }));
+    setFocusCoords((prev) => ({
+      lon,
+      lat,
+      label: event.title,
+      seq: (prev?.seq ?? 0) + 1,
+    }));
+  }, []);
+
+  const handleLocateTurmoil = useCallback((event: OceanTurmoilEvent) => {
+    const [lon, lat] = event.coordinates;
+    setSelectedTurmoilId(event.id);
+    setSelectedDisruptionId(null);
+    setViewVisibility((prev) => (prev.oceanContours ? prev : { ...prev, oceanContours: true }));
+    setFocusCoords((prev) => ({
+      lon,
+      lat,
+      label: event.title,
+      seq: (prev?.seq ?? 0) + 1,
+    }));
+  }, []);
+
+  const handleSelectCountry = useCallback(
+    (country: CountryMetadata) => {
+      openCountryWithTarget(
+        country,
+        'overview',
+        'all',
+        autoFlowPopup ? 'flow' : 'drawer'
+      );
+    },
+    [openCountryWithTarget, autoFlowPopup]
+  );
+
+  const handleSelectCountryInDrawer = useCallback(
+    (country: CountryMetadata) => {
+      openCountryWithTarget(country, 'overview', 'all', 'drawer');
+    },
+    [openCountryWithTarget]
+  );
+
+  const handleSelectUniversalSuggestion = useCallback(
+    (suggestion: UniversalSearchSuggestion) => {
+      const hasDeepTarget =
+        (suggestion.targetTab && suggestion.targetTab !== 'overview') ||
+        Boolean(suggestion.targetSector && suggestion.targetSector !== 'all');
+      openCountryWithTarget(
+        suggestion.country,
+        suggestion.targetTab ?? 'overview',
+        suggestion.targetSector ?? 'all',
+        hasDeepTarget || !autoFlowPopup ? 'drawer' : 'flow'
+      );
+    },
+    [openCountryWithTarget, autoFlowPopup]
+  );
+
+  // Hydrate deep-linked country once country metadata arrives
+  useEffect(() => {
+    const pendingIso = pendingDeepLinkCountryRef.current;
+    if (!pendingIso || countries.length === 0) return;
+    const match = countriesByIso3[pendingIso];
+    if (match) {
+      pendingDeepLinkCountryRef.current = null;
+      openCountryWithTarget(
+        match,
+        initialDeepLink.tab ?? 'overview',
+        initialDeepLink.sector ?? 'all'
+      );
+    } else if (!hasLoadedGlobalMeta && regionFocus === 'africa') {
+      void handleChangeRegion('global');
+    }
+  }, [
+    countries,
+    countriesByIso3,
+    hasLoadedGlobalMeta,
+    regionFocus,
+    handleChangeRegion,
+    openCountryWithTarget,
+    initialDeepLink.tab,
+    initialDeepLink.sector,
+  ]);
+
+  // Progressive disclosure: only hydrate AI & Trends when user enters the AI & Trends tab (or changes horizon there)
+  const selectedCountry = selectedIso3 ? countriesByIso3[selectedIso3] ?? null : null;
+
+  useEffect(() => {
+    if (!selectedCountry || activeDrawerTab !== 'ai-trends') return;
+    void ensureCountryAiIntel(selectedCountry);
+    void ensureCountryTrends(selectedCountry, trendsHorizon);
+  }, [
+    selectedCountry,
+    activeDrawerTab,
+    trendsHorizon,
+    ensureCountryAiIntel,
+    ensureCountryTrends,
+  ]);
+
+  useEffect(() => {
+    if (!selectedCountry || activeDrawerTab !== 'human-interest') return;
+    void ensureCountryHumanInterest(selectedCountry);
+  }, [selectedCountry, activeDrawerTab, ensureCountryHumanInterest]);
+
+  // Hydrate multi-agency stats & live feed if a selected country is restored via bookmark or feed re-enabled
+  useEffect(() => {
+    if (!selectedCountry) return;
+    void ensureCountryOfficialStats(selectedCountry);
+    if (viewVisibility.countryLiveFeed) {
+      void ensureCountryLiveFeed(selectedCountry);
+    }
+  }, [
+    selectedCountry,
+    viewVisibility.countryLiveFeed,
+    ensureCountryOfficialStats,
+    ensureCountryLiveFeed,
+  ]);
+
+  // Build unified clickable bottom Live Feed items for whichever country is currently selected
+  const mergedCountryLiveFeed = useMemo<CountryLiveFeedItem[]>(() => {
+    if (!selectedCountry) return [];
+    const upper = selectedCountry.cca3.toUpperCase();
+    const nearbyDisruptions = findNearbyDisruptions(
+      weatherDisruptionsPayload?.events ?? [],
+      selectedCountry.name,
+      selectedCountry.latlng,
+      1250
+    ).map((entry) => entry.event);
+    return buildMergedCountryLiveFeed({
+      country: selectedCountry,
+      serverItems: liveFeedByIso3[upper]?.items ?? [],
+      officialStats: officialStatsByIso3[upper] ?? null,
+      indicators: indicatorsByIso3[upper] ?? null,
+      overview: overviewByIso3[upper],
+      dossier: dossiersByIso3[upper] ?? null,
+      nearbyDisruptions,
+    });
+  }, [
+    selectedCountry,
+    weatherDisruptionsPayload,
+    liveFeedByIso3,
+    officialStatsByIso3,
+    indicatorsByIso3,
+    overviewByIso3,
+    dossiersByIso3,
+  ]);
+
+  const handleSelectLiveFeedItem = useCallback(
+    (item: CountryLiveFeedItem) => {
+      if (!selectedCountry) return;
+      openCountryWithTarget(
+        selectedCountry,
+        item.targetTab,
+        item.targetSectorId ?? 'all',
+        'drawer'
+      );
+    },
+    [selectedCountry, openCountryWithTarget]
+  );
+
+  const handleSelectByIso3 = useCallback(
+    (iso3: string) => {
+      const country = countriesByIso3[iso3];
+      if (country) {
+        handleSelectCountry(country);
+      }
+    },
+    [countriesByIso3, handleSelectCountry]
+  );
+
+  const handleExploreRandom = useCallback(() => {
+    const next = pickNextDiscoveryCountry(countries, regionFocus, subregion, selectedIso3);
+    if (next) {
+      handleSelectCountry(next);
+    }
+  }, [countries, regionFocus, subregion, selectedIso3, handleSelectCountry]);
+
+  // Shareable Deep Link builder + clipboard copy
+  const handleCopyShareLink = useCallback(async (): Promise<boolean> => {
+    const search = buildDeepLinkSearchParams({
+      country: selectedIso3 ?? undefined,
+      tab: activeDrawerTab,
+      sector: activeSectorId,
+      horizon: trendsHorizon,
+      metric: activeMetric,
+      region: regionFocus,
+      projection: projectionMode,
+      shipping: particleLayers.shippingLanes,
+      air: particleLayers.airRoutes,
+      rail: particleLayers.railCorridors,
+      cables: particleLayers.internetCables,
+    });
+    const url = `${window.location.origin}${window.location.pathname}${search}`;
+    try {
+      window.history.replaceState(null, '', `${window.location.pathname}${search}`);
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(url);
+      }
+      return true;
+    } catch {
+      return true;
+    }
+  }, [
+    selectedIso3,
+    activeDrawerTab,
+    activeSectorId,
+    trendsHorizon,
+    activeMetric,
+    regionFocus,
+    projectionMode,
+    particleLayers,
+  ]);
+
+  // Press R outside inputs to fly smoothly to a random nation in scope
+  useEffect(() => {
+    const onRandomKey = (e: KeyboardEvent) => {
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      const target = e.target as HTMLElement | null;
+      const tag = target?.tagName?.toLowerCase();
+      if (tag === 'input' || tag === 'textarea' || tag === 'select' || target?.isContentEditable) {
+        return;
+      }
+      if (e.key === 'r' || e.key === 'R') {
+        handleExploreRandom();
+      }
+    };
+    window.addEventListener('keydown', onRandomKey);
+    return () => window.removeEventListener('keydown', onRandomKey);
+  }, [handleExploreRandom]);
+
+  // Manual Refresh Live Data
+  const handleRefreshLive = useCallback(async () => {
+    setIsRefreshing(true);
+    clearLiveDataCache();
+    attemptedAiRef.current.clear();
+    attemptedTrendsRef.current.clear();
+    attemptedWorkforceRef.current.clear();
+    attemptedHumanInterestRef.current.clear();
+    setIndicatorsByIso3({});
+    setDossiersByIso3({});
+    setOfficialStatsByIso3({});
+    setLiveFeedByIso3({});
+    setAiIntelByIso3({});
+    setTrendsByKey({});
+    setHumanInterestByIso3({});
+    setWorkforceByKey({});
+    setAiErrorByIso3({});
+    setTrendsErrorByKey({});
+    setHumanInterestErrorByIso3({});
+    setWorkforceErrorByKey({});
+    const scope = regionFocus !== 'africa' || hasLoadedGlobalMeta ? 'all' : 'africa';
+    await Promise.all([
+      loadBaseData(scope, true),
+      loadWeatherDisruptions(true),
+      loadOceanTurmoil(true),
+    ]);
+    if (selectedIso3) {
+      void ensureCountryIndicators(selectedIso3, true);
+      const selected = countriesByIso3[selectedIso3];
+      if (selected) {
+        void ensureCountryDossier(selected, true);
+        void ensureCountryOfficialStats(selected, true);
+        void ensureCountryLiveFeed(selected, true);
+        void ensureCountryAiIntel(selected, true);
+        void ensureCountryTrends(selected, trendsHorizon, true);
+        void ensureCountryHumanInterest(selected, true);
+      }
+    }
+  }, [
+    regionFocus,
+    hasLoadedGlobalMeta,
+    loadBaseData,
+    loadWeatherDisruptions,
+    loadOceanTurmoil,
+    selectedIso3,
+    countriesByIso3,
+    trendsHorizon,
+    ensureCountryIndicators,
+    ensureCountryDossier,
+    ensureCountryOfficialStats,
+    ensureCountryLiveFeed,
+    ensureCountryAiIntel,
+    ensureCountryTrends,
+    ensureCountryHumanInterest,
+  ]);
+
+  // Pin / Unpin country for up to 3-country Compare
+  const handleToggleCompare = useCallback(
+    (iso3: string) => {
+      setCompareSlots((prev) => {
+        if (prev.includes(iso3)) {
+          const remaining = prev.filter((x) => x !== iso3);
+          return [remaining[0] ?? null, remaining[1] ?? null, remaining[2] ?? null];
+        }
+        if (!prev[0]) return [iso3, prev[1], prev[2]];
+        if (!prev[1]) return [prev[0], iso3, prev[2]];
+        if (!prev[2]) return [prev[0], prev[1], iso3];
+        return [prev[0], prev[1], iso3];
+      });
+      void ensureCountryIndicators(iso3);
+    },
+    [ensureCountryIndicators]
+  );
+
+  const handleChangeCompareSlot = useCallback(
+    (slotIndex: 0 | 1 | 2, iso3: string | null) => {
+      setCompareSlots((prev) => {
+        const next: [string | null, string | null, string | null] = [prev[0], prev[1], prev[2]];
+        next[slotIndex] = iso3;
+        return next;
+      });
+      if (iso3) {
+        void ensureCountryIndicators(iso3);
+      }
+    },
+    [ensureCountryIndicators]
+  );
+
+  const handleSelectComparePreset = useCallback(
+    (isos: [string, string, string | null]) => {
+      setCompareSlots(isos);
+      void ensureCountryIndicators(isos[0]);
+      void ensureCountryIndicators(isos[1]);
+      if (isos[2]) void ensureCountryIndicators(isos[2]);
+    },
+    [ensureCountryIndicators]
+  );
+
+  const handleSwapCompareSlots = useCallback(() => {
+    setCompareSlots((prev) => [prev[1], prev[0], prev[2]]);
+  }, []);
+
+  // On-demand Gemini Live 2026 Briefing
+  const handleRequestBriefing = useCallback(
+    async (country: CountryMetadata) => {
+      const iso3 = country.cca3;
+      setLoadingBriefingIso3((prev) => ({ ...prev, [iso3]: true }));
+      setBriefingErrorByIso3((prev) => ({ ...prev, [iso3]: null }));
+
+      const ov = overviewByIso3[iso3];
+      const ind = indicatorsByIso3[iso3];
+      const gdpVal = ind?.['NY.GDP.MKTP.CD']?.latest?.value ?? ov?.gdp?.value ?? null;
+      const popVal = ind?.['SP.POP.TOTL']?.latest?.value ?? ov?.population?.value ?? null;
+      const growthVal = ind?.['NY.GDP.MKTP.KD.ZG']?.latest?.value ?? ov?.gdpGrowth?.value ?? null;
+
+      try {
+        const brief = await fetchCountryBriefing({
+          iso3,
+          countryName: country.name,
+          subregion: country.africaSubregion ?? country.subregion,
+          capital: country.capital,
+          gdpDisplay: formatCompactCurrency(gdpVal),
+          populationDisplay: formatCompactNumber(popVal),
+          gdpGrowthDisplay: formatPercent(growthVal, 1),
+        });
+        setBriefingsByIso3((prev) => ({ ...prev, [iso3]: brief }));
+      } catch (err) {
+        const message =
+          err instanceof Error ? err.message : 'Unable to load Live 2026 Intelligence Brief.';
+        setBriefingErrorByIso3((prev) => ({ ...prev, [iso3]: message }));
+      } finally {
+        setLoadingBriefingIso3((prev) => ({ ...prev, [iso3]: false }));
+      }
+    },
+    [overviewByIso3, indicatorsByIso3]
+  );
+
+  // On-demand Grounded Industry Sector Deep-Dive
+  const handleRequestSectorReport = useCallback(
+    async (
+      country: CountryMetadata,
+      sectorId: IndustrySectorId,
+      worldBankContext: string,
+      forceRefresh = false
+    ) => {
+      const key = `${country.cca3}:${sectorId}`;
+      setLoadingSectorKeys((prev) => ({ ...prev, [key]: true }));
+      setSectorErrorsByKey((prev) => ({ ...prev, [key]: null }));
+
+      try {
+        const report = await fetchCountrySectorReport({
+          iso3: country.cca3,
+          countryName: country.name,
+          subregion: country.africaSubregion ?? country.subregion,
+          sectorId,
+          worldBankContext,
+          forceRefresh,
+        });
+        setSectorReportsByKey((prev) => ({ ...prev, [key]: report }));
+      } catch (err) {
+        const message =
+          err instanceof Error ? err.message : 'Unable to load live industry sector report.';
+        setSectorErrorsByKey((prev) => ({ ...prev, [key]: message }));
+      } finally {
+        setLoadingSectorKeys((prev) => ({ ...prev, [key]: false }));
+      }
+    },
+    []
+  );
+
+  // Compute Choropleth Scale scoped to current focus
+  const choroplethScale = useMemo(() => {
+    const metricMeta =
+      CHOROPLETH_METRICS.find((m) => m.key === activeMetric) ?? CHOROPLETH_METRICS[0];
+    const scopedCountries = countries.filter((c) => matchesRegionFocus(c, regionFocus, 'All'));
+    const values: number[] = [];
+    for (const c of scopedCountries) {
+      const pt = getOverviewMetricPoint(overviewByIso3[c.cca3], activeMetric);
+      if (pt && Number.isFinite(pt.value)) {
+        values.push(pt.value);
+      }
+    }
+    return computeChoroplethScale(values, metricMeta.scaleType);
+  }, [countries, overviewByIso3, activeMetric, regionFocus]);
+
+  const regionalSummary = useMemo(
+    () => computeRegionalSummary(countries, overviewByIso3, regionFocus, subregion),
+    [countries, overviewByIso3, regionFocus, subregion]
+  );
+
+  const africaLaborBenchmarks = useMemo(
+    () => computeContinentalAverages(countries, overviewByIso3),
+    [countries, overviewByIso3]
+  );
+
+  const rankedCountries = useMemo(
+    () =>
+      getTopRankedCountries(
+        countries,
+        overviewByIso3,
+        activeMetric,
+        regionFocus,
+        subregion
+      ),
+    [countries, overviewByIso3, activeMetric, regionFocus, subregion]
+  );
+
+  const handleStepRankedCountry = useCallback(
+    (direction: -1 | 1) => {
+      if (!selectedIso3 || rankedCountries.length < 2) return;
+      const idx = rankedCountries.findIndex((r) => r.country.cca3 === selectedIso3);
+      const nextIdx =
+        idx === -1
+          ? 0
+          : (idx + direction + rankedCountries.length) % rankedCountries.length;
+      openCountryWithTarget(
+        rankedCountries[nextIdx].country,
+        activeDrawerTab,
+        activeSectorId,
+        drawerOpen ? 'drawer' : 'flow'
+      );
+    },
+    [
+      selectedIso3,
+      rankedCountries,
+      openCountryWithTarget,
+      activeDrawerTab,
+      activeSectorId,
+      drawerOpen,
+    ]
+  );
+
+  const activeMetricMeta = useMemo(
+    () => CHOROPLETH_METRICS.find((m) => m.key === activeMetric) ?? CHOROPLETH_METRICS[0],
+    [activeMetric]
+  );
+
+  const selectedRegionRankInfo = useMemo(() => {
+    if (!selectedIso3) return null;
+    const rank = computeRegionRank(
+      selectedIso3,
+      activeMetric,
+      countriesByIso3,
+      overviewByIso3,
+      regionFocus
+    );
+    if (!rank) return null;
+    return {
+      ...rank,
+      metricShortLabel: activeMetricMeta.shortLabel,
+    };
+  }, [
+    selectedIso3,
+    activeMetric,
+    countriesByIso3,
+    overviewByIso3,
+    regionFocus,
+    activeMetricMeta.shortLabel,
+  ]);
+
+  const activeCompareIso3s = compareSlots.filter((s): s is string => Boolean(s));
+  const activeTrendsKey = selectedIso3 ? `${selectedIso3}:${trendsHorizon}` : '';
+
+  useEffect(() => {
+    return () => {
+      if (bookmarkNoticeTimerRef.current !== null) {
+        window.clearTimeout(bookmarkNoticeTimerRef.current);
+      }
+    };
+  }, []);
+
+  const flashBookmarkNotice = useCallback((message: string) => {
+    setBookmarkNotice(message);
+    if (bookmarkNoticeTimerRef.current !== null) {
+      window.clearTimeout(bookmarkNoticeTimerRef.current);
+    }
+    bookmarkNoticeTimerRef.current = window.setTimeout(() => {
+      setBookmarkNotice(null);
+      bookmarkNoticeTimerRef.current = null;
+    }, 3000);
+  }, []);
+
+  const persistBookmarksList = useCallback(
+    (nextList: AtlasBookmark[], successMessage: string) => {
+      const result = saveBookmarksToStorage(nextList);
+      if (result.trimmedThumbnails) {
+        setBookmarks(loadBookmarksFromStorage());
+        flashBookmarkNotice(
+          result.ok
+            ? `${successMessage} (trimmed oldest preview for storage space)`
+            : 'Browser storage full — unable to save bookmark.'
+        );
+      } else {
+        setBookmarks(nextList.slice(0, MAX_SAVED_BOOKMARKS));
+        flashBookmarkNotice(
+          result.ok ? successMessage : 'Browser storage unavailable — kept for this session.'
+        );
+      }
+    },
+    [flashBookmarkNotice]
+  );
+
+  const captureCurrentBookmarkPayload = useCallback(async () => {
+    const camera = atlasMapRef.current?.getCameraState() ?? {
+      projectionMode,
+      regionFocus,
+      subregion,
+      pan2dNorm: { x: 0, y: 0 },
+      zoom2d: 1,
+      rotation3d: [-19, -2, 0] as [number, number, number],
+      zoom3d: 1,
+      globeAutoSpin,
+    };
+    const screenshotDataUrl = (await atlasMapRef.current?.captureViewportScreenshot()) ?? null;
+    return {
+      camera,
+      screenshotDataUrl,
+      layers: {
+        visualTheme,
+        photorealOverlayOpacity,
+        activeMetric,
+        particleLayers: { ...particleLayers },
+        viewVisibility: { ...viewVisibility },
+      },
+      selectedIso3,
+    };
+  }, [
+    projectionMode,
+    regionFocus,
+    subregion,
+    globeAutoSpin,
+    visualTheme,
+    photorealOverlayOpacity,
+    activeMetric,
+    particleLayers,
+    viewVisibility,
+    selectedIso3,
+  ]);
+
+  const handleSaveBookmark = useCallback(
+    async (customName?: string) => {
+      if (isCapturingBookmark) return;
+      setIsCapturingBookmark(true);
+      try {
+        const snapshot = await captureCurrentBookmarkPayload();
+        const selectedCountryName = selectedIso3 ? countriesByIso3[selectedIso3]?.name ?? null : null;
+        const resolvedName =
+          customName?.trim().slice(0, 80) ||
+          buildDefaultBookmarkName({
+            projectionMode: snapshot.camera.projectionMode,
+            regionFocus: snapshot.camera.regionFocus,
+            subregion: snapshot.camera.subregion,
+            activeMetric: snapshot.layers.activeMetric,
+            selectedCountryName,
+          });
+        const id =
+          typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+            ? crypto.randomUUID()
+            : `bm-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+
+        const nextBookmark: AtlasBookmark = {
+          id,
+          name: resolvedName,
+          createdAt: new Date().toISOString(),
+          screenshotDataUrl: snapshot.screenshotDataUrl,
+          camera: snapshot.camera,
+          layers: snapshot.layers,
+          selectedIso3: snapshot.selectedIso3,
+        };
+
+        const nextList = [nextBookmark, ...bookmarks].slice(0, MAX_SAVED_BOOKMARKS);
+        setActiveBookmarkId(nextBookmark.id);
+        persistBookmarksList(nextList, `Saved "${resolvedName}"`);
+      } finally {
+        setIsCapturingBookmark(false);
+      }
+    },
+    [
+      isCapturingBookmark,
+      captureCurrentBookmarkPayload,
+      selectedIso3,
+      countriesByIso3,
+      bookmarks,
+      persistBookmarksList,
+    ]
+  );
+
+  const handleRestoreBookmark = useCallback(
+    (bookmark: AtlasBookmark) => {
+      // Arm camera restore BEFORE committing region/projection/country state changes
+      atlasMapRef.current?.applyCameraState(bookmark.camera, bookmark.name);
+
+      setVisualTheme(bookmark.layers.visualTheme);
+      setPhotorealOverlayOpacity(bookmark.layers.photorealOverlayOpacity);
+      setActiveMetric(bookmark.layers.activeMetric);
+      setParticleLayers({ ...bookmark.layers.particleLayers });
+      setViewVisibility({ ...bookmark.layers.viewVisibility });
+
+      setGlobeAutoSpin(bookmark.camera.globeAutoSpin);
+      void handleChangeRegion(bookmark.camera.regionFocus);
+      setSubregion(bookmark.camera.subregion);
+      setProjectionMode(bookmark.camera.projectionMode);
+      setSelectedIso3(bookmark.selectedIso3);
+      setDrawerOpen(false);
+      setFlowPopup((prev) => ({ ...prev, open: false }));
+
+      setActiveBookmarkId(bookmark.id);
+      flashBookmarkNotice(`Restored "${bookmark.name}"`);
+    },
+    [handleChangeRegion, flashBookmarkNotice]
+  );
+
+  const handleRenameBookmark = useCallback(
+    (id: string, nextName: string) => {
+      const cleaned = nextName.trim().slice(0, 80);
+      if (!cleaned) return;
+      const nextList = bookmarks.map((b) => (b.id === id ? { ...b, name: cleaned } : b));
+      persistBookmarksList(nextList, `Renamed to "${cleaned}"`);
+    },
+    [bookmarks, persistBookmarksList]
+  );
+
+  const handleUpdateBookmarkSnapshot = useCallback(
+    async (id: string) => {
+      if (isCapturingBookmark) return;
+      setIsCapturingBookmark(true);
+      try {
+        const snapshot = await captureCurrentBookmarkPayload();
+        let targetName = 'bookmark';
+        const nextList = bookmarks.map((b) => {
+          if (b.id !== id) return b;
+          targetName = b.name;
+          return {
+            ...b,
+            createdAt: new Date().toISOString(),
+            screenshotDataUrl: snapshot.screenshotDataUrl,
+            camera: snapshot.camera,
+            layers: snapshot.layers,
+            selectedIso3: snapshot.selectedIso3,
+          };
+        });
+        setActiveBookmarkId(id);
+        persistBookmarksList(nextList, `Updated "${targetName}" snapshot`);
+      } finally {
+        setIsCapturingBookmark(false);
+      }
+    },
+    [isCapturingBookmark, captureCurrentBookmarkPayload, bookmarks, persistBookmarksList]
+  );
+
+  const handleDeleteBookmark = useCallback(
+    (id: string) => {
+      const nextList = bookmarks.filter((b) => b.id !== id);
+      if (activeBookmarkId === id) setActiveBookmarkId(null);
+      persistBookmarksList(nextList, 'Deleted bookmark');
+    },
+    [bookmarks, activeBookmarkId, persistBookmarksList]
+  );
+
+  const handleClearAllBookmarks = useCallback(() => {
+    setActiveBookmarkId(null);
+    persistBookmarksList([], 'Cleared all bookmarks');
+  }, [persistBookmarksList]);
+
+  return (
+    <MotionConfig reducedMotion="user">
+    <div
+      data-projection={projectionMode}
+      className="relative h-screen w-screen overflow-hidden bg-[#DBE7F4] dark:bg-[#070B14] text-slate-900 dark:text-slate-100"
+    >
+      {/* Top Floating Liquid Glass Navigation, View Visibility Menu, Theme Switcher & Universal Search */}
+      <TopBar
+        regionFocus={regionFocus}
+        subregion={subregion}
+        visualTheme={visualTheme}
+        reducedTransparency={reducedTransparency}
+        viewVisibility={viewVisibility}
+        particleLayers={particleLayers}
+        weatherPanelOpen={weatherPanelOpen}
+        autoFlowPopup={autoFlowPopup}
+        oceanTurmoilCount={oceanTurmoilPayload?.events.length ?? 0}
+        weatherDisruptionsCount={weatherDisruptionsPayload?.events.length ?? 0}
+        countries={countries}
+        overviewByIso3={overviewByIso3}
+        compareCount={activeCompareIso3s.length}
+        lastUpdatedTs={lastUpdatedTs}
+        isRefreshing={isRefreshing}
+        onChangeRegion={(r) => void handleChangeRegion(r)}
+        onChangeVisualTheme={setVisualTheme}
+        onToggleReducedTransparency={() => setReducedTransparency((v) => !v)}
+        onToggleViewVisibility={handleToggleViewVisibility}
+        onToggleParticleLayer={handleToggleParticleLayer}
+        onToggleWeatherPanel={() => setWeatherPanelOpen((v) => !v)}
+        onToggleAutoFlowPopup={() => setAutoFlowPopup((v) => !v)}
+        onSetAllVisibility={handleSetAllVisibility}
+        onCleanMapView={handleCleanMapView}
+        onSelectCountry={handleSelectCountry}
+        onSelectSuggestion={handleSelectUniversalSuggestion}
+        onOpenCompare={() => setCompareOpen(true)}
+        onRefreshLive={() => void handleRefreshLive()}
+        onOpenSources={() => setSourcesOpen(true)}
+      />
+
+      {/* Non-blocking Live API Error Banner */}
+      <AnimatePresence>
+        {loadError && (
+          <div
+            key="load-error-wrap"
+            className="pointer-events-none fixed inset-x-0 top-[4.5rem] z-30 flex justify-center px-3"
+          >
+            <motion.div
+              role="alert"
+              variants={popoverZoomVariants}
+              initial="initial"
+              animate="animate"
+              exit="exit"
+              className="pointer-events-auto rounded-xl border border-amber-500/45 bg-amber-50/95 dark:bg-amber-950/92 px-4 py-2 text-xs text-amber-900 dark:text-amber-100 shadow-lg backdrop-blur-md glow-amber"
+            >
+              <span>{loadError}</span>
+              <button
+                type="button"
+                onClick={() => void handleRefreshLive()}
+                className="ml-3 font-semibold underline hover:text-amber-950 dark:hover:text-white"
+              >
+                Retry
+              </button>
+            </motion.div>
+          </div>
+        )}
+      </AnimatePresence>
+
+      {/* Full-Viewport Interactive Cartographic Canvas with Shoreward Topo Waves, 24-48h Ocean Turmoil & Particle Flows */}
+      <main className="h-full w-full">
+        <AtlasMap
+          ref={atlasMapRef}
+          features={worldFeatures}
+          countriesByCcn3={countriesByCcn3}
+          countriesByIso3={countriesByIso3}
+          overviewByIso3={overviewByIso3}
+          regionFocus={regionFocus}
+          subregion={subregion}
+          projectionMode={projectionMode}
+          visualTheme={visualTheme}
+          photorealOverlayOpacity={photorealOverlayOpacity}
+          globeAutoSpin={globeAutoSpin}
+          particleLayers={particleLayers}
+          showOceanWaves={showOceanWaves}
+          showWeatherDisruptions={showWeatherDisruptions}
+          weatherDisruptions={weatherDisruptionsPayload?.events ?? []}
+          oceanTurmoil={oceanTurmoilPayload?.events ?? []}
+          viewVisibility={viewVisibility}
+          selectedDisruptionId={selectedDisruptionId}
+          focusCoords={focusCoords}
+          selectedCorridorId={selectedCorridorId}
+          activeMetric={activeMetric}
+          choroplethScale={choroplethScale}
+          selectedIso3={selectedIso3}
+          compareIso3s={activeCompareIso3s}
+          zoomCommand={zoomCommand}
+          onStopAutoSpin={() => setGlobeAutoSpin(false)}
+          onSelectCountry={handleSelectCountry}
+          onSelectCorridor={setSelectedCorridorId}
+          onSelectDisruption={(ev) => {
+            handleLocateDisruption(ev);
+            setWeatherPanelOpen(true);
+          }}
+        />
+      </main>
+
+      {/* Left Layers/Particles/Weather/Subregion/Leaders & Right Projection/Flows/Zoom HUD */}
+      <MapControlsHud
+        regionFocus={regionFocus}
+        subregion={subregion}
+        visualTheme={visualTheme}
+        photorealOverlayOpacity={photorealOverlayOpacity}
+        globeAutoSpin={globeAutoSpin}
+        particleLayers={particleLayers}
+        viewVisibility={viewVisibility}
+        showOceanWaves={showOceanWaves}
+        showWeatherDisruptions={showWeatherDisruptions}
+        oceanTurmoilCount={oceanTurmoilPayload?.events.length ?? 0}
+        weatherDisruptionsCount={weatherDisruptionsPayload?.events.length ?? 0}
+        weatherPanelOpen={weatherPanelOpen}
+        autoFlowPopup={autoFlowPopup}
+        activeMetric={activeMetric}
+        choroplethScale={choroplethScale}
+        projectionMode={projectionMode}
+        topRanked={rankedCountries}
+        selectedIso3={selectedIso3}
+        selectedCountryName={selectedIso3 ? countriesByIso3[selectedIso3]?.name ?? null : null}
+        bookmarks={bookmarks}
+        activeBookmarkId={activeBookmarkId}
+        isCapturingBookmark={isCapturingBookmark}
+        bookmarkNotice={bookmarkNotice}
+        onSaveBookmark={handleSaveBookmark}
+        onRestoreBookmark={handleRestoreBookmark}
+        onRenameBookmark={handleRenameBookmark}
+        onUpdateBookmarkSnapshot={handleUpdateBookmarkSnapshot}
+        onDeleteBookmark={handleDeleteBookmark}
+        onClearAllBookmarks={handleClearAllBookmarks}
+        onChangeMetric={setActiveMetric}
+        onChangeSubregion={setSubregion}
+        onChangeProjection={setProjectionMode}
+        onChangePhotorealOverlayOpacity={setPhotorealOverlayOpacity}
+        onToggleGlobeAutoSpin={() => setGlobeAutoSpin((v) => !v)}
+        onToggleParticleLayer={handleToggleParticleLayer}
+        onToggleViewVisibility={handleToggleViewVisibility}
+        onToggleOceanWaves={() => handleToggleViewVisibility('oceanContours')}
+        onToggleWeatherDisruptions={() => handleToggleViewVisibility('hazards')}
+        onToggleWeatherPanel={() => setWeatherPanelOpen((v) => !v)}
+        onToggleAutoFlowPopup={() => setAutoFlowPopup((v) => !v)}
+        onSelectCountry={handleSelectCountry}
+        onZoomIn={() => setZoomCommand((c) => ({ seq: c.seq + 1, type: 'in' }))}
+        onZoomOut={() => setZoomCommand((c) => ({ seq: c.seq + 1, type: 'out' }))}
+        onResetView={() => setZoomCommand((c) => ({ seq: c.seq + 1, type: 'reset' }))}
+      />
+
+      {/* Live 24-48h Ocean Turmoil & Global Weather Hazards Watch */}
+      <WeatherDisruptionsPanel
+        open={weatherPanelOpen && !drawerOpen && !flowPopup.open}
+        payload={weatherDisruptionsPayload}
+        oceanTurmoil={oceanTurmoilPayload}
+        loading={loadingWeatherDisruptions}
+        loadingTurmoil={loadingOceanTurmoil}
+        selectedDisruptionId={selectedDisruptionId}
+        selectedTurmoilId={selectedTurmoilId}
+        showHazardsOnMap={showWeatherDisruptions}
+        showOceanContoursOnMap={showOceanWaves}
+        onSelectEvent={handleLocateDisruption}
+        onSelectTurmoil={handleLocateTurmoil}
+        onToggleHazardsOnMap={() => handleToggleViewVisibility('hazards')}
+        onToggleOceanContoursOnMap={() => handleToggleViewVisibility('oceanContours')}
+        onRefresh={() => {
+          void loadWeatherDisruptions(true);
+          void loadOceanTurmoil(true);
+        }}
+        onClose={() => setWeatherPanelOpen(false)}
+      />
+
+      {/* Interactive Trade Channel Commodity & Annual Value Inspector */}
+      <TradeChannelInspector
+        particleLayers={particleLayers}
+        selectedCorridorId={selectedCorridorId}
+        hiddenByDrawer={!viewVisibility.tradeInspector || drawerOpen || flowPopup.open}
+        onSelectCorridor={setSelectedCorridorId}
+        onDisableAllFlows={handleDisableAllFlows}
+      />
+
+      {/* Bottom Floating Continental Summary & Discovery Dock */}
+      <AnimatePresence>
+        {viewVisibility.bottomDock && (
+          <ContinentalSummaryBar
+            key="continental-summary-bar"
+            summary={regionalSummary}
+            regionFocus={regionFocus}
+            subregion={subregion}
+            activeMetric={activeMetric}
+            activeMetricLabel={activeMetricMeta.shortLabel}
+            topRanked={rankedCountries}
+            isLoading={isInitialLoading}
+            liveFeedVisible={viewVisibility.countryLiveFeed}
+            onSelectCountry={handleSelectCountry}
+            onSelectFastestGrowing={handleSelectByIso3}
+            onExploreRandom={handleExploreRandom}
+          />
+        )}
+      </AnimatePresence>
+
+      {/* Toggleable Bottom Country Live Feed Ticker */}
+      <AnimatePresence>
+        {viewVisibility.countryLiveFeed && (
+          <CountryLiveFeedBar
+            key="country-live-feed-bar"
+            country={selectedCountry}
+            items={mergedCountryLiveFeed}
+            loading={Boolean(
+              selectedIso3 &&
+                (loadingLiveFeedIso3[selectedIso3] || loadingOfficialStatsIso3[selectedIso3])
+            )}
+            onSelectFeedItem={handleSelectLiveFeedItem}
+            onOpenCountryOverview={() => {
+              if (selectedCountry) {
+                openCountryWithTarget(selectedCountry, 'overview', 'all', 'drawer');
+              }
+            }}
+            onRefresh={() => {
+              if (selectedCountry) {
+                void ensureCountryLiveFeed(selectedCountry, true);
+                void ensureCountryOfficialStats(selectedCountry, true);
+              }
+            }}
+            onHideFeed={() => handleToggleViewVisibility('countryLiveFeed')}
+          />
+        )}
+      </AnimatePresence>
+
+      {/* Responsive Slide-Over Country Deep-Dive Drawer */}
+      <CountryDrawer
+        country={drawerOpen ? selectedCountry : null}
+        allCountries={countries}
+        countriesByIso3={countriesByIso3}
+        overviewByIso3={overviewByIso3}
+        regionFocus={regionFocus}
+        visualTheme={visualTheme}
+        activeTab={activeDrawerTab}
+        onChangeTab={setActiveDrawerTab}
+        selectedSector={activeSectorId}
+        onSelectSector={setActiveSectorId}
+        trendsHorizon={trendsHorizon}
+        onChangeTrendsHorizon={setTrendsHorizon}
+        overview={selectedIso3 ? overviewByIso3[selectedIso3] : undefined}
+        indicators={selectedIso3 ? indicatorsByIso3[selectedIso3] ?? null : null}
+        isLoadingIndicators={Boolean(selectedIso3 && loadingIndicatorsIso3[selectedIso3])}
+        officialStats={selectedIso3 ? officialStatsByIso3[selectedIso3] ?? null : null}
+        isLoadingOfficialStats={Boolean(selectedIso3 && loadingOfficialStatsIso3[selectedIso3])}
+        liveFeedVisible={viewVisibility.countryLiveFeed}
+        dossier={selectedIso3 ? dossiersByIso3[selectedIso3] ?? null : null}
+        isLoadingDossier={Boolean(selectedIso3 && loadingDossierIso3[selectedIso3])}
+        aiIntel={selectedIso3 ? aiIntelByIso3[selectedIso3] ?? null : null}
+        aiLoading={Boolean(selectedIso3 && loadingAiIso3[selectedIso3])}
+        aiError={selectedIso3 ? aiErrorByIso3[selectedIso3] ?? null : null}
+        trendsData={activeTrendsKey ? trendsByKey[activeTrendsKey] ?? null : null}
+        trendsLoading={Boolean(activeTrendsKey && loadingTrendsKeys[activeTrendsKey])}
+        trendsError={activeTrendsKey ? trendsErrorByKey[activeTrendsKey] ?? null : null}
+        humanInterest={selectedIso3 ? humanInterestByIso3[selectedIso3] ?? null : null}
+        humanInterestLoading={Boolean(selectedIso3 && loadingHumanInterestIso3[selectedIso3])}
+        humanInterestError={selectedIso3 ? humanInterestErrorByIso3[selectedIso3] ?? null : null}
+        africaLaborBenchmarks={africaLaborBenchmarks}
+        africaRankInfo={selectedRegionRankInfo}
+        isPinnedForCompare={Boolean(selectedIso3 && activeCompareIso3s.includes(selectedIso3))}
+        compareCount={activeCompareIso3s.length}
+        hasPrevNext={rankedCountries.length > 1}
+        briefing={selectedIso3 ? briefingsByIso3[selectedIso3] ?? null : null}
+        isLoadingBriefing={Boolean(selectedIso3 && loadingBriefingIso3[selectedIso3])}
+        briefingError={selectedIso3 ? briefingErrorByIso3[selectedIso3] ?? null : null}
+        sectorReports={sectorReportsByKey}
+        loadingSectorKeys={loadingSectorKeys}
+        sectorErrors={sectorErrorsByKey}
+        workforceProfiles={workforceByKey}
+        loadingWorkforceKeys={loadingWorkforceKeys}
+        workforceErrors={workforceErrorByKey}
+        weatherDisruptions={weatherDisruptionsPayload?.events ?? []}
+        lastSyncedAt={selectedIso3 ? lastCountrySyncByIso3[selectedIso3] ?? null : null}
+        onClose={() => {
+          setDrawerOpen(false);
+          setSelectedIso3(null);
+        }}
+        onCopyShareLink={handleCopyShareLink}
+        onOpenResearchWindow={handleOpenResearchWindow}
+        onOpenMetricFlow={handleOpenMetricFlow}
+        onLocateDisruption={(ev) => {
+          setDrawerOpen(false);
+          setFlowPopup((prev) => ({ ...prev, open: false }));
+          setSelectedIso3(null);
+          handleLocateDisruption(ev);
+          setWeatherPanelOpen(true);
+        }}
+        onSelectNeighborCountry={handleSelectCountryInDrawer}
+        onToggleCompare={handleToggleCompare}
+        onOpenCompare={() => setCompareOpen(true)}
+        onStepCountry={handleStepRankedCountry}
+        onRefreshAi={() => {
+          if (selectedCountry) void ensureCountryAiIntel(selectedCountry, true);
+        }}
+        onRefreshTrends={() => {
+          if (selectedCountry) void ensureCountryTrends(selectedCountry, trendsHorizon, true);
+        }}
+        onRefreshHumanInterest={() => {
+          if (selectedCountry) void ensureCountryHumanInterest(selectedCountry, true);
+        }}
+        onRequestBriefing={(c) => void handleRequestBriefing(c)}
+        onRequestSectorReport={(c, sectorId, wbCtx, force) =>
+          void handleRequestSectorReport(c, sectorId, wbCtx, force)
+        }
+        onRequestWorkforce={(c, sectorId, force) =>
+          void ensureSectorWorkforce(c, sectorId, force)
+        }
+      />
+
+      {/* Interactive Visual Metric Breakdown Flow Pop-up (GDP, Population, AI, Labor Flows) */}
+      <MetricFlowPopup
+        open={flowPopup.open && Boolean(selectedCountry)}
+        country={selectedCountry}
+        metric={flowPopup.metric}
+        visualTheme={visualTheme}
+        indicators={selectedIso3 ? indicatorsByIso3[selectedIso3] ?? null : null}
+        overview={selectedIso3 ? overviewByIso3[selectedIso3] : undefined}
+        isLoadingIndicators={Boolean(selectedIso3 && loadingIndicatorsIso3[selectedIso3])}
+        aiIntel={selectedIso3 ? aiIntelByIso3[selectedIso3] ?? null : null}
+        workforceProfiles={workforceByKey}
+        autoPopupOnClick={autoFlowPopup}
+        onChangeMetric={(m) => setFlowPopup((prev) => ({ ...prev, metric: m }))}
+        onToggleAutoPopup={() => setAutoFlowPopup((v) => !v)}
+        onOpenDrawerTab={(tab) => {
+          setFlowPopup((prev) => ({ ...prev, open: false }));
+          setActiveDrawerTab(tab);
+          setDrawerOpen(true);
+        }}
+        onOpenResearchWindow={(c, src) => {
+          setFlowPopup((prev) => ({ ...prev, open: false }));
+          handleOpenResearchWindow(c, src);
+        }}
+        onClose={() => setFlowPopup((prev) => ({ ...prev, open: false }))}
+      />
+
+      {/* In-App Floating Grokipedia & Wikipedia Historical Deep-Dive Window */}
+      <InAppResearchWindow
+        open={researchWindow.open}
+        country={researchWindow.country}
+        initialSource={researchWindow.source}
+        onClose={() => setResearchWindow((prev) => ({ ...prev, open: false }))}
+      />
+
+      {/* Side-by-Side Country (up to 3) & 2-Sector Comparison Modal */}
+      <CompareModal
+        isOpen={compareOpen}
+        visualTheme={visualTheme}
+        countries={countries}
+        countriesByIso3={countriesByIso3}
+        overviewByIso3={overviewByIso3}
+        indicatorsByIso3={indicatorsByIso3}
+        workforceProfiles={workforceByKey}
+        loadingWorkforceKeys={loadingWorkforceKeys}
+        workforceErrors={workforceErrorByKey}
+        compareIso3s={compareSlots}
+        defaultSectorCountryIso3={selectedIso3}
+        onChangeSlot={handleChangeCompareSlot}
+        onSelectPreset={handleSelectComparePreset}
+        onSwapSlots={handleSwapCompareSlots}
+        onEnsureIndicators={(iso3) => void ensureCountryIndicators(iso3)}
+        onEnsureSectorWorkforce={(c, sectorId, force) =>
+          void ensureSectorWorkforce(c, sectorId, force)
+        }
+        onClose={() => setCompareOpen(false)}
+      />
+
+      {/* Data Sources & Methodology Modal */}
+      <SourcesModal isOpen={sourcesOpen} onClose={() => setSourcesOpen(false)} />
+    </div>
+    </MotionConfig>
+  );
+}

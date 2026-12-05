@@ -1,0 +1,78 @@
+import React from 'react';
+
+interface BriefingMarkdownProps {
+  markdown: string;
+}
+
+function renderInline(text: string): React.ReactNode[] {
+  const tokens = text.split(/(\*\*[^*]+\*\*)/g);
+  return tokens.map((token, idx) => {
+    if (token.startsWith('**') && token.endsWith('**') && token.length > 4) {
+      return (
+        <strong key={idx} className="font-semibold text-slate-950 dark:text-slate-100">
+          {token.slice(2, -2)}
+        </strong>
+      );
+    }
+    return <React.Fragment key={idx}>{token}</React.Fragment>;
+  });
+}
+
+export function BriefingMarkdown({ markdown }: BriefingMarkdownProps) {
+  const lines = markdown.split(/\r?\n/);
+  const blocks: React.ReactNode[] = [];
+  let listItems: string[] = [];
+
+  const flushList = (keyPrefix: number) => {
+    if (listItems.length === 0) return;
+    blocks.push(
+      <ul
+        key={`ul-${keyPrefix}`}
+        className="my-2.5 space-y-1.5 pl-4 text-sm leading-relaxed text-slate-700 dark:text-slate-300 list-disc marker:text-cyan-600 dark:marker:text-cyan-400"
+      >
+        {listItems.map((item, idx) => (
+          <li key={idx}>{renderInline(item)}</li>
+        ))}
+      </ul>
+    );
+    listItems = [];
+  };
+
+  lines.forEach((rawLine, idx) => {
+    const line = rawLine.trim();
+    if (!line) {
+      flushList(idx);
+      return;
+    }
+
+    if (line.startsWith('### ') || line.startsWith('## ')) {
+      flushList(idx);
+      const heading = line.replace(/^#{2,3}\s+/, '');
+      blocks.push(
+        <h4
+          key={`h-${idx}`}
+          className="mt-5 first:mt-0 font-display text-sm font-semibold tracking-tight text-cyan-900 dark:text-cyan-200 border-b border-slate-900/10 dark:border-white/10 pb-1.5"
+        >
+          {heading}
+        </h4>
+      );
+      return;
+    }
+
+    if (line.startsWith('- ') || line.startsWith('* ')) {
+      listItems.push(line.slice(2).trim());
+      return;
+    }
+
+    flushList(idx);
+    blocks.push(
+      <p key={`p-${idx}`} className="mt-2 text-sm leading-relaxed text-slate-700 dark:text-slate-300">
+        {renderInline(line)}
+      </p>
+    );
+  });
+
+  flushList(lines.length);
+
+  return <div>{blocks}</div>;
+}

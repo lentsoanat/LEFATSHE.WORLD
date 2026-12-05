@@ -1,0 +1,794 @@
+import { feature } from 'topojson-client';
+import type { Topology, GeometryCollection } from 'topojson-specification';
+import type { FeatureCollection, Geometry } from 'geojson';
+import {
+  ALL_WORLD_BANK_INDICATORS,
+  OVERVIEW_BATCH_CODES,
+  SOVEREIGN_AFRICA_SUBREGIONS,
+} from '../data/africaConstants';
+import { AI_READINESS_BASELINES } from '../data/globalFlows';
+import type {
+  CountryAiIntelligence,
+  CountryBriefing,
+  CountryCurrency,
+  CountryDossierData,
+  CountryFullIndicators,
+  CountryHumanInterestData,
+  CountryLiveFeedPayload,
+  CountryMetadata,
+  CountryOfficialStatsPayload,
+  CountryOverviewMetrics,
+  CountryTrendsSentiment,
+  EncyclopediaArticle,
+  EncyclopediaSourceId,
+  GlobalWeatherDisruptionsPayload,
+  IndicatorPoint,
+  IndicatorSeries,
+  IndustrySectorId,
+  OceanTurmoilPayload,
+  SectorWorkforceProfile,
+  TimeHorizon,
+  WorldBankIndicatorCode,
+} from '../types/atlas';
+import { normalizeNumericId } from '../utils/atlasMath';
+
+const WORLD_ATLAS_URL = 'https://cdn.jsdelivr.net/npm/world-atlas@2/countries-50m.json';
+const WORLD_BANK_BASE = 'https://api.worldbank.org/v2';
+
+const CACHE_PREFIX = 'terrapulse_v1_';
+const CACHE_TTL_MS = 1000 * 60 * 60 * 12; // 12 hours
+
+interface CacheEnvelope<T> {
+  timestamp: number;
+  data: T;
+}
+
+const memoryCache = new Map<string, CacheEnvelope<unknown>>();
+
+function readCache<T>(key: string): { data: T; timestamp: number } | null {
+  const fullKey = `${CACHE_PREFIX}${key}`;
+  const mem = memoryCache.get(fullKey) as CacheEnvelope<T> | undefined;
+  if (mem && Date.now() - mem.timestamp < CACHE_TTL_MS) {
+    return { data: mem.data, timestamp: mem.timestamp };
+  }
+  try {
+    const raw = localStorage.getItem(fullKey);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as CacheEnvelope<T>;
+    if (Date.now() - parsed.timestamp < CACHE_TTL_MS) {
+      memoryCache.set(fullKey, parsed);
+      return { data: parsed.data, timestamp: parsed.timestamp };
+    }
+  } catch {
+    // Ignore storage read errors in restricted contexts
+  }
+  return null;
+}
+
+function writeCache<T>(key: string, data: T): number {
+  const timestamp = Date.now();
+  const fullKey = `${CACHE_PREFIX}${key}`;
+  const envelope: CacheEnvelope<T> = { timestamp, data };
+  memoryCache.set(fullKey, envelope);
+  try {
+    localStorage.setItem(fullKey, JSON.stringify(envelope));
+  } catch {
+    // Quota exceeded or disabled localStorage — memory cache still works
+  }
+  return timestamp;
+}
+
+export function clearLiveDataCache(): void {
+  memoryCache.clear();
+  try {
+    const keysToDelete: string[] = [];
+    for (let i = 0; i < localStorage.length; i++) {
+      const k = localStorage.key(i);
+      if (k && k.startsWith(CACHE_PREFIX) && k !== `${CACHE_PREFIX}world_atlas_50m`) {
+        keysToDelete.push(k);
+      }
+    }
+    keysToDelete.forEach((k) => localStorage.removeItem(k));
+  } catch {
+    // Ignore storage clear errors
+  }
+}
+
+export interface WorldFeatureProperties {
+  name?: string;
+}
+
+let worldFeaturesPromise: Promise<FeatureCollection<Geometry, WorldFeatureProperties>> | null = null;
+
+export async function fetchWorldAtlasFeatures(): Promise<
+  FeatureCollection<Geometry, WorldFeatureProperties>
+> {
+  if (worldFeaturesPromise) return worldFeaturesPromise;
+
+  worldFeaturesPromise = (async () => {
+    const res = await fetch(WORLD_ATLAS_URL);
+    if (!res.ok) {
+      throw new Error(`Failed to load World Atlas 50m geometry (${res.status})`);
+    }
+    const topo = (await res.json()) as Topology<{
+      countries: GeometryCollection<WorldFeatureProperties>;
+    }>;
+    const fc = feature(topo, topo.objects.countries) as FeatureCollection<
+      Geometry,
+      WorldFeatureProperties
+    >;
+    // Normalize every feature id to zero-padded 3-digit string
+    return {
+      ...fc,
+      features: fc.features.map((f) => ({
+        ...f,
+        id: normalizeNumericId(f.id as string | number | undefined),
+      })),
+    };
+  })();
+
+  return worldFeaturesPromise;
+}
+
+interface RawRestCountry {
+  name?: { common?: string; official?: string };
+  cca2?: string;
+  cca3?: string;
+  ccn3?: string;
+  flags?: { svg?: string; png?: string; alt?: string };
+  capital?: string[];
+  region?: string;
+  subregion?: string;
+  currencies?: Record<string, { name?: string; symbol?: string }>;
+  languages?: Record<string, string>;
+  area?: number;
+  latlng?: [number, number];
+  borders?: string[];
+  landlocked?: boolean;
+  unMember?: boolean;
+  idd?: { root?: string; suffixes?: string[] };
+  demonyms?: { eng?: { m?: string; f?: string } };
+}
+
+function mapRestCountry(raw: RawRestCountry): CountryMetadata | null {
+  const cca3 = raw.cca3?.toUpperCase();
+  if (!cca3) return null;
+  const africaSubregion = SOVEREIGN_AFRICA_SUBREGIONS[cca3] ?? null;
+  const isSovereignAfrica = africaSubregion !== null;
+
+  const currencies: CountryCurrency[] = raw.currencies
+    ? Object.entries(raw.currencies).map(([code, val]) => ({
+        code,
+        name: val.name || code,
+        symbol: val.symbol || '',
+      }))
+    : [];
+
+  const languages = raw.languages ? Object.values(raw.languages) : [];
+  const latlng =
+    Array.isArray(raw.latlng) &&
+    raw.latlng.length === 2 &&
+    Number.isFinite(raw.latlng[0]) &&
+    Number.isFinite(raw.latlng[1])
+      ? ([raw.latlng[0], raw.latlng[1]] as [number, number])
+      : null;
+
+  const borders = Array.isArray(raw.borders)
+    ? raw.borders
+        .filter((b): b is string => typeof b === 'string' && b.trim().length === 3)
+        .map((b) => b.toUpperCase())
+    : [];
+
+  const callingCode = raw.idd?.root
+    ? `${raw.idd.root}${raw.idd.suffixes && raw.idd.suffixes.length === 1 ? raw.idd.suffixes[0] : ''}`
+    : null;
+
+  const demonym = raw.demonyms?.eng?.m || raw.demonyms?.eng?.f || null;
+
+  return {
+    cca2: raw.cca2?.toUpperCase() ?? '',
+    cca3,
+    ccn3: normalizeNumericId(raw.ccn3),
+    name: raw.name?.common ?? cca3,
+    officialName: raw.name?.official ?? raw.name?.common ?? cca3,
+    flagSvg: raw.flags?.svg ?? '',
+    flagPng: raw.flags?.png ?? '',
+    flagAlt: raw.flags?.alt ?? `Flag of ${raw.name?.common ?? cca3}`,
+    capital: raw.capital?.[0] ?? 'N/A',
+    region: raw.region ?? '',
+    subregion: africaSubregion ?? raw.subregion ?? raw.region ?? 'Other',
+    africaSubregion,
+    isSovereignAfrica,
+    currencies,
+    languages,
+    areaKm2: typeof raw.area === 'number' && Number.isFinite(raw.area) ? raw.area : null,
+    latlng,
+    borders,
+    landlocked: Boolean(raw.landlocked),
+    unMember: Boolean(raw.unMember),
+    callingCode,
+    demonym,
+  };
+}
+
+export async function fetchCountriesMetadata(
+  scope: 'africa' | 'all',
+  forceRefresh = false
+): Promise<{ countries: CountryMetadata[]; timestamp: number }> {
+  const cacheKey = `rest_countries_v2_${scope}`;
+  if (!forceRefresh) {
+    const cached = readCache<CountryMetadata[]>(cacheKey);
+    if (cached) {
+      return { countries: cached.data, timestamp: cached.timestamp };
+    }
+  }
+
+  const url = `/api/countries/${scope}${forceRefresh ? '?refresh=1' : ''}`;
+  const res = await fetch(url);
+  if (!res.ok) {
+    throw new Error(`Country metadata API error (${res.status})`);
+  }
+  const rawList = (await res.json()) as RawRestCountry[];
+  const countries = rawList
+    .map(mapRestCountry)
+    .filter((c): c is CountryMetadata => c !== null);
+
+  const timestamp = writeCache(cacheKey, countries);
+  return { countries, timestamp };
+}
+
+interface WorldBankRecord {
+  countryiso3code?: string;
+  date?: string;
+  value?: number | null;
+}
+
+async function fetchWorldBankBatchIndicator(
+  code: WorldBankIndicatorCode
+): Promise<Record<string, IndicatorPoint>> {
+  const url = `${WORLD_BANK_BASE}/country/all/indicator/${code}?format=json&mrv=1&per_page=350`;
+  const res = await fetch(url);
+  if (!res.ok) {
+    throw new Error(`World Bank API error for ${code} (${res.status})`);
+  }
+  const payload = (await res.json()) as [unknown, WorldBankRecord[]?];
+  const rows = Array.isArray(payload) && Array.isArray(payload[1]) ? payload[1] : [];
+
+  const result: Record<string, IndicatorPoint> = {};
+  for (const row of rows) {
+    const iso3 = row.countryiso3code?.toUpperCase();
+    const year = row.date ? Number(row.date) : NaN;
+    const value = row.value;
+    if (!iso3 || iso3.length !== 3 || !Number.isFinite(year) || value === null || value === undefined || !Number.isFinite(value)) {
+      continue;
+    }
+    const existing = result[iso3];
+    if (!existing || year > existing.year) {
+      result[iso3] = { year, value };
+    }
+  }
+  return result;
+}
+
+export async function fetchOverviewMetricsBatch(
+  forceRefresh = false
+): Promise<{ metricsByIso3: Record<string, CountryOverviewMetrics>; timestamp: number }> {
+  const cacheKey = 'wb_overview_batch_v2';
+  if (!forceRefresh) {
+    const cached = readCache<Record<string, CountryOverviewMetrics>>(cacheKey);
+    if (cached) {
+      return { metricsByIso3: cached.data, timestamp: cached.timestamp };
+    }
+  }
+
+  const results = await Promise.allSettled(
+    OVERVIEW_BATCH_CODES.map((code) => fetchWorldBankBatchIndicator(code))
+  );
+
+  const byCode: Partial<Record<WorldBankIndicatorCode, Record<string, IndicatorPoint>>> = {};
+  OVERVIEW_BATCH_CODES.forEach((code, idx) => {
+    const outcome = results[idx];
+    if (outcome.status === 'fulfilled') {
+      byCode[code] = outcome.value;
+    } else {
+      byCode[code] = {};
+    }
+  });
+
+  const allIso3 = new Set<string>(Object.keys(AI_READINESS_BASELINES));
+  Object.values(byCode).forEach((map) => {
+    if (!map) return;
+    Object.keys(map).forEach((iso3) => allIso3.add(iso3));
+  });
+
+  const metricsByIso3: Record<string, CountryOverviewMetrics> = {};
+  for (const iso3 of allIso3) {
+    const aiBase = AI_READINESS_BASELINES[iso3];
+    metricsByIso3[iso3] = {
+      gdp: byCode['NY.GDP.MKTP.CD']?.[iso3] ?? null,
+      population: byCode['SP.POP.TOTL']?.[iso3] ?? null,
+      gdpPerCapita: byCode['NY.GDP.PCAP.CD']?.[iso3] ?? null,
+      gdpGrowth: byCode['NY.GDP.MKTP.KD.ZG']?.[iso3] ?? null,
+      unemployment: byCode['SL.UEM.TOTL.ZS']?.[iso3] ?? null,
+      youthUnemployment: byCode['SL.UEM.1524.ZS']?.[iso3] ?? null,
+      laborParticipation: byCode['SL.TLF.CACT.ZS']?.[iso3] ?? null,
+      youthShare: byCode['SP.POP.0014.TO.ZS']?.[iso3] ?? null,
+      aiReadiness: aiBase ? { year: aiBase.year, value: aiBase.readinessIndex } : null,
+    };
+  }
+
+  const timestamp = writeCache(cacheKey, metricsByIso3);
+  return { metricsByIso3, timestamp };
+}
+
+async function fetchSingleCountryIndicator(
+  iso3: string,
+  code: WorldBankIndicatorCode
+): Promise<IndicatorSeries> {
+  const url = `${WORLD_BANK_BASE}/country/${encodeURIComponent(iso3)}/indicator/${code}?format=json&mrv=10`;
+  const res = await fetch(url);
+  if (!res.ok) {
+    return { code, latest: null, history: [] };
+  }
+  const payload = (await res.json()) as [unknown, WorldBankRecord[]?];
+  const rows = Array.isArray(payload) && Array.isArray(payload[1]) ? payload[1] : [];
+
+  const points: IndicatorPoint[] = [];
+  for (const row of rows) {
+    const year = row.date ? Number(row.date) : NaN;
+    const value = row.value;
+    if (Number.isFinite(year) && value !== null && value !== undefined && Number.isFinite(value)) {
+      points.push({ year, value });
+    }
+  }
+  // Sort chronologically ascending for time-series charts
+  points.sort((a, b) => a.year - b.year);
+  const latest = points.length > 0 ? points[points.length - 1] : null;
+  return { code, latest, history: points };
+}
+
+interface WorldBankMultiRecord extends WorldBankRecord {
+  indicator?: { id?: string };
+}
+
+async function fetchCountryIndicatorChunk(
+  iso3: string,
+  codes: WorldBankIndicatorCode[]
+): Promise<Partial<CountryFullIndicators>> {
+  const joined = codes.join(';');
+  const url = `${WORLD_BANK_BASE}/country/${encodeURIComponent(iso3)}/indicator/${joined}?source=2&format=json&mrv=10&per_page=250`;
+  const res = await fetch(url);
+  if (!res.ok) {
+    throw new Error(`World Bank chunk error (${res.status})`);
+  }
+  const payload = (await res.json()) as [unknown, WorldBankMultiRecord[]?];
+  if (!Array.isArray(payload) || !Array.isArray(payload[1])) {
+    throw new Error('World Bank chunk returned non-data envelope');
+  }
+  const rows = payload[1];
+
+  const buckets = new Map<WorldBankIndicatorCode, IndicatorPoint[]>();
+  codes.forEach((c) => buckets.set(c, []));
+
+  for (const row of rows) {
+    const code = row.indicator?.id as WorldBankIndicatorCode | undefined;
+    const year = row.date ? Number(row.date) : NaN;
+    const value = row.value;
+    if (
+      !code ||
+      !buckets.has(code) ||
+      !Number.isFinite(year) ||
+      value === null ||
+      value === undefined ||
+      !Number.isFinite(value)
+    ) {
+      continue;
+    }
+    buckets.get(code)!.push({ year, value });
+  }
+
+  const out: Partial<CountryFullIndicators> = {};
+  for (const code of codes) {
+    const pts = (buckets.get(code) ?? []).sort((a, b) => a.year - b.year);
+    out[code] = {
+      code,
+      latest: pts.length > 0 ? pts[pts.length - 1] : null,
+      history: pts,
+    };
+  }
+  return out;
+}
+
+export async function fetchCountryFullIndicators(
+  iso3: string,
+  forceRefresh = false
+): Promise<{ indicators: CountryFullIndicators; timestamp: number }> {
+  const upper = iso3.toUpperCase();
+  const cacheKey = `wb_country_v6_${upper}`;
+  if (!forceRefresh) {
+    const cached = readCache<CountryFullIndicators>(cacheKey);
+    if (cached) {
+      return { indicators: cached.data, timestamp: cached.timestamp };
+    }
+  }
+
+  const allCodes = ALL_WORLD_BANK_INDICATORS.map((d) => d.code);
+  const chunkSize = 8;
+  const chunks: WorldBankIndicatorCode[][] = [];
+  for (let i = 0; i < allCodes.length; i += chunkSize) {
+    chunks.push(allCodes.slice(i, i + chunkSize));
+  }
+
+  const indicators = {} as CountryFullIndicators;
+  const chunkResults = await Promise.allSettled(
+    chunks.map((chunk) => fetchCountryIndicatorChunk(upper, chunk))
+  );
+
+  const missingCodes: WorldBankIndicatorCode[] = [];
+  chunks.forEach((chunk, idx) => {
+    const res = chunkResults[idx];
+    if (res.status === 'fulfilled') {
+      chunk.forEach((code) => {
+        indicators[code] = res.value[code] ?? { code, latest: null, history: [] };
+      });
+    } else {
+      missingCodes.push(...chunk);
+    }
+  });
+
+  if (missingCodes.length > 0) {
+    const fallback = await Promise.allSettled(
+      missingCodes.map((code) => fetchSingleCountryIndicator(upper, code))
+    );
+    missingCodes.forEach((code, idx) => {
+      const outcome = fallback[idx];
+      indicators[code] =
+        outcome.status === 'fulfilled' ? outcome.value : { code, latest: null, history: [] };
+    });
+  }
+
+  const timestamp = writeCache(cacheKey, indicators);
+  return { indicators, timestamp };
+}
+
+export async function fetchCountryBriefing(payload: {
+  iso3: string;
+  countryName: string;
+  subregion: string;
+  capital: string;
+  gdpDisplay: string;
+  populationDisplay: string;
+  gdpGrowthDisplay: string;
+}): Promise<CountryBriefing> {
+  const res = await fetch('/api/briefing', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+
+  const data = (await res.json().catch(() => ({}))) as Partial<CountryBriefing> & {
+    error?: string;
+  };
+  if (!res.ok) {
+    throw new Error(data.error || `Briefing request failed (${res.status})`);
+  }
+
+  return {
+    iso3: payload.iso3,
+    countryName: payload.countryName,
+    content: data.content || '',
+    sources: Array.isArray(data.sources) ? data.sources : [],
+    generatedAt: data.generatedAt || new Date().toISOString(),
+  };
+}
+
+export async function fetchCountrySectorReport(payload: {
+  iso3: string;
+  countryName: string;
+  subregion: string;
+  sectorId: import('../types/atlas').IndustrySectorId;
+  worldBankContext: string;
+  forceRefresh?: boolean;
+}): Promise<import('../types/atlas').CountrySectorReport> {
+  const res = await fetch('/api/sector-deep-dive', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+
+  const data = (await res.json().catch(() => ({}))) as Partial<
+    import('../types/atlas').CountrySectorReport
+  > & {
+    error?: string;
+  };
+  if (!res.ok) {
+    throw new Error(data.error || `Sector deep-dive request failed (${res.status})`);
+  }
+
+  return {
+    iso3: payload.iso3,
+    countryName: payload.countryName,
+    sectorId: data.sectorId ?? payload.sectorId,
+    sectorLabel: data.sectorLabel ?? payload.sectorId,
+    content: data.content || '',
+    sources: Array.isArray(data.sources) ? data.sources : [],
+    generatedAt: data.generatedAt || new Date().toISOString(),
+  };
+}
+
+export async function fetchCountryDossier(
+  country: CountryMetadata,
+  forceRefresh = false
+): Promise<CountryDossierData> {
+  const upper = country.cca3.toUpperCase();
+  const cacheKey = `country_dossier_v1_${upper}`;
+  if (!forceRefresh) {
+    const cached = readCache<CountryDossierData>(cacheKey);
+    if (cached) {
+      return cached.data;
+    }
+  }
+
+  const params = new URLSearchParams({
+    name: country.name,
+    officialName: country.officialName,
+  });
+  if (country.latlng) {
+    params.set('lat', String(country.latlng[0]));
+    params.set('lon', String(country.latlng[1]));
+  }
+  if (forceRefresh) {
+    params.set('refresh', '1');
+  }
+
+  const res = await fetch(`/api/country-dossier/${encodeURIComponent(upper)}?${params.toString()}`);
+  if (!res.ok) {
+    throw new Error(`Country dossier API error (${res.status})`);
+  }
+  const data = (await res.json()) as CountryDossierData;
+  writeCache(cacheKey, data);
+  return data;
+}
+
+export async function fetchCountryAiIntelligence(payload: {
+  iso3: string;
+  countryName: string;
+  subregion: string;
+  internetPct?: number | null;
+  gdpPerCapita?: number | null;
+  forceRefresh?: boolean;
+}): Promise<CountryAiIntelligence> {
+  const upper = payload.iso3.toUpperCase();
+  const cacheKey = `ai_intel_v1_${upper}`;
+  if (!payload.forceRefresh) {
+    const cached = readCache<CountryAiIntelligence>(cacheKey);
+    if (cached) return cached.data;
+  }
+
+  const baseline = AI_READINESS_BASELINES[upper] ?? null;
+  const res = await fetch('/api/ai-intelligence', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      ...payload,
+      iso3: upper,
+      baseline,
+    }),
+  });
+  const data = (await res.json().catch(() => ({}))) as Partial<CountryAiIntelligence> & {
+    error?: string;
+  };
+  if (!res.ok) {
+    throw new Error(data.error || `AI intelligence request failed (${res.status})`);
+  }
+  const result = data as CountryAiIntelligence;
+  writeCache(cacheKey, result);
+  return result;
+}
+
+export async function fetchCountryTrendsSentiment(payload: {
+  iso2: string;
+  iso3: string;
+  countryName: string;
+  subregion: string;
+  horizon: TimeHorizon;
+  forceRefresh?: boolean;
+}): Promise<CountryTrendsSentiment> {
+  const upper3 = payload.iso3.toUpperCase();
+  const upper2 = payload.iso2.toUpperCase();
+  const cacheKey = `trends_sent_v2_${upper3}_${payload.horizon}`;
+  if (!payload.forceRefresh) {
+    const cached = readCache<CountryTrendsSentiment>(cacheKey);
+    if (cached && Date.now() - cached.timestamp < 1000 * 60 * 30) {
+      return cached.data;
+    }
+  }
+
+  const res = await fetch('/api/trends-sentiment', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      ...payload,
+      iso2: upper2,
+      iso3: upper3,
+    }),
+  });
+  const data = (await res.json().catch(() => ({}))) as Partial<CountryTrendsSentiment> & {
+    error?: string;
+  };
+  if (!res.ok) {
+    throw new Error(data.error || `Trends & sentiment request failed (${res.status})`);
+  }
+  const result = data as CountryTrendsSentiment;
+  writeCache(cacheKey, result);
+  return result;
+}
+
+export async function fetchSectorWorkforceProfile(payload: {
+  iso3: string;
+  countryName: string;
+  subregion: string;
+  sectorId: IndustrySectorId;
+  laborContext: {
+    totalLaborForce?: number | null;
+    population?: number | null;
+    gdpUsd?: number | null;
+    agrEmplPct?: number | null;
+    indEmplPct?: number | null;
+    srvEmplPct?: number | null;
+    urbanPct?: number | null;
+    femalePopPct?: number | null;
+    literacyPct?: number | null;
+    aiReadinessIndex?: number | null;
+  };
+  forceRefresh?: boolean;
+}): Promise<SectorWorkforceProfile> {
+  const upper = payload.iso3.toUpperCase();
+  const cacheKey = `sector_wf_v1_${upper}_${payload.sectorId}`;
+  if (!payload.forceRefresh) {
+    const cached = readCache<SectorWorkforceProfile>(cacheKey);
+    if (cached) return cached.data;
+  }
+
+  const res = await fetch('/api/sector-workforce', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      ...payload,
+      iso3: upper,
+    }),
+  });
+  const data = (await res.json().catch(() => ({}))) as Partial<SectorWorkforceProfile> & {
+    error?: string;
+  };
+  if (!res.ok) {
+    throw new Error(data.error || `Sector workforce request failed (${res.status})`);
+  }
+  const result = data as SectorWorkforceProfile;
+  writeCache(cacheKey, result);
+  return result;
+}
+
+export async function fetchCountryHumanInterest(
+  country: CountryMetadata,
+  forceRefresh = false
+): Promise<CountryHumanInterestData> {
+  const upper = country.cca3.toUpperCase();
+  const cacheKey = `human_interest_v1_${upper}`;
+  if (!forceRefresh) {
+    const cached = readCache<CountryHumanInterestData>(cacheKey);
+    if (cached && Date.now() - cached.timestamp < 1000 * 60 * 60) {
+      return cached.data;
+    }
+  }
+
+  const res = await fetch('/api/human-interest', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      iso3: upper,
+      countryName: country.name,
+      forceRefresh,
+    }),
+  });
+  const data = (await res.json().catch(() => ({}))) as Partial<CountryHumanInterestData> & {
+    error?: string;
+  };
+  if (!res.ok) {
+    throw new Error(data.error || `Human-interest request failed (${res.status})`);
+  }
+  const result = data as CountryHumanInterestData;
+  writeCache(cacheKey, result);
+  return result;
+}
+
+export async function fetchGlobalWeatherDisruptions(
+  forceRefresh = false
+): Promise<GlobalWeatherDisruptionsPayload> {
+  const url = `/api/weather-disruptions${forceRefresh ? '?refresh=1' : ''}`;
+  const res = await fetch(url);
+  if (!res.ok) {
+    throw new Error(`Weather disruptions API error (${res.status})`);
+  }
+  return (await res.json()) as GlobalWeatherDisruptionsPayload;
+}
+
+export async function fetchOceanTurmoil(
+  forceRefresh = false
+): Promise<OceanTurmoilPayload> {
+  const url = `/api/ocean-turmoil${forceRefresh ? '?refresh=1' : ''}`;
+  const res = await fetch(url);
+  if (!res.ok) {
+    throw new Error(`Ocean turmoil API error (${res.status})`);
+  }
+  return (await res.json()) as OceanTurmoilPayload;
+}
+
+export async function fetchEncyclopediaArticle(
+  country: CountryMetadata,
+  source: EncyclopediaSourceId
+): Promise<EncyclopediaArticle> {
+  const params = new URLSearchParams({
+    name: country.name,
+    officialName: country.officialName,
+    source,
+  });
+  const res = await fetch(`/api/encyclopedia-reader?${params.toString()}`);
+  const data = (await res.json().catch(() => ({}))) as Partial<EncyclopediaArticle> & {
+    error?: string;
+  };
+  if (!res.ok) {
+    throw new Error(data.error || `Encyclopedia reader error (${res.status})`);
+  }
+  return data as EncyclopediaArticle;
+}
+
+export async function fetchCountryOfficialStats(
+  country: CountryMetadata,
+  forceRefresh = false
+): Promise<CountryOfficialStatsPayload> {
+  const upper = country.cca3.toUpperCase();
+  const cacheKey = `official_stats_v1_${upper}`;
+  if (!forceRefresh) {
+    const cached = readCache<CountryOfficialStatsPayload>(cacheKey);
+    if (cached) return cached.data;
+  }
+
+  const params = new URLSearchParams();
+  if (country.ccn3) params.set('ccn3', country.ccn3);
+  if (forceRefresh) params.set('refresh', '1');
+  const qs = params.toString();
+  const res = await fetch(`/api/official-stats/${encodeURIComponent(upper)}${qs ? `?${qs}` : ''}`);
+  const data = (await res.json().catch(() => ({}))) as Partial<CountryOfficialStatsPayload> & {
+    error?: string;
+  };
+  if (!res.ok) {
+    throw new Error(data.error || `Official statistics error (${res.status})`);
+  }
+  const result = data as CountryOfficialStatsPayload;
+  writeCache(cacheKey, result);
+  return result;
+}
+
+export async function fetchCountryLiveFeed(
+  country: CountryMetadata,
+  forceRefresh = false
+): Promise<CountryLiveFeedPayload> {
+  const upper = country.cca3.toUpperCase();
+  const params = new URLSearchParams({
+    iso3: upper,
+    name: country.name,
+  });
+  if (forceRefresh) params.set('refresh', '1');
+
+  const res = await fetch(`/api/country-live-feed?${params.toString()}`);
+  const data = (await res.json().catch(() => ({}))) as Partial<CountryLiveFeedPayload> & {
+    error?: string;
+  };
+  if (!res.ok) {
+    throw new Error(data.error || `Country live feed error (${res.status})`);
+  }
+  return data as CountryLiveFeedPayload;
+}
+
+

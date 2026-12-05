@@ -1,0 +1,416 @@
+import type {
+  AfricaSubregion,
+  ChoroplethMetricKey,
+  IndustrySectorId,
+  SmallNationPin,
+  WorldBankIndicatorCode,
+} from '../types/atlas';
+
+/**
+ * All 54 UN-recognized sovereign African states mapped to their canonical
+ * 5-region African subregion classification (North, West, East, Central, Southern).
+ */
+export const SOVEREIGN_AFRICA_SUBREGIONS: Record<
+  string,
+  Exclude<AfricaSubregion, 'All'>
+> = {
+  // North Africa (6)
+  DZA: 'North Africa',
+  EGY: 'North Africa',
+  LBY: 'North Africa',
+  MAR: 'North Africa',
+  SDN: 'North Africa',
+  TUN: 'North Africa',
+
+  // West Africa (16)
+  BEN: 'West Africa',
+  BFA: 'West Africa',
+  CPV: 'West Africa',
+  CIV: 'West Africa',
+  GMB: 'West Africa',
+  GHA: 'West Africa',
+  GIN: 'West Africa',
+  GNB: 'West Africa',
+  LBR: 'West Africa',
+  MLI: 'West Africa',
+  MRT: 'West Africa',
+  NER: 'West Africa',
+  NGA: 'West Africa',
+  SEN: 'West Africa',
+  SLE: 'West Africa',
+  TGO: 'West Africa',
+
+  // Central Africa (9)
+  AGO: 'Central Africa',
+  CMR: 'Central Africa',
+  CAF: 'Central Africa',
+  TCD: 'Central Africa',
+  COG: 'Central Africa',
+  COD: 'Central Africa',
+  GNQ: 'Central Africa',
+  GAB: 'Central Africa',
+  STP: 'Central Africa',
+
+  // East Africa (18)
+  BDI: 'East Africa',
+  COM: 'East Africa',
+  DJI: 'East Africa',
+  ERI: 'East Africa',
+  ETH: 'East Africa',
+  KEN: 'East Africa',
+  MDG: 'East Africa',
+  MWI: 'East Africa',
+  MUS: 'East Africa',
+  MOZ: 'East Africa',
+  RWA: 'East Africa',
+  SYC: 'East Africa',
+  SOM: 'East Africa',
+  SSD: 'East Africa',
+  TZA: 'East Africa',
+  UGA: 'East Africa',
+  ZMB: 'East Africa',
+  ZWE: 'East Africa',
+
+  // Southern Africa (5)
+  BWA: 'Southern Africa',
+  SWZ: 'Southern Africa',
+  LSO: 'Southern Africa',
+  NAM: 'Southern Africa',
+  ZAF: 'Southern Africa',
+};
+
+export const AFRICA_SUBREGION_LIST: AfricaSubregion[] = [
+  'All',
+  'North Africa',
+  'West Africa',
+  'East Africa',
+  'Central Africa',
+  'Southern Africa',
+];
+
+/**
+ * 12 small and island African nations given clickable glassmorphic pin/halo
+ * indicators so they are effortless to hover and click at continental zoom.
+ */
+export const SMALL_AFRICAN_NATION_PINS: SmallNationPin[] = [
+  { iso3: 'CPV', name: 'Cabo Verde', coordinates: [-23.605, 15.111] },
+  { iso3: 'STP', name: 'São Tomé & Príncipe', coordinates: [6.613, 0.186] },
+  { iso3: 'SYC', name: 'Seychelles', coordinates: [55.492, -4.679] },
+  { iso3: 'COM', name: 'Comoros', coordinates: [43.333, -11.645] },
+  { iso3: 'MUS', name: 'Mauritius', coordinates: [57.552, -20.348] },
+  { iso3: 'GMB', name: 'The Gambia', coordinates: [-15.31, 13.443] },
+  { iso3: 'DJI', name: 'Djibouti', coordinates: [42.59, 11.825] },
+  { iso3: 'SWZ', name: 'Eswatini', coordinates: [31.466, -26.522] },
+  { iso3: 'LSO', name: 'Lesotho', coordinates: [28.233, -29.61] },
+  { iso3: 'RWA', name: 'Rwanda', coordinates: [29.874, -1.94] },
+  { iso3: 'BDI', name: 'Burundi', coordinates: [29.919, -3.373] },
+  { iso3: 'GNQ', name: 'Equatorial Guinea', coordinates: [10.268, 1.651] },
+];
+
+export interface ChoroplethMetricMeta {
+  key: ChoroplethMetricKey;
+  label: string;
+  shortLabel: string;
+  code: WorldBankIndicatorCode | 'AI.READINESS.IDX';
+  unit: 'currency' | 'number' | 'percent' | 'index';
+  scaleType: 'log' | 'linear';
+  description: string;
+}
+
+export const CHOROPLETH_METRICS: ChoroplethMetricMeta[] = [
+  {
+    key: 'gdp',
+    label: 'Nominal GDP (USD)',
+    shortLabel: 'Nominal GDP',
+    code: 'NY.GDP.MKTP.CD',
+    unit: 'currency',
+    scaleType: 'log',
+    description: 'Total gross domestic product in current US dollars',
+  },
+  {
+    key: 'population',
+    label: 'Total Population',
+    shortLabel: 'Population',
+    code: 'SP.POP.TOTL',
+    unit: 'number',
+    scaleType: 'log',
+    description: 'Total midyear resident population count',
+  },
+  {
+    key: 'gdpPerCapita',
+    label: 'GDP per Capita',
+    shortLabel: 'GDP / Capita',
+    code: 'NY.GDP.PCAP.CD',
+    unit: 'currency',
+    scaleType: 'log',
+    description: 'Gross domestic product divided by midyear population (current USD)',
+  },
+  {
+    key: 'aiReadiness',
+    label: 'AI Adoption & Readiness',
+    shortLabel: 'AI Readiness',
+    code: 'AI.READINESS.IDX',
+    unit: 'index',
+    scaleType: 'linear',
+    description: 'National AI Readiness & Adoption Index (0–100, Oxford Insights / ITU benchmark)',
+  },
+  {
+    key: 'unemployment',
+    label: 'Unemployment Rate (%)',
+    shortLabel: 'Unemployment',
+    code: 'SL.UEM.TOTL.ZS',
+    unit: 'percent',
+    scaleType: 'linear',
+    description: 'Share of the labor force without work but available for employment (ILO estimate)',
+  },
+  {
+    key: 'youthShare',
+    label: 'Youth Share (Ages 0–14 %)',
+    shortLabel: 'Youth (0–14)',
+    code: 'SP.POP.0014.TO.ZS',
+    unit: 'percent',
+    scaleType: 'linear',
+    description: 'Percentage of total population between ages 0 and 14',
+  },
+];
+
+export interface IndicatorDefinition {
+  code: WorldBankIndicatorCode;
+  label: string;
+  category:
+    | 'Economy'
+    | 'Fiscal & Trade'
+    | 'Industry'
+    | 'Trade & Infra'
+    | 'Health & Education'
+    | 'Climate'
+    | 'Demographics'
+    | 'Employment';
+  unit: 'currency' | 'number' | 'percent' | 'years' | 'index' | 'tonnes';
+}
+
+export const ALL_WORLD_BANK_INDICATORS: IndicatorDefinition[] = [
+  // Economy
+  { code: 'NY.GDP.MKTP.CD', label: 'Nominal GDP (Current USD)', category: 'Economy', unit: 'currency' },
+  { code: 'NY.GDP.PCAP.CD', label: 'GDP per Capita (Current USD)', category: 'Economy', unit: 'currency' },
+  { code: 'NY.GDP.MKTP.KD.ZG', label: 'Annual GDP Growth (%)', category: 'Economy', unit: 'percent' },
+
+  // Macro Fiscal, Trade & Investment
+  { code: 'FP.CPI.TOTL.ZG', label: 'Consumer Price Inflation (Annual %)', category: 'Fiscal & Trade', unit: 'percent' },
+  { code: 'NE.EXP.GNFS.ZS', label: 'Exports of Goods & Services (% of GDP)', category: 'Fiscal & Trade', unit: 'percent' },
+  { code: 'NE.IMP.GNFS.ZS', label: 'Imports of Goods & Services (% of GDP)', category: 'Fiscal & Trade', unit: 'percent' },
+  { code: 'BX.KLT.DINV.WD.GD.ZS', label: 'Foreign Direct Investment Net Inflows (% of GDP)', category: 'Fiscal & Trade', unit: 'percent' },
+  { code: 'GC.TAX.TOTL.GD.ZS', label: 'Tax Revenue (% of GDP)', category: 'Fiscal & Trade', unit: 'percent' },
+  { code: 'MS.MIL.XPND.GD.ZS', label: 'Military Expenditure (% of GDP)', category: 'Fiscal & Trade', unit: 'percent' },
+
+  // Industry & Sector Performance (% of GDP & YoY Real Growth)
+  { code: 'NV.AGR.TOTL.ZS', label: 'Agriculture, Forestry & Fishing (% of GDP)', category: 'Industry', unit: 'percent' },
+  { code: 'NV.IND.TOTL.ZS', label: 'Industry & Construction (% of GDP)', category: 'Industry', unit: 'percent' },
+  { code: 'NV.SRV.TOTL.ZS', label: 'Services (% of GDP)', category: 'Industry', unit: 'percent' },
+  { code: 'NV.IND.MANF.ZS', label: 'Manufacturing Value Added (% of GDP)', category: 'Industry', unit: 'percent' },
+  { code: 'NV.IND.MANF.CD', label: 'Manufacturing Value Added (Current USD)', category: 'Industry', unit: 'currency' },
+  { code: 'NV.IND.MANF.KD.ZG', label: 'Manufacturing Annual Growth (%)', category: 'Industry', unit: 'percent' },
+  { code: 'NV.AGR.TOTL.KD.ZG', label: 'Agriculture Annual Growth (%)', category: 'Industry', unit: 'percent' },
+  { code: 'NV.IND.TOTL.KD.ZG', label: 'Industry & Construction Annual Growth (%)', category: 'Industry', unit: 'percent' },
+  { code: 'NV.SRV.TOTL.KD.ZG', label: 'Services Annual Growth (%)', category: 'Industry', unit: 'percent' },
+
+  // Trade Composition, Energy & Industrial Readiness
+  { code: 'TX.VAL.MANF.ZS.UN', label: 'Manufactures Exports (% of Merchandise)', category: 'Trade & Infra', unit: 'percent' },
+  { code: 'TX.VAL.TECH.MF.ZS', label: 'High-Technology Exports (% of Mfg Exports)', category: 'Trade & Infra', unit: 'percent' },
+  { code: 'TX.VAL.FUEL.ZS.UN', label: 'Fuel Exports (% of Merchandise)', category: 'Trade & Infra', unit: 'percent' },
+  { code: 'TX.VAL.MMTL.ZS.UN', label: 'Ores & Metals Exports (% of Merchandise)', category: 'Trade & Infra', unit: 'percent' },
+  { code: 'TX.VAL.FOOD.ZS.UN', label: 'Food Exports (% of Merchandise)', category: 'Trade & Infra', unit: 'percent' },
+  { code: 'EG.ELC.ACCS.ZS', label: 'Access to Electricity (% of Population)', category: 'Trade & Infra', unit: 'percent' },
+  { code: 'EG.FEC.RNEW.ZS', label: 'Renewable Energy Share (% of Final Energy)', category: 'Trade & Infra', unit: 'percent' },
+  { code: 'IT.NET.USER.ZS', label: 'Internet Adoption (% of Population)', category: 'Trade & Infra', unit: 'percent' },
+  { code: 'IT.CEL.SETS.P2', label: 'Mobile Cellular Subscriptions (per 100 People)', category: 'Trade & Infra', unit: 'number' },
+  { code: 'BX.GSR.CCIS.ZS', label: 'ICT Service Exports (% of Service Exports)', category: 'Trade & Infra', unit: 'percent' },
+  { code: 'BX.GSR.TRAN.ZS', label: 'Transport Services (% of Service Exports)', category: 'Trade & Infra', unit: 'percent' },
+
+  // Health, Education, Equality & Human Well-Being
+  { code: 'SH.XPD.CHEX.GD.ZS', label: 'Current Health Expenditure (% of GDP)', category: 'Health & Education', unit: 'percent' },
+  { code: 'SE.XPD.TOTL.GD.ZS', label: 'Government Education Expenditure (% of GDP)', category: 'Health & Education', unit: 'percent' },
+  { code: 'SE.ADT.LITR.ZS', label: 'Adult Literacy Rate (% Ages 15+)', category: 'Health & Education', unit: 'percent' },
+  { code: 'SP.DYN.TFRT.IN', label: 'Fertility Rate (Births per Woman)', category: 'Health & Education', unit: 'number' },
+  { code: 'SI.POV.GINI', label: 'Gini Income Inequality Index (0–100)', category: 'Health & Education', unit: 'index' },
+  { code: 'SH.H2O.BASW.ZS', label: 'Basic Drinking Water Access (% of Population)', category: 'Health & Education', unit: 'percent' },
+  { code: 'SH.STA.BASS.ZS', label: 'Basic Sanitation Services (% of Population)', category: 'Health & Education', unit: 'percent' },
+  { code: 'SP.DYN.IMRT.IN', label: 'Infant Mortality Rate (per 1,000 Live Births)', category: 'Health & Education', unit: 'number' },
+  { code: 'SG.GEN.PARL.ZS', label: 'Women in National Parliament (%)', category: 'Health & Education', unit: 'percent' },
+  { code: 'SM.POP.NETM', label: 'Net Migration (Annual Population Flow)', category: 'Health & Education', unit: 'number' },
+  { code: 'SN.ITK.DEFC.ZS', label: 'Prevalence of Undernourishment (% of Population)', category: 'Health & Education', unit: 'percent' },
+
+  // Climate & Land Use
+  { code: 'EN.GHG.CO2.PC.CE.AR5', label: 'CO₂ Emissions per Capita (t CO₂e)', category: 'Climate', unit: 'tonnes' },
+  { code: 'AG.LND.FRST.ZS', label: 'Forest Area (% of Land Area)', category: 'Climate', unit: 'percent' },
+  { code: 'AG.LND.ARBL.ZS', label: 'Arable Land (% of Land Area)', category: 'Climate', unit: 'percent' },
+
+  // Demographics
+  { code: 'SP.POP.TOTL', label: 'Total Population', category: 'Demographics', unit: 'number' },
+  { code: 'SP.POP.GROW', label: 'Annual Population Growth (%)', category: 'Demographics', unit: 'percent' },
+  { code: 'SP.POP.0014.TO.ZS', label: 'Population Ages 0–14 (%)', category: 'Demographics', unit: 'percent' },
+  { code: 'SP.POP.1564.TO.ZS', label: 'Population Ages 15–64 (%)', category: 'Demographics', unit: 'percent' },
+  { code: 'SP.POP.65UP.TO.ZS', label: 'Population Ages 65+ (%)', category: 'Demographics', unit: 'percent' },
+  { code: 'SP.POP.TOTL.FE.ZS', label: 'Female Population (%)', category: 'Demographics', unit: 'percent' },
+  { code: 'SP.URB.TOTL.IN.ZS', label: 'Urban Population (%)', category: 'Demographics', unit: 'percent' },
+  { code: 'SP.DYN.LE00.IN', label: 'Life Expectancy at Birth (Years)', category: 'Demographics', unit: 'years' },
+
+  // Employment & Labor
+  { code: 'SL.UEM.TOTL.ZS', label: 'Total Unemployment Rate (%)', category: 'Employment', unit: 'percent' },
+  { code: 'SL.UEM.1524.ZS', label: 'Youth Unemployment Ages 15–24 (%)', category: 'Employment', unit: 'percent' },
+  { code: 'SL.TLF.CACT.ZS', label: 'Labor Force Participation Rate (%)', category: 'Employment', unit: 'percent' },
+  { code: 'SL.TLF.TOTL.IN', label: 'Total Labor Force (Workers)', category: 'Employment', unit: 'number' },
+  { code: 'SL.AGR.EMPL.ZS', label: 'Employment in Agriculture (% of Total)', category: 'Employment', unit: 'percent' },
+  { code: 'SL.IND.EMPL.ZS', label: 'Employment in Industry (% of Total)', category: 'Employment', unit: 'percent' },
+  { code: 'SL.SRV.EMPL.ZS', label: 'Employment in Services (% of Total)', category: 'Employment', unit: 'percent' },
+];
+
+export interface IndustrySectorMeta {
+  id: IndustrySectorId;
+  label: string;
+  shortLabel: string;
+  scopeSummary: string;
+}
+
+export const INDUSTRY_SECTOR_CATALOG: IndustrySectorMeta[] = [
+  {
+    id: 'all',
+    label: 'All Major Sectors',
+    shortLabel: 'All Sectors',
+    scopeSummary:
+      'Cross-sector performance across technology, healthcare, manufacturing, finance, EVs, automotive/ICE, energy, agriculture, and services.',
+  },
+  {
+    id: 'tech',
+    label: 'Technology, AI & Telecoms',
+    shortLabel: 'Technology',
+    scopeSummary:
+      'Software, AI adoption, mobile money, 4G/5G connectivity, cloud/data centers, and digital developer ecosystems.',
+  },
+  {
+    id: 'healthcare',
+    label: 'Healthcare & Life Sciences',
+    shortLabel: 'Healthcare',
+    scopeSummary:
+      'Public/private hospital networks, clinicians & nurses, pharmaceuticals, health tech, and national medical expenditure.',
+  },
+  {
+    id: 'manufacturing',
+    label: 'Manufacturing & Industrialization',
+    shortLabel: 'Manufacturing',
+    scopeSummary:
+      'Factory output growth, industrial parks/SEZs, heavy industry, textiles, pharmaceuticals, and export competitiveness.',
+  },
+  {
+    id: 'finance',
+    label: 'Finance, Banking & Insurance',
+    shortLabel: 'Finance',
+    scopeSummary:
+      'Commercial banks, capital markets, central bank policy, microfinance, insurance penetration, and fintech rails.',
+  },
+  {
+    id: 'agriculture',
+    label: 'Agriculture & Agribusiness',
+    shortLabel: 'Agriculture',
+    scopeSummary:
+      'Crop & livestock output, export commodities, climate resilience, and domestic agro-processing value chains.',
+  },
+  {
+    id: 'energy',
+    label: 'Energy & Renewables',
+    shortLabel: 'Energy',
+    scopeSummary:
+      'Power grids, utility-scale solar/wind/hydro/geothermal, LNG & hydrocarbons, and energy access buildout.',
+  },
+  {
+    id: 'mining',
+    label: 'Mining & Critical Minerals',
+    shortLabel: 'Mining',
+    scopeSummary:
+      'Lithium, cobalt, copper, platinum, gold, bauxite, iron ore, rare earths, smelting, and domestic beneficiation.',
+  },
+  {
+    id: 'ev',
+    label: 'Electric Vehicles & Clean Mobility',
+    shortLabel: 'Electric Vehicles',
+    scopeSummary:
+      'EV adoption, e-bus/e-moto assembly, battery & charging buildout, tariff incentives, and grid readiness.',
+  },
+  {
+    id: 'ice',
+    label: 'Internal Combustion & Automotive',
+    shortLabel: 'Automotive / ICE',
+    scopeSummary:
+      'ICE vehicle sales & imports, CKD/SKD assembly plants, OEM footprint, fuel standards, and transition pressures.',
+  },
+  {
+    id: 'tourism',
+    label: 'Tourism, Hospitality & Aviation',
+    shortLabel: 'Tourism',
+    scopeSummary:
+      'International arrivals, national carriers & air hubs, eco-tourism, UNESCO heritage sites, and hospitality revenue.',
+  },
+  {
+    id: 'education',
+    label: 'Education, Research & EdTech',
+    shortLabel: 'Education',
+    scopeSummary:
+      'Higher education & STEM pipelines, vocational TVET systems, public education spend, R&D labs, and digital learning.',
+  },
+  {
+    id: 'construction',
+    label: 'Real Estate & Infrastructure',
+    shortLabel: 'Infrastructure',
+    scopeSummary:
+      'Urban housing, highways, deepwater ports, rail networks, cement & steel output, and smart-city mega-projects.',
+  },
+  {
+    id: 'creative',
+    label: 'Creative Economy, Media & Sports',
+    shortLabel: 'Creative & Media',
+    scopeSummary:
+      'Film, music & streaming exports, gaming & creator ecosystems, publishing, fashion, and commercial sports.',
+  },
+  {
+    id: 'aerospace',
+    label: 'Aerospace, SpaceTech & Defense',
+    shortLabel: 'Aerospace',
+    scopeSummary:
+      'Earth-observation satellites, space agencies, autonomous drone cargo logistics, aviation MRO, and defense industry.',
+  },
+  {
+    id: 'services',
+    label: 'Services, Trade & Logistics',
+    shortLabel: 'Trade & Logistics',
+    scopeSummary:
+      'Ports, maritime & rail corridors, wholesale/retail trade, and BPO/ICT service exports.',
+  },
+];
+
+export const OVERVIEW_BATCH_CODES: WorldBankIndicatorCode[] = [
+  'NY.GDP.MKTP.CD',
+  'SP.POP.TOTL',
+  'NY.GDP.PCAP.CD',
+  'NY.GDP.MKTP.KD.ZG',
+  'SL.UEM.TOTL.ZS',
+  'SL.UEM.1524.ZS',
+  'SL.TLF.CACT.ZS',
+  'SP.POP.0014.TO.ZS',
+];
+
+/**
+ * Refined emerald -> cyan -> amber choropleth ramp for dark editorial ocean canvas.
+ */
+export const CHOROPLETH_PALETTE = [
+  '#064E3B', // Deep emerald
+  '#0F766E', // Rich teal
+  '#0891B2', // Oceanic cyan
+  '#38BDF8', // Crisp sky cyan
+  '#F59E0B', // Editorial amber
+  '#FBBF24', // Luminous gold
+];
+
+export const NO_DATA_FILL = '#1A2333';
+export const MUTED_WORLD_FILL = '#101724';
+export const MUTED_WORLD_STROKE = '#1E293B';
+export const AFRICA_STROKE = '#0B111E';
