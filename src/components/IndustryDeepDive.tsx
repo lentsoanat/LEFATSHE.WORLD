@@ -36,7 +36,12 @@ import {
   Wheat,
   Zap,
 } from 'lucide-react';
+import { motion } from 'motion/react';
 import { INDUSTRY_SECTOR_CATALOG } from '../data/africaConstants';
+import {
+  METRIC_CARD_LAYOUT_TRANSITION,
+  getTabMetricSlotIds,
+} from '../utils/drawerMetricLayout';
 import type {
   CountryFullIndicators,
   CountryMetadata,
@@ -915,24 +920,42 @@ export function IndustryDeepDive({
             </button>
           </div>
 
-          {/* Instant Official World Bank Baseline Context */}
-          <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-4">
-            {sectorBaselineMetrics.map((m) => {
+          {/* Instant Official World Bank Baseline Context (Layout-animated) */}
+          {(() => {
+            const sectorSlots = getTabMetricSlotIds('sectors');
+            return (
+          <motion.div
+            layout
+            transition={METRIC_CARD_LAYOUT_TRANSITION}
+            data-testid="sectors-metric-grid"
+            className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-4"
+          >
+            {sectorBaselineMetrics.map((m, idx) => {
               const isNA = m.value === DATA_NA_LABEL;
               const isPos = m.value.startsWith('+');
               const isNeg = m.value.startsWith('-');
+              const slotId = sectorSlots[idx];
               return (
-                <div
+                <motion.div
                   key={`${selectedSector}-${m.code}-${m.label}`}
+                  layout
+                  layoutId={slotId}
+                  transition={METRIC_CARD_LAYOUT_TRANSITION}
+                  initial={slotId ? false : { opacity: 0, scale: 0.96 }}
+                  animate={{ opacity: 1, scale: 1 }}
+                  style={{ borderRadius: 8 }}
+                  data-metric-layout-card="true"
                   className="rounded-lg border border-slate-900/10 dark:border-white/[0.08] bg-slate-50/80 dark:bg-white/[0.025] px-2.5 py-2"
                 >
-                  <div
+                  <motion.div
+                    layout="position"
                     className="truncate text-[10.5px] text-slate-600 dark:text-slate-400"
                     title={m.label}
                   >
                     {m.label}
-                  </div>
-                  <div
+                  </motion.div>
+                  <motion.div
+                    layout="position"
                     className={`mt-1 font-mono font-semibold tabular-nums ${
                       isNA
                         ? 'text-[10.5px] text-slate-500'
@@ -944,15 +967,20 @@ export function IndustryDeepDive({
                     }`}
                   >
                     {m.value}
-                  </div>
-                  <div className="mt-0.5 flex items-center justify-between gap-1 text-[10px] text-slate-500">
+                  </motion.div>
+                  <motion.div
+                    layout="position"
+                    className="mt-0.5 flex items-center justify-between gap-1 text-[10px] text-slate-500"
+                  >
                     <span className="truncate font-mono">{m.code}</span>
                     {m.year && !isNA && <span className="font-mono tabular-nums">{m.year}</span>}
-                  </div>
-                </div>
+                  </motion.div>
+                </motion.div>
               );
             })}
-          </div>
+          </motion.div>
+            );
+          })()}
 
           {isLoadingReport && (
             <div className="mt-3.5 space-y-2.5 rounded-lg border border-slate-900/10 dark:border-white/10 bg-slate-100/70 dark:bg-white/[0.02] p-3.5 animate-pulse">

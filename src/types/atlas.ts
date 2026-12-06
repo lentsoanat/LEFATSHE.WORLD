@@ -18,15 +18,24 @@ export type AfricaSubregion =
   | 'Central Africa'
   | 'Southern Africa';
 
+/** Subregion filter supporting All + canonical subregions across every continent */
+export type SubregionFilter = AfricaSubregion | (string & {});
+
 export type ProjectionMode = '2d' | '3d';
 
 export type ChoroplethMetricKey =
   | 'gdp'
   | 'population'
   | 'gdpPerCapita'
+  | 'gdpGrowth'
+  | 'inflation'
   | 'unemployment'
   | 'youthShare'
-  | 'aiReadiness';
+  | 'aiReadiness'
+  | 'internetUsers'
+  | 'renewableEnergy'
+  | 'lifeExpectancy'
+  | 'urbanPopulation';
 
 export type TimeHorizon = '24h' | '7d' | '30d' | '1y' | '5y';
 
@@ -175,11 +184,16 @@ export interface CountryOverviewMetrics {
   population: IndicatorPoint | null; // SP.POP.TOTL
   gdpPerCapita: IndicatorPoint | null; // NY.GDP.PCAP.CD
   gdpGrowth: IndicatorPoint | null; // NY.GDP.MKTP.KD.ZG
+  inflation?: IndicatorPoint | null; // FP.CPI.TOTL.ZG
   unemployment: IndicatorPoint | null; // SL.UEM.TOTL.ZS
   youthUnemployment: IndicatorPoint | null; // SL.UEM.1524.ZS
   laborParticipation: IndicatorPoint | null; // SL.TLF.CACT.ZS
   youthShare: IndicatorPoint | null; // SP.POP.0014.TO.ZS
   aiReadiness?: IndicatorPoint | null; // Oxford Insights / Digital AI Readiness Index (0–100)
+  internetUsers?: IndicatorPoint | null; // IT.NET.USER.ZS
+  renewableEnergy?: IndicatorPoint | null; // EG.FEC.RNEW.ZS
+  lifeExpectancy?: IndicatorPoint | null; // SP.DYN.LE00.IN
+  urbanPopulation?: IndicatorPoint | null; // SP.URB.TOTL.IN.ZS
 }
 
 export type CountryFullIndicators = Record<WorldBankIndicatorCode, IndicatorSeries>;
@@ -701,7 +715,7 @@ export interface CountryLiveFeedPayload {
 export interface AtlasCameraState {
   projectionMode: ProjectionMode;
   regionFocus: RegionFocus;
-  subregion: AfricaSubregion;
+  subregion: SubregionFilter;
   /** Pan offset normalized by viewport width/height so viewpoints restore accurately across window sizes */
   pan2dNorm: { x: number; y: number };
   zoom2d: number;
@@ -727,6 +741,57 @@ export interface AtlasBookmark {
   layers: AtlasBookmarkLayers;
   selectedIso3: string | null;
 }
+
+export type YouTubeNewsContextKind =
+  | 'country'
+  | 'corridor'
+  | 'disruption'
+  | 'turmoil'
+  | 'region';
+
+export interface YouTubeNewsContext {
+  id: string;
+  areaName: string;
+  subtitle?: string;
+  kind: YouTubeNewsContextKind;
+  iso3?: string;
+  region?: string;
+  queryOverride?: string;
+}
+
+export interface YouTubeVideoItem {
+  videoId: string;
+  title: string;
+  channelName: string;
+  channelId: string | null;
+  publishedText: string;
+  durationText: string | null;
+  viewCountText: string | null;
+  thumbnailUrl: string;
+  isLive: boolean;
+  sourceKind: 'search' | 'channel';
+}
+
+export interface YouTubeNewsChannel {
+  channelId: string;
+  name: string;
+  scopeLabel: string;
+  regionTag: string;
+  iso3Matches?: string[];
+  regionMatches?: string[];
+}
+
+export interface YouTubeNewsPayload {
+  contextKey: string;
+  areaName: string;
+  kind: YouTubeNewsContextKind;
+  query: string;
+  videos: YouTubeVideoItem[];
+  channelVideos: YouTubeVideoItem[];
+  channels: YouTubeNewsChannel[];
+  fetchedAt: string;
+}
+
 
 
 

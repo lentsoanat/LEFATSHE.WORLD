@@ -2,8 +2,8 @@ import type {
   OceanTurmoilEvent,
   OceanTurmoilKind,
   WeatherDisruptionEvent,
-} from '../types/atlas';
-import { haversineKm, isValidHttpUrl, stripHtmlTags } from './weatherDisruptions';
+} from '../types/atlas.ts';
+import { haversineKm, isValidHttpUrl, stripHtmlTags } from './weatherDisruptions.ts';
 
 export const OCEAN_TURMOIL_META: Record<
   OceanTurmoilKind,

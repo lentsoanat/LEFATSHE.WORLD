@@ -1,5 +1,4 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { AnimatePresence, motion } from 'motion/react';
 import {
   BookOpen,
   ExternalLink,
@@ -13,19 +12,14 @@ import {
   Sparkles,
   X,
 } from 'lucide-react';
+import { AnimatePresence, motion } from 'motion/react';
 import { fetchEncyclopediaArticle } from '../services/dataService';
 import type {
   CountryMetadata,
   EncyclopediaArticle,
   EncyclopediaSourceId,
 } from '../types/atlas';
-import {
-  IOS_MODAL_SPRING,
-  IOS_SNAPPY_SPRING,
-  TACTILE_TAP,
-  dockSlideUpVariants,
-  modalZoomVariants,
-} from '../utils/motionPresets';
+import { dockSlideUpVariants, modalZoomVariants } from '../utils/motionPresets';
 import { CountryFlag } from './CountryFlag';
 
 interface InAppResearchWindowProps {
@@ -160,93 +154,78 @@ export function InAppResearchWindow({
   };
 
   return (
-    <AnimatePresence mode="wait">
+    <AnimatePresence initial={false} mode="popLayout">
       {open && country && windowMode === 'minimized' ? (
-        <div
-          key="research-minimized-wrap"
-          className="pointer-events-none fixed bottom-20 inset-x-0 z-50 flex justify-center px-3"
+        <motion.div
+          key="research-minimized"
+          variants={dockSlideUpVariants}
+          initial="hidden"
+          animate="visible"
+          exit="exit"
+          role="region"
+          aria-label="Minimized research window"
+          data-testid="research-window-minimized"
+          className="pointer-events-auto fixed bottom-20 left-1/2 z-50 -translate-x-1/2 flex items-center gap-2.5 rounded-2xl liquid-glass modal-luminous-shell px-3.5 py-2 shadow-2xl border border-cyan-500/35"
         >
-          <motion.div
-            key="research-minimized"
-            role="region"
-            aria-label="Minimized research window"
-            data-testid="research-window-minimized"
-            variants={dockSlideUpVariants}
-            initial="initial"
-            animate="animate"
-            exit="exit"
-            className="pointer-events-auto flex items-center gap-2.5 rounded-2xl liquid-glass glow-cyan px-3.5 py-2 shadow-2xl border border-cyan-500/40"
+          <CountryFlag
+            svgUrl={country.flagSvg}
+            pngUrl={country.flagPng}
+            alt={country.flagAlt}
+            iso2={country.cca2}
+            size="xs"
+          />
+          <button
+            type="button"
+            onClick={() => setWindowMode('normal')}
+            data-testid="research-window-restore"
+            className="text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-500 rounded px-1"
           >
-            <CountryFlag
-              svgUrl={country.flagSvg}
-              pngUrl={country.flagPng}
-              alt={country.flagAlt}
-              iso2={country.cca2}
-              size="xs"
-            />
+            <div className="text-xs font-semibold text-slate-950 dark:text-white whitespace-nowrap">
+              {country.name} · {activeTabMeta.label}
+            </div>
+            <div className="text-[10.5px] text-cyan-700 dark:text-cyan-300 whitespace-nowrap">
+              Click to restore reader
+            </div>
+          </button>
+          <div className="flex items-center gap-1 border-l border-slate-900/12 dark:border-white/12 pl-2">
             <button
               type="button"
-              onClick={() => setWindowMode('normal')}
-              data-testid="research-window-restore"
-              className="text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-500 rounded px-1"
+              onClick={() => setWindowMode('fullscreen')}
+              aria-label="Maximize research window to fullscreen"
+              title="Fullscreen"
+              className="glass-interactive flex h-7 w-7 items-center justify-center rounded-lg text-slate-600 dark:text-slate-300 hover:bg-slate-900/10 dark:hover:bg-white/10"
             >
-              <div className="text-xs font-semibold text-slate-950 dark:text-white whitespace-nowrap">
-                {country.name} · {activeTabMeta.label}
-              </div>
-              <div className="text-[10.5px] text-cyan-700 dark:text-cyan-300 whitespace-nowrap">
-                Click to restore reader
-              </div>
+              <Maximize2 className="h-3.5 w-3.5" />
             </button>
-            <div className="flex items-center gap-1 border-l border-slate-900/12 dark:border-white/12 pl-2">
-              <motion.button
-                type="button"
-                whileTap={TACTILE_TAP}
-                onClick={() => setWindowMode('fullscreen')}
-                aria-label="Maximize research window to fullscreen"
-                title="Fullscreen"
-                className="glass-interactive flex h-7 w-7 items-center justify-center rounded-lg text-slate-600 dark:text-slate-300 hover:bg-slate-900/10 dark:hover:bg-white/10"
-              >
-                <Maximize2 className="h-3.5 w-3.5" />
-              </motion.button>
-              <motion.button
-                type="button"
-                whileTap={TACTILE_TAP}
-                onClick={onClose}
-                aria-label="Close research window"
-                title="Close"
-                className="glass-interactive flex h-7 w-7 items-center justify-center rounded-lg text-slate-600 dark:text-slate-300 hover:bg-rose-500/15 hover:text-rose-700 dark:hover:text-rose-300"
-              >
-                <X className="h-3.5 w-3.5" />
-              </motion.button>
-            </div>
-          </motion.div>
-        </div>
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Close research window"
+              title="Close"
+              className="glass-interactive flex h-7 w-7 items-center justify-center rounded-lg text-slate-600 dark:text-slate-300 hover:bg-rose-500/15 hover:text-rose-700 dark:hover:text-rose-300"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        </motion.div>
       ) : open && country ? (
-        <div
-          key="research-window-wrap"
-          className={`pointer-events-none fixed inset-0 z-50 flex items-center justify-center ${
-            isFullscreen ? 'p-2.5 sm:p-4' : 'p-3'
+        <motion.div
+          key="research-window"
+          variants={modalZoomVariants}
+          initial="hidden"
+          animate="visible"
+          exit="exit"
+          role="dialog"
+          aria-modal="false"
+          aria-label={`In-app encyclopedia and history research for ${country.name}`}
+          data-testid="in-app-research-window"
+          data-window-mode={windowMode}
+          className={`fixed z-50 flex flex-col overflow-hidden rounded-2xl liquid-glass modal-luminous-shell shadow-2xl border border-slate-900/15 dark:border-white/15 transition-[inset,width,height] duration-300 ${
+            isFullscreen
+              ? 'inset-2.5 sm:inset-4'
+              : 'left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 w-[min(1040px,94vw)] h-[min(82vh,760px)]'
           }`}
         >
-          <motion.div
-            key="research-window"
-            layout
-            role="dialog"
-            aria-modal="false"
-            aria-label={`In-app encyclopedia and history research for ${country.name}`}
-            data-testid="in-app-research-window"
-            data-window-mode={windowMode}
-            variants={modalZoomVariants}
-            initial="initial"
-            animate="animate"
-            exit="exit"
-            transition={{ layout: IOS_MODAL_SPRING }}
-            className={`pointer-events-auto flex flex-col overflow-hidden rounded-2xl liquid-glass modal-luminous-shell shadow-2xl border border-slate-900/15 dark:border-white/15 ${
-              isFullscreen
-                ? 'w-full h-full'
-                : 'w-[min(1040px,94vw)] h-[min(82vh,760px)]'
-            }`}
-          >
       {/* Window Chrome Bar */}
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-900/10 dark:border-white/10 bg-white/75 dark:bg-slate-950/75 px-4 py-2.5">
         <div className="flex items-center gap-2.5 min-w-0">
@@ -345,27 +324,20 @@ export function InAppResearchWindow({
                 aria-selected={active}
                 data-testid={`research-source-${tab.id}`}
                 onClick={() => setSource(tab.id)}
-                className={`relative inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+                className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
                   active
-                    ? 'text-white'
+                    ? 'bg-cyan-600 text-white shadow-sm'
                     : 'bg-slate-900/[0.05] dark:bg-white/[0.05] text-slate-700 dark:text-slate-300 hover:bg-slate-900/10 dark:hover:bg-white/10'
                 }`}
               >
-                {active && (
-                  <motion.span
-                    layoutId="research-source-pill"
-                    transition={IOS_SNAPPY_SPRING}
-                    className="absolute inset-0 rounded-lg bg-cyan-600 shadow-sm glow-cyan"
-                  />
-                )}
                 {tab.isHistory ? (
-                  <History className="relative z-10 h-3.5 w-3.5" aria-hidden="true" />
+                  <History className="h-3.5 w-3.5" aria-hidden="true" />
                 ) : tab.id === 'grokipedia' ? (
-                  <Sparkles className="relative z-10 h-3.5 w-3.5" aria-hidden="true" />
+                  <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
                 ) : (
-                  <BookOpen className="relative z-10 h-3.5 w-3.5" aria-hidden="true" />
+                  <BookOpen className="h-3.5 w-3.5" aria-hidden="true" />
                 )}
-                <span className="relative z-10">{tab.label}</span>
+                <span>{tab.label}</span>
               </button>
             );
           })}
@@ -589,8 +561,7 @@ export function InAppResearchWindow({
           </div>
         </div>
       )}
-          </motion.div>
-        </div>
+        </motion.div>
       ) : null}
     </AnimatePresence>
   );

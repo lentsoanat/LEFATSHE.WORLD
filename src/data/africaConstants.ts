@@ -4,7 +4,7 @@ import type {
   IndustrySectorId,
   SmallNationPin,
   WorldBankIndicatorCode,
-} from '../types/atlas';
+} from '../types/atlas.ts';
 
 /**
  * All 54 UN-recognized sovereign African states mapped to their canonical
@@ -107,13 +107,17 @@ export const SMALL_AFRICAN_NATION_PINS: SmallNationPin[] = [
   { iso3: 'GNQ', name: 'Equatorial Guinea', coordinates: [10.268, 1.651] },
 ];
 
+export type ChoroplethCategory = 'Economy' | 'Demographics' | 'Digital & Energy' | 'Labor';
+
 export interface ChoroplethMetricMeta {
   key: ChoroplethMetricKey;
   label: string;
   shortLabel: string;
+  category: ChoroplethCategory;
   code: WorldBankIndicatorCode | 'AI.READINESS.IDX';
-  unit: 'currency' | 'number' | 'percent' | 'index';
+  unit: 'currency' | 'number' | 'percent' | 'index' | 'years';
   scaleType: 'log' | 'linear';
+  sourceCredit: string;
   description: string;
 }
 
@@ -122,55 +126,133 @@ export const CHOROPLETH_METRICS: ChoroplethMetricMeta[] = [
     key: 'gdp',
     label: 'Nominal GDP (USD)',
     shortLabel: 'Nominal GDP',
+    category: 'Economy',
     code: 'NY.GDP.MKTP.CD',
     unit: 'currency',
     scaleType: 'log',
+    sourceCredit: 'World Bank / OECD',
     description: 'Total gross domestic product in current US dollars',
-  },
-  {
-    key: 'population',
-    label: 'Total Population',
-    shortLabel: 'Population',
-    code: 'SP.POP.TOTL',
-    unit: 'number',
-    scaleType: 'log',
-    description: 'Total midyear resident population count',
   },
   {
     key: 'gdpPerCapita',
     label: 'GDP per Capita',
     shortLabel: 'GDP / Capita',
+    category: 'Economy',
     code: 'NY.GDP.PCAP.CD',
     unit: 'currency',
     scaleType: 'log',
+    sourceCredit: 'World Bank / OECD',
     description: 'Gross domestic product divided by midyear population (current USD)',
   },
   {
-    key: 'aiReadiness',
-    label: 'AI Adoption & Readiness',
-    shortLabel: 'AI Readiness',
-    code: 'AI.READINESS.IDX',
-    unit: 'index',
-    scaleType: 'linear',
-    description: 'National AI Readiness & Adoption Index (0–100, Oxford Insights / ITU benchmark)',
-  },
-  {
-    key: 'unemployment',
-    label: 'Unemployment Rate (%)',
-    shortLabel: 'Unemployment',
-    code: 'SL.UEM.TOTL.ZS',
+    key: 'gdpGrowth',
+    label: 'Annual GDP Growth (%)',
+    shortLabel: 'GDP Growth',
+    category: 'Economy',
+    code: 'NY.GDP.MKTP.KD.ZG',
     unit: 'percent',
     scaleType: 'linear',
-    description: 'Share of the labor force without work but available for employment (ILO estimate)',
+    sourceCredit: 'World Bank / IMF',
+    description: 'Annual percentage growth rate of real GDP at constant local prices',
+  },
+  {
+    key: 'inflation',
+    label: 'Inflation (CPI %)',
+    shortLabel: 'Inflation',
+    category: 'Economy',
+    code: 'FP.CPI.TOTL.ZG',
+    unit: 'percent',
+    scaleType: 'linear',
+    sourceCredit: 'IMF / World Bank',
+    description: 'Annual percentage change in consumer price index for household goods & services',
+  },
+  {
+    key: 'population',
+    label: 'Total Population',
+    shortLabel: 'Population',
+    category: 'Demographics',
+    code: 'SP.POP.TOTL',
+    unit: 'number',
+    scaleType: 'log',
+    sourceCredit: 'UN Pop. Div. / WB',
+    description: 'Total midyear resident population count',
+  },
+  {
+    key: 'lifeExpectancy',
+    label: 'Life Expectancy (Years)',
+    shortLabel: 'Life Exp.',
+    category: 'Demographics',
+    code: 'SP.DYN.LE00.IN',
+    unit: 'years',
+    scaleType: 'linear',
+    sourceCredit: 'WHO / UN Pop. Div.',
+    description: 'Average number of years a newborn is expected to live at current mortality rates',
+  },
+  {
+    key: 'urbanPopulation',
+    label: 'Urbanization Rate (%)',
+    shortLabel: 'Urban %',
+    category: 'Demographics',
+    code: 'SP.URB.TOTL.IN.ZS',
+    unit: 'percent',
+    scaleType: 'linear',
+    sourceCredit: 'UN Urbanization / WB',
+    description: 'Share of total national population residing in urban areas',
   },
   {
     key: 'youthShare',
     label: 'Youth Share (Ages 0–14 %)',
     shortLabel: 'Youth (0–14)',
+    category: 'Demographics',
     code: 'SP.POP.0014.TO.ZS',
     unit: 'percent',
     scaleType: 'linear',
+    sourceCredit: 'UN Pop. Div. / WB',
     description: 'Percentage of total population between ages 0 and 14',
+  },
+  {
+    key: 'aiReadiness',
+    label: 'AI Adoption & Readiness',
+    shortLabel: 'AI Readiness',
+    category: 'Digital & Energy',
+    code: 'AI.READINESS.IDX',
+    unit: 'index',
+    scaleType: 'linear',
+    sourceCredit: 'Oxford Insights / ITU',
+    description: 'National AI Readiness & Adoption Index (0–100, Oxford Insights / ITU benchmark)',
+  },
+  {
+    key: 'internetUsers',
+    label: 'Internet Adoption (%)',
+    shortLabel: 'Internet %',
+    category: 'Digital & Energy',
+    code: 'IT.NET.USER.ZS',
+    unit: 'percent',
+    scaleType: 'linear',
+    sourceCredit: 'ITU / World Bank',
+    description: 'Percentage of individuals using the internet across fixed and mobile networks',
+  },
+  {
+    key: 'renewableEnergy',
+    label: 'Renewable Energy (%)',
+    shortLabel: 'Renewables',
+    category: 'Digital & Energy',
+    code: 'EG.FEC.RNEW.ZS',
+    unit: 'percent',
+    scaleType: 'linear',
+    sourceCredit: 'IEA / IRENA / WB',
+    description: 'Share of renewable energy in total final energy consumption',
+  },
+  {
+    key: 'unemployment',
+    label: 'Unemployment Rate (%)',
+    shortLabel: 'Unemployment',
+    category: 'Labor',
+    code: 'SL.UEM.TOTL.ZS',
+    unit: 'percent',
+    scaleType: 'linear',
+    sourceCredit: 'ILO (ILOSTAT) / WB',
+    description: 'Share of the labor force without work but available for employment (ILO estimate)',
   },
 ];
 
@@ -392,10 +474,15 @@ export const OVERVIEW_BATCH_CODES: WorldBankIndicatorCode[] = [
   'SP.POP.TOTL',
   'NY.GDP.PCAP.CD',
   'NY.GDP.MKTP.KD.ZG',
+  'FP.CPI.TOTL.ZG',
   'SL.UEM.TOTL.ZS',
   'SL.UEM.1524.ZS',
   'SL.TLF.CACT.ZS',
   'SP.POP.0014.TO.ZS',
+  'IT.NET.USER.ZS',
+  'EG.FEC.RNEW.ZS',
+  'SP.DYN.LE00.IN',
+  'SP.URB.TOTL.IN.ZS',
 ];
 
 /**

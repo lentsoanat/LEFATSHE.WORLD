@@ -1,4 +1,4 @@
-import type { EncyclopediaSection } from '../types/atlas';
+import type { EncyclopediaSection } from '../types/atlas.ts';
 
 function decodeHtmlEntities(input: string): string {
   return input

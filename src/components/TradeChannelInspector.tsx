@@ -1,5 +1,4 @@
 import { useEffect, useMemo, useState } from 'react';
-import { AnimatePresence, motion } from 'motion/react';
 import {
   AlertTriangle,
   Cable,
@@ -11,10 +10,13 @@ import {
   Plane,
   Ship,
   TrainFront,
+  Tv,
   X,
 } from 'lucide-react';
+import { AnimatePresence, motion } from 'motion/react';
 import type {
   CorridorCommoditySlice,
+  FlowCorridor,
   FlowModalityKind,
   MapParticleLayers,
 } from '../types/atlas';
@@ -23,16 +25,14 @@ import {
   getActiveCorridors,
   summarizeActiveCorridors,
 } from '../utils/corridorAnalytics';
-import {
-  TACTILE_TAP,
-  floatingPanelVariants,
-} from '../utils/motionPresets';
+import { floatingPanelVariants } from '../utils/motionPresets';
 
 interface TradeChannelInspectorProps {
   particleLayers: MapParticleLayers;
   selectedCorridorId: string | null;
   hiddenByDrawer: boolean;
   onSelectCorridor: (corridorId: string | null) => void;
+  onWatchCorridorNews?: (corridor: FlowCorridor) => void;
   onDisableAllFlows: () => void;
 }
 
@@ -90,6 +90,7 @@ export function TradeChannelInspector({
   selectedCorridorId,
   hiddenByDrawer,
   onSelectCorridor,
+  onWatchCorridorNews,
   onDisableAllFlows,
 }: TradeChannelInspectorProps) {
   const [collapsed, setCollapsed] = useState(false);
@@ -134,25 +135,28 @@ export function TradeChannelInspector({
   return (
     <AnimatePresence>
       {isVisible && (
-        <aside
-          key="trade-channel-inspector"
+        <motion.aside
+          key="trade-inspector-shell"
+          variants={floatingPanelVariants}
+          initial="hidden"
+          animate="visible"
+          exit="exit"
           aria-label="Global trade and travel channel commodity inspector"
           data-testid="trade-channel-inspector"
-          className="pointer-events-none fixed right-3 bottom-24 z-20 flex flex-col items-end sm:right-5 sm:bottom-24"
+          className="pointer-events-none fixed right-16 bottom-24 z-20 flex flex-col items-end sm:right-20 sm:bottom-24"
         >
-          <AnimatePresence mode="wait">
+          <AnimatePresence initial={false} mode="popLayout">
             {collapsed ? (
               <motion.button
-                key="inspector-collapsed"
-                type="button"
+                key="trade-collapsed"
                 variants={floatingPanelVariants}
-                initial="initial"
-                animate="animate"
+                initial="hidden"
+                animate="visible"
                 exit="exit"
-                whileTap={TACTILE_TAP}
+                type="button"
                 onClick={() => setCollapsed(false)}
                 data-testid="expand-channel-inspector-btn"
-                className="pointer-events-auto glass-interactive glow-amber flex items-center gap-2 rounded-xl liquid-glass px-3.5 py-2 text-xs font-medium text-slate-900 dark:text-slate-100"
+                className="pointer-events-auto glass-interactive flex items-center gap-2 rounded-xl liquid-glass px-3.5 py-2 text-xs font-medium text-slate-900 dark:text-slate-100"
               >
                 <Package className="h-3.5 w-3.5 text-amber-500" aria-hidden="true" />
                 <span>
@@ -165,12 +169,12 @@ export function TradeChannelInspector({
               </motion.button>
             ) : (
               <motion.div
-                key="inspector-expanded"
+                key="trade-expanded"
                 variants={floatingPanelVariants}
-                initial="initial"
-                animate="animate"
+                initial="hidden"
+                animate="visible"
                 exit="exit"
-                className="pointer-events-auto w-[348px] max-w-[calc(100vw-1.5rem)] max-h-[calc(100vh-18rem)] flex flex-col overflow-hidden rounded-2xl glass-panel modal-luminous-shell"
+                className="pointer-events-auto w-[340px] max-w-[calc(100vw-5rem)] max-h-[calc(100vh-18rem)] flex flex-col overflow-hidden rounded-2xl liquid-glass modal-luminous-shell"
               >
           {/* Header */}
           <div className="shrink-0 flex items-center justify-between gap-2 border-b border-slate-900/10 dark:border-white/10 px-3.5 py-2.5">
@@ -310,6 +314,18 @@ export function TradeChannelInspector({
                       {activeCorridor.subtitle}
                     </p>
                   </div>
+                  {onWatchCorridorNews && (
+                    <button
+                      type="button"
+                      data-testid="corridor-watch-youtube-btn"
+                      onClick={() => onWatchCorridorNews(activeCorridor)}
+                      title={`Watch live YouTube news for ${activeCorridor.name}`}
+                      className="glass-interactive inline-flex shrink-0 items-center gap-1 rounded-lg border border-rose-500/35 bg-rose-50/85 dark:bg-rose-500/12 px-2 py-1 text-[10.5px] font-medium text-rose-900 dark:text-rose-100 hover:border-rose-500/60"
+                    >
+                      <Tv className="h-3 w-3 text-rose-600 dark:text-rose-400" aria-hidden="true" />
+                      <span>News</span>
+                    </button>
+                  )}
                 </div>
 
                 {/* Avg Annual Trade Value & Annual Volume KPIs */}
@@ -399,7 +415,7 @@ export function TradeChannelInspector({
               </motion.div>
             )}
           </AnimatePresence>
-        </aside>
+        </motion.aside>
       )}
     </AnimatePresence>
   );

@@ -4,7 +4,7 @@ import type {
   WeatherDisruptionCategory,
   WeatherDisruptionEvent,
   WeatherDisruptionSeverity,
-} from '../types/atlas';
+} from '../types/atlas.ts';
 
 export const WEATHER_CATEGORY_META: Record<
   WeatherDisruptionCategory,

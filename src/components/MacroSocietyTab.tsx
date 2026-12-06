@@ -28,8 +28,13 @@ import type {
   VisualTheme,
   WorldBankIndicatorCode,
 } from '../types/atlas';
+import { motion } from 'motion/react';
 import { DATA_NA_LABEL, formatPercent, formatSignedPercent } from '../utils/atlasMath';
 import { formatSourceCredit, getIndicatorSourceMeta } from '../utils/officialSources';
+import {
+  METRIC_CARD_LAYOUT_TRANSITION,
+  getTabMetricSlotIds,
+} from '../utils/drawerMetricLayout';
 
 interface MacroSocietyTabProps {
   country: CountryMetadata;
@@ -48,6 +53,7 @@ function MacroTile({
   sourceOverride,
   sourceUrl,
   tone = 'default',
+  layoutId,
 }: {
   label: string;
   value: string;
@@ -56,6 +62,7 @@ function MacroTile({
   sourceOverride?: string;
   sourceUrl?: string;
   tone?: 'default' | 'positive' | 'caution';
+  layoutId?: string;
 }) {
   const isNA = value === DATA_NA_LABEL;
   const orgName =
@@ -74,12 +81,36 @@ function MacroTile({
     : formatSourceCredit(orgName, year ?? null);
 
   return (
-    <div className="rounded-lg border border-slate-900/10 dark:border-white/[0.08] bg-white/75 dark:bg-white/[0.025] px-3 py-2.5">
-      <div className="truncate text-[11px] text-slate-600 dark:text-slate-400" title={label}>
+    <motion.div
+      layout
+      layoutId={layoutId}
+      transition={METRIC_CARD_LAYOUT_TRANSITION}
+      initial={layoutId ? false : { opacity: 0, scale: 0.97 }}
+      animate={{ opacity: 1, scale: 1 }}
+      style={{ borderRadius: 8 }}
+      data-metric-layout-card="true"
+      className="rounded-lg border border-slate-900/10 dark:border-white/[0.08] bg-white/75 dark:bg-white/[0.025] px-3 py-2.5"
+    >
+      <motion.div
+        layout="position"
+        transition={METRIC_CARD_LAYOUT_TRANSITION}
+        className="truncate text-[11px] text-slate-600 dark:text-slate-400"
+        title={label}
+      >
         {label}
-      </div>
-      <div className={`mt-1 font-mono font-semibold tabular-nums ${valColor}`}>{value}</div>
-      <div className="mt-1 flex items-center justify-between gap-1 text-[10px] text-slate-500 dark:text-slate-400">
+      </motion.div>
+      <motion.div
+        layout="position"
+        transition={METRIC_CARD_LAYOUT_TRANSITION}
+        className={`mt-1 font-mono font-semibold tabular-nums ${valColor}`}
+      >
+        {value}
+      </motion.div>
+      <motion.div
+        layout="position"
+        transition={METRIC_CARD_LAYOUT_TRANSITION}
+        className="mt-1 flex items-center justify-between gap-1 text-[10px] text-slate-500 dark:text-slate-400"
+      >
         <span className="truncate" title={`${creditText} (${code})`}>
           {creditText}
         </span>
@@ -94,8 +125,8 @@ function MacroTile({
             <ExternalLink className="h-2.5 w-2.5" aria-hidden="true" />
           </a>
         )}
-      </div>
-    </div>
+      </motion.div>
+    </motion.div>
   );
 }
 
@@ -106,14 +137,24 @@ function OfficialMetricTile({ metric }: { metric: OfficialStatMetric }) {
     : `Checked: ${metric.agencyShort}`;
 
   return (
-    <div className="rounded-lg border border-slate-900/10 dark:border-white/[0.08] bg-white/80 dark:bg-white/[0.03] px-3 py-2.5">
-      <div
+    <motion.div
+      layout
+      transition={METRIC_CARD_LAYOUT_TRANSITION}
+      style={{ borderRadius: 8 }}
+      data-metric-layout-card="true"
+      className="rounded-lg border border-slate-900/10 dark:border-white/[0.08] bg-white/80 dark:bg-white/[0.03] px-3 py-2.5"
+    >
+      <motion.div
+        layout="position"
+        transition={METRIC_CARD_LAYOUT_TRANSITION}
         className="truncate text-[11px] text-slate-600 dark:text-slate-400"
         title={metric.label}
       >
         {metric.label}
-      </div>
-      <div
+      </motion.div>
+      <motion.div
+        layout="position"
+        transition={METRIC_CARD_LAYOUT_TRANSITION}
         className={`mt-1 font-mono font-semibold tabular-nums ${
           hasVal
             ? 'text-sm text-slate-950 dark:text-white'
@@ -121,8 +162,12 @@ function OfficialMetricTile({ metric }: { metric: OfficialStatMetric }) {
         }`}
       >
         {metric.displayValue ?? DATA_NA_LABEL}
-      </div>
-      <div className="mt-1 flex items-center justify-between gap-1 text-[10px] text-slate-500 dark:text-slate-400">
+      </motion.div>
+      <motion.div
+        layout="position"
+        transition={METRIC_CARD_LAYOUT_TRANSITION}
+        className="mt-1 flex items-center justify-between gap-1 text-[10px] text-slate-500 dark:text-slate-400"
+      >
         <span className="truncate" title={`${metric.agency} · ${metric.dataset}`}>
           {credit}
         </span>
@@ -135,8 +180,8 @@ function OfficialMetricTile({ metric }: { metric: OfficialStatMetric }) {
         >
           <ExternalLink className="h-2.5 w-2.5" aria-hidden="true" />
         </a>
-      </div>
-    </div>
+      </motion.div>
+    </motion.div>
   );
 }
 
@@ -154,6 +199,7 @@ export function MacroSocietyTab({
   visualTheme,
 }: MacroSocietyTabProps) {
   const isLight = visualTheme === 'light';
+  const macroSlots = getTabMetricSlotIds('macro');
   const gridStroke = isLight ? 'rgba(15,23,42,0.08)' : 'rgba(148,163,184,0.08)';
   const axisColor = isLight ? '#475569' : '#94A3B8';
   const tooltipStyle = {
@@ -383,8 +429,14 @@ export function MacroSocietyTab({
           </span>
         </div>
 
-        <div className="mt-3 grid grid-cols-2 gap-2.5 sm:grid-cols-3">
+        <motion.div
+          layout
+          transition={METRIC_CARD_LAYOUT_TRANSITION}
+          className="mt-3 grid grid-cols-2 gap-2.5 sm:grid-cols-3"
+          data-testid="macro-metric-grid"
+        >
           <MacroTile
+            layoutId={macroSlots[0]}
             label="Inflation (CPI %)"
             value={fmtPct(inflation)}
             year={inflation?.year}
@@ -392,18 +444,21 @@ export function MacroSocietyTab({
             tone={inflation && inflation.value > 12 ? 'caution' : 'default'}
           />
           <MacroTile
+            layoutId={macroSlots[1]}
             label="Exports (% of GDP)"
             value={fmtPct(exportsGdp)}
             year={exportsGdp?.year}
             code="NE.EXP.GNFS.ZS"
           />
           <MacroTile
+            layoutId={macroSlots[2]}
             label="Imports (% of GDP)"
             value={fmtPct(importsGdp)}
             year={importsGdp?.year}
             code="NE.IMP.GNFS.ZS"
           />
           <MacroTile
+            layoutId={macroSlots[3]}
             label="FDI Net Inflows (% GDP)"
             value={fmtPct(fdiGdp, true)}
             year={fdiGdp?.year}
@@ -422,7 +477,7 @@ export function MacroSocietyTab({
             year={military?.year}
             code="MS.MIL.XPND.GD.ZS"
           />
-        </div>
+        </motion.div>
 
         {/* 10-Year Trade & Inflation Chart */}
         <div className="mt-4 border-t border-slate-900/10 dark:border-white/10 pt-3.5">
@@ -540,7 +595,11 @@ export function MacroSocietyTab({
           </span>
         </div>
 
-        <div className={`mt-3 grid gap-2.5 ${expanded ? 'grid-cols-4' : 'grid-cols-2 sm:grid-cols-3'}`}>
+        <motion.div
+          layout
+          transition={METRIC_CARD_LAYOUT_TRANSITION}
+          className={`mt-3 grid gap-2.5 ${expanded ? 'grid-cols-4' : 'grid-cols-2 sm:grid-cols-3'}`}
+        >
           <MacroTile
             label="Health Expenditure (% GDP)"
             value={fmtPct(healthExp)}
@@ -583,7 +642,7 @@ export function MacroSocietyTab({
             year={internet?.year}
             code="IT.NET.USER.ZS"
           />
-        </div>
+        </motion.div>
       </section>
 
       {/* 3. CLIMATE, EMISSIONS & LAND RESOURCES */}

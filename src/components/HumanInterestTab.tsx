@@ -15,6 +15,7 @@ import type {
   CountryMetadata,
   HumanInterestCategory,
 } from '../types/atlas';
+import { motion } from 'motion/react';
 import {
   DATA_NA_LABEL,
   formatCompactNumber,
@@ -22,6 +23,10 @@ import {
   formatYears,
   slugifyCountryName,
 } from '../utils/atlasMath';
+import {
+  METRIC_CARD_LAYOUT_TRANSITION,
+  getTabMetricSlotIds,
+} from '../utils/drawerMetricLayout';
 
 interface HumanInterestTabProps {
   country: CountryMetadata;
@@ -221,26 +226,48 @@ export function HumanInterestTab({
           </div>
         </div>
 
-        <div className="mt-3.5 grid grid-cols-2 gap-2.5">
-          <div className="rounded-xl border border-slate-900/10 dark:border-white/10 bg-slate-50/75 dark:bg-slate-900/55 p-3">
-            <div className="flex items-center gap-1.5 text-[11px] font-medium text-slate-600 dark:text-slate-400">
+        {(() => {
+          const hiSlots = getTabMetricSlotIds('human-interest');
+          return (
+        <motion.div
+          layout
+          transition={METRIC_CARD_LAYOUT_TRANSITION}
+          data-testid="human-interest-metric-grid"
+          className="mt-3.5 grid grid-cols-2 gap-2.5"
+        >
+          <motion.div
+            layout
+            layoutId={hiSlots[0]}
+            transition={METRIC_CARD_LAYOUT_TRANSITION}
+            style={{ borderRadius: 12 }}
+            data-metric-layout-card="true"
+            className="rounded-xl border border-slate-900/10 dark:border-white/10 bg-slate-50/75 dark:bg-slate-900/55 p-3"
+          >
+            <motion.div layout="position" className="flex items-center gap-1.5 text-[11px] font-medium text-slate-600 dark:text-slate-400">
               <Sparkles className="h-3 w-3 text-emerald-500" aria-hidden="true" />
               <span>Life Expectancy</span>
-            </div>
-            <div className="mt-1 font-mono text-lg font-semibold text-slate-950 dark:text-white tabular-nums">
+            </motion.div>
+            <motion.div layout="position" className="mt-1 font-mono text-lg font-semibold text-slate-950 dark:text-white tabular-nums">
               {indicatorsLoading && !lifeExp ? '…' : formatYears(lifeExp?.value)}
-            </div>
-            <div className="mt-0.5 text-[10px] text-slate-500 dark:text-slate-400">
+            </motion.div>
+            <motion.div layout="position" className="mt-0.5 text-[10px] text-slate-500 dark:text-slate-400">
               {lifeExp ? `UN Pop. Div. / WHO · Collected ${lifeExp.year}` : `Checked: UN Pop. Div. / WHO`}
-            </div>
-          </div>
+            </motion.div>
+          </motion.div>
 
-          <div className="rounded-xl border border-slate-900/10 dark:border-white/10 bg-slate-50/75 dark:bg-slate-900/55 p-3">
-            <div className="flex items-center gap-1.5 text-[11px] font-medium text-slate-600 dark:text-slate-400">
+          <motion.div
+            layout
+            layoutId={hiSlots[1]}
+            transition={METRIC_CARD_LAYOUT_TRANSITION}
+            style={{ borderRadius: 12 }}
+            data-metric-layout-card="true"
+            className="rounded-xl border border-slate-900/10 dark:border-white/10 bg-slate-50/75 dark:bg-slate-900/55 p-3"
+          >
+            <motion.div layout="position" className="flex items-center gap-1.5 text-[11px] font-medium text-slate-600 dark:text-slate-400">
               <ShieldAlert className="h-3 w-3 text-amber-500" aria-hidden="true" />
               <span>Infant Mortality</span>
-            </div>
-            <div className="mt-1 font-mono text-lg font-semibold text-slate-950 dark:text-white tabular-nums">
+            </motion.div>
+            <motion.div layout="position" className="mt-1 font-mono text-lg font-semibold text-slate-950 dark:text-white tabular-nums">
               {indicatorsLoading && !infantMort
                 ? '…'
                 : infantMort
@@ -251,47 +278,63 @@ export function HumanInterestTab({
                   / 1,000 births
                 </span>
               )}
-            </div>
-            <div className="mt-0.5 text-[10px] text-slate-500 dark:text-slate-400">
+            </motion.div>
+            <motion.div layout="position" className="mt-0.5 text-[10px] text-slate-500 dark:text-slate-400">
               {infantMort ? `UN IGME / WHO · Collected ${infantMort.year}` : `Checked: UN IGME / WHO`}
-            </div>
-          </div>
+            </motion.div>
+          </motion.div>
 
-          <div className="rounded-xl border border-slate-900/10 dark:border-white/10 bg-slate-50/75 dark:bg-slate-900/55 p-3">
-            <div className="flex items-center gap-1.5 text-[11px] font-medium text-slate-600 dark:text-slate-400">
+          <motion.div
+            layout
+            layoutId={hiSlots[2]}
+            transition={METRIC_CARD_LAYOUT_TRANSITION}
+            style={{ borderRadius: 12 }}
+            data-metric-layout-card="true"
+            className="rounded-xl border border-slate-900/10 dark:border-white/10 bg-slate-50/75 dark:bg-slate-900/55 p-3"
+          >
+            <motion.div layout="position" className="flex items-center gap-1.5 text-[11px] font-medium text-slate-600 dark:text-slate-400">
               <Users className="h-3 w-3 text-cyan-500" aria-hidden="true" />
               <span>Income Inequality (Gini)</span>
-            </div>
-            <div className="mt-1 font-mono text-lg font-semibold text-slate-950 dark:text-white tabular-nums">
+            </motion.div>
+            <motion.div layout="position" className="mt-1 font-mono text-lg font-semibold text-slate-950 dark:text-white tabular-nums">
               {indicatorsLoading && !gini ? '…' : gini ? `${gini.value.toFixed(1)}` : DATA_NA_LABEL}
               {gini && (
                 <span className="ml-1 text-[10.5px] font-normal text-slate-500 dark:text-slate-400">
                   / 100
                 </span>
               )}
-            </div>
-            <div className="mt-0.5 text-[10px] text-slate-500 dark:text-slate-400">
+            </motion.div>
+            <motion.div layout="position" className="mt-0.5 text-[10px] text-slate-500 dark:text-slate-400">
               {gini ? `World Bank PIP · Collected ${gini.year}` : `Checked: World Bank PIP`}
-            </div>
-          </div>
+            </motion.div>
+          </motion.div>
 
-          <div className="rounded-xl border border-slate-900/10 dark:border-white/10 bg-slate-50/75 dark:bg-slate-900/55 p-3">
-            <div className="flex items-center gap-1.5 text-[11px] font-medium text-slate-600 dark:text-slate-400">
+          <motion.div
+            layout
+            layoutId={hiSlots[3]}
+            transition={METRIC_CARD_LAYOUT_TRANSITION}
+            style={{ borderRadius: 12 }}
+            data-metric-layout-card="true"
+            className="rounded-xl border border-slate-900/10 dark:border-white/10 bg-slate-50/75 dark:bg-slate-900/55 p-3"
+          >
+            <motion.div layout="position" className="flex items-center gap-1.5 text-[11px] font-medium text-slate-600 dark:text-slate-400">
               <HeartHandshake className="h-3 w-3 text-rose-500" aria-hidden="true" />
               <span>Net Migration Flow</span>
-            </div>
-            <div className="mt-1 font-mono text-lg font-semibold text-slate-950 dark:text-white tabular-nums">
+            </motion.div>
+            <motion.div layout="position" className="mt-1 font-mono text-lg font-semibold text-slate-950 dark:text-white tabular-nums">
               {indicatorsLoading && !netMigration
                 ? '…'
                 : netMigration
                   ? `${netMigration.value > 0 ? '+' : netMigration.value < 0 ? '-' : ''}${formatCompactNumber(Math.abs(netMigration.value))}`
                   : DATA_NA_LABEL}
-            </div>
-            <div className="mt-0.5 text-[10px] text-slate-500 dark:text-slate-400">
+            </motion.div>
+            <motion.div layout="position" className="mt-0.5 text-[10px] text-slate-500 dark:text-slate-400">
               {netMigration ? `UN Pop. Div. · Collected ${netMigration.year}` : `Checked: UN Pop. Div.`}
-            </div>
-          </div>
-        </div>
+            </motion.div>
+          </motion.div>
+        </motion.div>
+          );
+        })()}
 
         {/* Visual Progress Gauges */}
         <div className="mt-4 space-y-2.5 border-t border-slate-900/10 dark:border-white/10 pt-3.5">

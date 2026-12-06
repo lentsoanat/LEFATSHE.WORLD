@@ -1,17 +1,4 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { AnimatePresence, motion } from 'motion/react';
-import { animate, stagger } from 'animejs';
-import {
-  Area,
-  AreaChart,
-  CartesianGrid,
-  Line,
-  LineChart,
-  ResponsiveContainer,
-  Tooltip,
-  XAxis,
-  YAxis,
-} from 'recharts';
 import {
   AlertTriangle,
   ArrowRight,
@@ -32,9 +19,11 @@ import {
   Maximize2,
   Minimize2,
   Sparkles,
+  Tv,
   Wind,
   X,
 } from 'lucide-react';
+import { AnimatePresence, LayoutGroup, motion } from 'motion/react';
 import { AI_READINESS_BASELINES } from '../data/globalFlows';
 import type {
   ChoroplethMetricKey,
@@ -81,11 +70,13 @@ import {
   formatSourceCredit,
 } from '../utils/officialSources';
 import { deriveOpenMeteoAlert, findNearbyDisruptions } from '../utils/weatherDisruptions';
+import { IOS_SNAPPY_SPRING, drawerSlideVariants } from '../utils/motionPresets';
 import {
-  IOS_SNAPPY_SPRING,
-  TACTILE_TAP,
-  drawerSlideVariants,
-} from '../utils/motionPresets';
+  METRIC_CARD_LAYOUT_TRANSITION,
+  getTabMetricSlotIds,
+} from '../utils/drawerMetricLayout';
+import { DrawerMetricCard } from './DrawerMetricCard';
+import { ZoomableMetricChart } from './ZoomableMetricChart';
 
 interface CountryDrawerProps {
   country: CountryMetadata | null;
@@ -94,6 +85,7 @@ interface CountryDrawerProps {
   overviewByIso3: Record<string, CountryOverviewMetrics>;
   regionFocus: RegionFocus;
   visualTheme: VisualTheme;
+  activeMetric: ChoroplethMetricKey;
   activeTab: DrawerTab;
   onChangeTab: (tab: DrawerTab) => void;
   selectedSector: IndustrySectorId;
@@ -137,6 +129,8 @@ interface CountryDrawerProps {
   onCopyShareLink: () => Promise<boolean>;
   onOpenResearchWindow: (country: CountryMetadata, source: EncyclopediaSourceId) => void;
   onOpenMetricFlow: (metric: ChoroplethMetricKey) => void;
+  youtubePlayerOpen?: boolean;
+  onOpenYouTubeNews?: (country: CountryMetadata) => void;
   onLocateDisruption: (event: WeatherDisruptionEvent) => void;
   onSelectNeighborCountry: (country: CountryMetadata) => void;
   onToggleCompare: (iso3: string) => void;
@@ -194,77 +188,6 @@ function DrawerSkeleton() {
   );
 }
 
-function MetricCard({
-  label,
-  value,
-  year,
-  source = 'World Bank / OECD',
-  subtext,
-  onClick,
-  testId,
-}: {
-  label: string;
-  value: string;
-  year?: number | null;
-  source?: string;
-  subtext?: string;
-  onClick?: () => void;
-  testId?: string;
-}) {
-  const isNA = value === DATA_NA_LABEL;
-  const sourceLabel = subtext || source;
-  const attribution = isNA
-    ? `Checked: ${sourceLabel}`
-    : formatSourceCredit(sourceLabel, year ?? null);
-  const content = (
-    <>
-      <div className="flex items-center justify-between gap-2">
-        <span className="text-xs text-slate-600 dark:text-slate-400">{label}</span>
-        {onClick && (
-          <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-cyan-700 dark:text-cyan-300">
-            <GitBranch className="h-3 w-3" aria-hidden="true" />
-            <span>Flow</span>
-          </span>
-        )}
-      </div>
-      <div
-        className={`mt-1.5 font-mono font-semibold tabular-nums ${
-          isNA
-            ? 'text-xs font-medium text-slate-500 dark:text-slate-400'
-            : 'text-lg text-slate-950 dark:text-white'
-        }`}
-      >
-        {value}
-      </div>
-      <div className="mt-1.5 flex items-center justify-between gap-2 text-[10.5px] text-slate-500 dark:text-slate-400">
-        <span className="truncate" title={attribution}>
-          {attribution}
-        </span>
-      </div>
-    </>
-  );
-
-  if (onClick) {
-    return (
-      <button
-        type="button"
-        data-testid={testId}
-        onClick={onClick}
-        title={`Open interactive visual breakdown flow for ${label}`}
-        className="w-full text-left rounded-xl glass-panel-subtle p-3.5 transition-colors hover:border-cyan-500/50 hover:bg-cyan-50/40 dark:hover:bg-cyan-500/[0.06] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-500/60"
-      >
-        {content}
-      </button>
-    );
-  }
-
-  return (
-    <div className="rounded-xl glass-panel-subtle p-3.5 transition-colors hover:border-slate-900/20 dark:hover:border-white/15">
-      {content}
-    </div>
-  );
-}
-
 export function CountryDrawer({
   country,
   allCountries,
@@ -272,6 +195,7 @@ export function CountryDrawer({
   overviewByIso3,
   regionFocus,
   visualTheme,
+  activeMetric,
   activeTab,
   onChangeTab,
   selectedSector,
@@ -315,6 +239,8 @@ export function CountryDrawer({
   onCopyShareLink,
   onOpenResearchWindow,
   onOpenMetricFlow,
+  youtubePlayerOpen = false,
+  onOpenYouTubeNews,
   onLocateDisruption,
   onSelectNeighborCountry,
   onToggleCompare,
@@ -330,18 +256,10 @@ export function CountryDrawer({
   const [expanded, setExpanded] = useState(false);
   const [heroImgFailed, setHeroImgFailed] = useState(false);
   const [linkCopied, setLinkCopied] = useState(false);
+  const [gdpChartMode, setGdpChartMode] = useState<'nominal' | 'perCapita'>('nominal');
   const tabPanelRef = useRef<HTMLDivElement>(null);
 
   const isLight = visualTheme === 'light';
-  const gridStroke = isLight ? 'rgba(15,23,42,0.08)' : 'rgba(148,163,184,0.08)';
-  const axisTick = isLight ? '#475569' : '#94A3B8';
-  const tooltipStyle = {
-    backgroundColor: isLight ? '#FFFFFF' : '#0F172A',
-    border: isLight ? '1px solid rgba(15,23,42,0.12)' : '1px solid rgba(255,255,255,0.12)',
-    borderRadius: '10px',
-    fontSize: '12px',
-    color: isLight ? '#0F172A' : '#F1F5F9',
-  };
 
   // Reset hero fallback state when switching countries
   useEffect(() => {
@@ -361,36 +279,15 @@ export function CountryDrawer({
     }
   };
 
-  // Reset scroll to top & run Anime.js compositor-only staggered entrance when switching country or drawer tab
+  // Reset scroll position cleanly when switching countries so Framer Motion layout projections stay crisp
   useEffect(() => {
     if (!country || !tabPanelRef.current) return;
     tabPanelRef.current.scrollTop = 0;
-    const prefersReduced =
-      typeof window !== 'undefined' &&
-      window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
-    if (prefersReduced) return;
+  }, [country?.cca3]);
 
-    const container = tabPanelRef.current.firstElementChild;
-    if (!container) return;
-    const items = Array.from(container.children).slice(0, 8) as HTMLElement[];
-    if (items.length === 0) return;
-
-    const anim = animate(items, {
-      translateY: [10, 0],
-      opacity: [0, 1],
-      delay: stagger(34),
-      duration: 340,
-      ease: 'outExpo',
-    });
-
-    return () => {
-      anim.pause();
-      items.forEach((el) => {
-        el.style.opacity = '';
-        el.style.transform = '';
-      });
-    };
-  }, [country?.cca3, activeTab]);
+  const overviewSlots = getTabMetricSlotIds('overview');
+  const demographicsSlots = getTabMetricSlotIds('demographics');
+  const laborSlots = getTabMetricSlotIds('labor');
 
   // Keyboard navigation: Escape to close, [ / ] to step ranked nations
   useEffect(() => {
@@ -414,13 +311,24 @@ export function CountryDrawer({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [country, hasPrevNext, onClose, onStepCountry]);
 
-  // Derived time-series data for charts
+  // Derived time-series data for interactive zoomable charts
   const gdpHistory = useMemo(
     () =>
       (indicators?.['NY.GDP.MKTP.CD']?.history ?? []).map((p) => ({
-        year: String(p.year),
+        year: p.year,
+        label: String(p.year),
         gdpBillions: Number((p.value / 1e9).toFixed(2)),
         rawGdp: p.value,
+      })),
+    [indicators]
+  );
+
+  const gdpPerCapitaHistory = useMemo(
+    () =>
+      (indicators?.['NY.GDP.PCAP.CD']?.history ?? []).map((p) => ({
+        year: p.year,
+        label: String(p.year),
+        gdpPerCapita: Math.round(p.value),
       })),
     [indicators]
   );
@@ -428,7 +336,8 @@ export function CountryDrawer({
   const popHistory = useMemo(
     () =>
       (indicators?.['SP.POP.TOTL']?.history ?? []).map((p) => ({
-        year: String(p.year),
+        year: p.year,
+        label: String(p.year),
         popMillions: Number((p.value / 1e6).toFixed(2)),
         rawPop: p.value,
       })),
@@ -446,7 +355,8 @@ export function CountryDrawer({
       (a, b) => a - b
     );
     return years.map((yr) => ({
-      year: String(yr),
+      year: yr,
+      label: String(yr),
       unemployment: uem.has(yr) ? Number((uem.get(yr) ?? 0).toFixed(1)) : null,
       youthUnemployment: youth.has(yr) ? Number((youth.get(yr) ?? 0).toFixed(1)) : null,
       laborParticipation: lfp.has(yr) ? Number((lfp.get(yr) ?? 0).toFixed(1)) : null,
@@ -526,7 +436,12 @@ export function CountryDrawer({
   const liveWeather = dossier?.weather ?? null;
   const weatherWatch = deriveOpenMeteoAlert(liveWeather);
   const nearbyDisruptions = country
-    ? findNearbyDisruptions(weatherDisruptions, country.name, country.latlng, 1250)
+    ? findNearbyDisruptions(
+        weatherDisruptions,
+        country.name,
+        country.latlng,
+        1250
+      )
     : [];
   const syncedTimeLabel = lastSyncedAt
     ? new Date(lastSyncedAt).toLocaleTimeString([], {
@@ -540,15 +455,15 @@ export function CountryDrawer({
     <AnimatePresence>
       {country && (
         <motion.aside
-          key="country-drawer-panel"
+          key={country.cca3}
+          variants={drawerSlideVariants}
+          initial="hidden"
+          animate="visible"
+          exit="exit"
           role="dialog"
           aria-label={`${country.name} country intelligence drawer`}
           data-testid="country-drawer"
-          variants={drawerSlideVariants}
-          initial="initial"
-          animate="animate"
-          exit="exit"
-          className={`fixed right-0 top-0 z-40 flex flex-col glass-panel modal-luminous-shell border-l border-slate-900/12 dark:border-white/15 ${
+          className={`fixed right-0 top-0 z-40 flex flex-col liquid-glass modal-luminous-shell border-l border-slate-900/12 dark:border-white/15 ${
             liveFeedVisible ? 'bottom-10' : 'bottom-0'
           } ${expanded ? 'left-0 w-full' : 'w-full sm:w-[540px] lg:w-[620px]'}`}
         >
@@ -613,54 +528,72 @@ export function CountryDrawer({
             </div>
           )}
 
-          <motion.button
+          <button
             type="button"
-            whileTap={TACTILE_TAP}
             data-testid="drawer-open-flow-btn"
-            onClick={() => onOpenMetricFlow('gdp')}
+            onClick={() => onOpenMetricFlow(activeMetric)}
+            aria-label="Open visual metric breakdown flow"
             title="Open visual metric breakdown flow pop-up (GDP, Population, AI & Labor)"
-            className="glass-interactive glow-cyan flex items-center gap-1.5 rounded-lg border border-cyan-600/35 dark:border-cyan-400/35 bg-cyan-600/12 dark:bg-cyan-500/15 px-2.5 py-1.5 text-xs font-medium text-cyan-950 dark:text-cyan-100 hover:bg-cyan-600/20 dark:hover:bg-cyan-500/25 whitespace-nowrap"
+            className="glass-interactive flex h-8 items-center gap-1.5 rounded-lg border border-cyan-600/35 dark:border-cyan-400/35 bg-cyan-600/12 dark:bg-cyan-500/15 px-2.5 text-xs font-semibold text-cyan-950 dark:text-cyan-100 hover:bg-cyan-600/20 dark:hover:bg-cyan-500/25 whitespace-nowrap"
           >
             <GitBranch className="h-3.5 w-3.5" aria-hidden="true" />
-            <span className="hidden sm:inline">Visual Flow</span>
-          </motion.button>
+            <span>Flow</span>
+          </button>
 
-          <motion.button
+          {onOpenYouTubeNews && (
+            <button
+              type="button"
+              data-testid="drawer-youtube-btn"
+              onClick={() => onOpenYouTubeNews(country)}
+              aria-pressed={youtubePlayerOpen}
+              aria-label={`Watch live YouTube news and channels for ${country.name}`}
+              title={`Watch live YouTube news and channels for ${country.name}`}
+              className={`glass-interactive flex h-8 items-center gap-1.5 rounded-lg border px-2 text-xs font-medium whitespace-nowrap ${
+                youtubePlayerOpen
+                  ? 'border-rose-500/45 bg-rose-500/18 text-rose-900 dark:text-rose-100'
+                  : 'border-rose-500/30 bg-rose-50/75 dark:bg-rose-500/10 text-rose-900 dark:text-rose-100 hover:bg-rose-500/18'
+              }`}
+            >
+              <Tv className="h-3.5 w-3.5 text-rose-600 dark:text-rose-400" aria-hidden="true" />
+              <span className="hidden xl:inline">TV</span>
+            </button>
+          )}
+
+          <button
             type="button"
-            whileTap={TACTILE_TAP}
             onClick={() => onToggleCompare(country.cca3)}
             aria-pressed={isPinnedForCompare}
-            className={`glass-interactive flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium whitespace-nowrap ${
+            aria-label={isPinnedForCompare ? 'Unpin from comparison' : 'Pin country for comparison'}
+            title={isPinnedForCompare ? 'Pinned for comparison' : 'Pin country for comparison'}
+            className={`glass-interactive flex h-8 items-center gap-1.5 rounded-lg border px-2 text-xs font-medium whitespace-nowrap ${
               isPinnedForCompare
-                ? 'border-amber-500/45 bg-amber-500/18 text-amber-900 dark:text-amber-100 glow-amber'
+                ? 'border-amber-500/45 bg-amber-500/18 text-amber-900 dark:text-amber-100'
                 : 'border-slate-900/12 dark:border-white/10 bg-white/70 dark:bg-white/[0.05] text-slate-700 dark:text-slate-300 hover:bg-slate-900/10 dark:hover:bg-white/10 hover:text-slate-950 dark:hover:text-white'
             }`}
           >
             <GitCompareArrows className="h-3.5 w-3.5" aria-hidden="true" />
-            <span>{isPinnedForCompare ? 'Pinned' : 'Compare'}</span>
-          </motion.button>
+            <span className="hidden lg:inline">{isPinnedForCompare ? 'Pinned' : 'Compare'}</span>
+          </button>
 
           {isPinnedForCompare && compareCount >= 2 && (
-            <motion.button
+            <button
               type="button"
-              whileTap={TACTILE_TAP}
               onClick={onOpenCompare}
-              className="glass-interactive glow-cyan hidden sm:inline-flex items-center rounded-lg border border-cyan-600/35 dark:border-cyan-400/35 bg-cyan-600/15 dark:bg-cyan-500/20 px-2.5 py-1.5 text-xs font-medium text-cyan-900 dark:text-cyan-100 hover:bg-cyan-600/25 dark:hover:bg-cyan-500/30 whitespace-nowrap"
+              className="glass-interactive hidden sm:inline-flex items-center rounded-lg border border-cyan-600/35 dark:border-cyan-400/35 bg-cyan-600/15 dark:bg-cyan-500/20 px-2.5 py-1.5 text-xs font-medium text-cyan-900 dark:text-cyan-100 hover:bg-cyan-600/25 dark:hover:bg-cyan-500/30 whitespace-nowrap"
             >
               View Diff ({compareCount})
-            </motion.button>
+            </button>
           )}
 
-          <motion.button
+          <button
             type="button"
-            whileTap={TACTILE_TAP}
             onClick={() => void handleShareClick()}
             aria-label="Copy shareable deep link to this country view"
             title={linkCopied ? 'Deep link copied!' : 'Copy shareable deep link'}
             data-testid="share-deep-link-btn"
             className={`glass-interactive hidden sm:flex h-8 items-center gap-1 rounded-lg border px-2 text-[11px] font-medium whitespace-nowrap ${
               linkCopied
-                ? 'border-emerald-500/45 bg-emerald-500/15 text-emerald-800 dark:text-emerald-200 glow-emerald'
+                ? 'border-emerald-500/45 bg-emerald-500/15 text-emerald-800 dark:text-emerald-200'
                 : 'border-slate-900/12 dark:border-white/10 bg-white/70 dark:bg-white/[0.05] text-slate-600 dark:text-slate-300 hover:bg-slate-900/10 dark:hover:bg-white/10 hover:text-slate-950 dark:hover:text-white'
             }`}
           >
@@ -672,31 +605,30 @@ export function CountryDrawer({
             ) : (
               <Link2 className="h-3.5 w-3.5" aria-hidden="true" />
             )}
-          </motion.button>
+          </button>
 
-          <motion.button
+          <button
             type="button"
-            whileTap={TACTILE_TAP}
             onClick={() => setExpanded((e) => !e)}
             aria-label={expanded ? 'Exit full screen' : 'Expand full screen'}
             className="glass-interactive hidden sm:flex h-8 w-8 items-center justify-center rounded-lg border border-slate-900/12 dark:border-white/10 bg-white/70 dark:bg-white/[0.05] text-slate-600 dark:text-slate-300 hover:bg-slate-900/10 dark:hover:bg-white/10 hover:text-slate-950 dark:hover:text-white"
           >
             {expanded ? <Minimize2 className="h-3.5 w-3.5" /> : <Maximize2 className="h-3.5 w-3.5" />}
-          </motion.button>
+          </button>
 
-          <motion.button
+          <button
             type="button"
-            whileTap={TACTILE_TAP}
             onClick={onClose}
             aria-label="Close country drawer"
             className="glass-interactive flex h-8 w-8 items-center justify-center rounded-lg border border-slate-900/12 dark:border-white/10 bg-white/70 dark:bg-white/[0.05] text-slate-600 dark:text-slate-300 hover:bg-slate-900/10 dark:hover:bg-white/10 hover:text-slate-950 dark:hover:text-white"
           >
             <X className="h-4 w-4" />
-          </motion.button>
+          </button>
         </div>
       </div>
 
-      {/* 7-Tab Navigation Bar */}
+      <LayoutGroup id={`country-drawer-${country.cca3}`}>
+      {/* Tab Navigation Bar with Shared-Layout Active Indicator */}
       <nav
         role="tablist"
         aria-label="Country intelligence sections"
@@ -711,7 +643,12 @@ export function CountryDrawer({
               role="tab"
               aria-selected={active}
               data-testid={`drawer-tab-${tab.id}`}
-              onClick={() => onChangeTab(tab.id)}
+              onClick={() => {
+                if (tabPanelRef.current) {
+                  tabPanelRef.current.scrollTop = 0;
+                }
+                onChangeTab(tab.id);
+              }}
               className={`relative rounded-lg px-2.5 py-1.5 text-[11.5px] font-medium transition-colors whitespace-nowrap shrink-0 ${
                 active
                   ? 'text-cyan-950 dark:text-cyan-100'
@@ -720,9 +657,10 @@ export function CountryDrawer({
             >
               {active && (
                 <motion.span
-                  layoutId="drawer-active-tab"
+                  layoutId="drawer-active-tab-pill"
                   transition={IOS_SNAPPY_SPRING}
-                  className="absolute inset-0 rounded-lg bg-cyan-600/16 dark:bg-cyan-500/22 border border-cyan-600/35 dark:border-cyan-400/40 glow-cyan"
+                  aria-hidden="true"
+                  className="absolute inset-0 rounded-lg bg-cyan-600/15 dark:bg-cyan-500/20 border border-cyan-600/35 dark:border-cyan-400/35"
                 />
               )}
               <span className="relative z-10">{tab.label}</span>
@@ -732,8 +670,9 @@ export function CountryDrawer({
       </nav>
 
       {/* Scrollable Tab Content */}
-      <div
+      <motion.div
         ref={tabPanelRef}
+        layoutScroll
         role="tabpanel"
         className={`flex-1 min-h-0 overflow-y-auto px-5 py-5 atlas-scroll ${
           expanded ? 'mx-auto w-full max-w-5xl' : ''
@@ -1060,36 +999,54 @@ export function CountryDrawer({
                     </button>
                   </div>
 
-                  <div className="mt-2.5 grid grid-cols-3 gap-2">
-                    <button
+                  <motion.div
+                    layout
+                    transition={METRIC_CARD_LAYOUT_TRANSITION}
+                    className="mt-2.5 grid grid-cols-3 gap-2"
+                  >
+                    <motion.button
+                      layout
+                      transition={METRIC_CARD_LAYOUT_TRANSITION}
+                      style={{ borderRadius: 8 }}
                       type="button"
                       onClick={() => onOpenMetricFlow('aiReadiness')}
                       title="Open AI Readiness breakdown flow"
                       className="text-left rounded-lg border border-slate-900/10 dark:border-white/10 bg-slate-50 dark:bg-white/[0.03] px-2.5 py-2 hover:border-cyan-500/45 transition-colors"
                     >
-                      <div className="text-[10px] text-slate-500 dark:text-slate-400">
+                      <motion.div layout="position" className="text-[10px] text-slate-500 dark:text-slate-400">
                         AI Readiness
-                      </div>
-                      <div className="mt-0.5 font-mono text-sm font-bold text-slate-950 dark:text-white tabular-nums">
+                      </motion.div>
+                      <motion.div layout="position" className="mt-0.5 font-mono text-sm font-bold text-slate-950 dark:text-white tabular-nums">
                         {readinessScore !== null ? `${readinessScore.toFixed(1)}` : DATA_NA_LABEL}
                         {readinessScore !== null && (
                           <span className="text-[10px] font-normal text-slate-500"> / 100</span>
                         )}
-                      </div>
-                    </button>
-                    <div className="rounded-lg border border-slate-900/10 dark:border-white/10 bg-slate-50 dark:bg-white/[0.03] px-2.5 py-2">
-                      <div className="text-[10px] text-slate-500 dark:text-slate-400">
+                      </motion.div>
+                    </motion.button>
+                    <motion.div
+                      layout
+                      transition={METRIC_CARD_LAYOUT_TRANSITION}
+                      style={{ borderRadius: 8 }}
+                      className="rounded-lg border border-slate-900/10 dark:border-white/10 bg-slate-50 dark:bg-white/[0.03] px-2.5 py-2"
+                    >
+                      <motion.div layout="position" className="text-[10px] text-slate-500 dark:text-slate-400">
                         AI Population Use
-                      </div>
-                      <div className="mt-0.5 font-mono text-sm font-bold text-cyan-700 dark:text-cyan-300 tabular-nums">
+                      </motion.div>
+                      <motion.div layout="position" className="mt-0.5 font-mono text-sm font-bold text-cyan-700 dark:text-cyan-300 tabular-nums">
                         {popAiPct !== null ? `${popAiPct.toFixed(1)}%` : DATA_NA_LABEL}
-                      </div>
-                    </div>
-                    <div className="rounded-lg border border-slate-900/10 dark:border-white/10 bg-slate-50 dark:bg-white/[0.03] px-2.5 py-2">
-                      <div className="text-[10px] text-slate-500 dark:text-slate-400">
+                      </motion.div>
+                    </motion.div>
+                    <motion.div
+                      layout
+                      transition={METRIC_CARD_LAYOUT_TRANSITION}
+                      style={{ borderRadius: 8 }}
+                      className="rounded-lg border border-slate-900/10 dark:border-white/10 bg-slate-50 dark:bg-white/[0.03] px-2.5 py-2"
+                    >
+                      <motion.div layout="position" className="text-[10px] text-slate-500 dark:text-slate-400">
                         Public Mood ({trendsHorizon})
-                      </div>
-                      <div
+                      </motion.div>
+                      <motion.div
+                        layout="position"
                         className={`mt-0.5 font-mono text-xs font-bold capitalize ${
                           sentimentLabel === 'positive'
                             ? 'text-emerald-700 dark:text-emerald-300'
@@ -1099,9 +1056,9 @@ export function CountryDrawer({
                         }`}
                       >
                         {sentimentLabel ?? (trendsLoading ? 'Syncing…' : 'Open tab')}
-                      </div>
-                    </div>
-                  </div>
+                      </motion.div>
+                    </motion.div>
+                  </motion.div>
 
                   {topTopics.length > 0 && (
                     <div className="mt-2.5 flex flex-wrap items-center gap-1.5 border-t border-slate-900/10 dark:border-white/10 pt-2">
@@ -1207,9 +1164,15 @@ export function CountryDrawer({
               );
             })()}
 
-            {/* 4 Headline KPI Cards (Click any KPI to inspect its visual breakdown flow) */}
-            <div className="grid grid-cols-2 gap-3">
-              <MetricCard
+            {/* 4 Headline KPI Cards (Layout-animated; click any KPI to inspect its visual breakdown flow) */}
+            <motion.div
+              layout
+              transition={METRIC_CARD_LAYOUT_TRANSITION}
+              className="grid grid-cols-2 gap-3"
+              data-testid="overview-metric-grid"
+            >
+              <DrawerMetricCard
+                layoutId={overviewSlots[0]}
                 label="Nominal GDP (USD)"
                 value={formatCompactCurrency(latestGdp?.value)}
                 year={latestGdp?.year}
@@ -1217,7 +1180,8 @@ export function CountryDrawer({
                 testId="kpi-flow-gdp"
                 onClick={() => onOpenMetricFlow('gdp')}
               />
-              <MetricCard
+              <DrawerMetricCard
+                layoutId={overviewSlots[1]}
                 label="Total Population"
                 value={formatCompactNumber(latestPop?.value)}
                 year={latestPop?.year}
@@ -1225,7 +1189,8 @@ export function CountryDrawer({
                 testId="kpi-flow-population"
                 onClick={() => onOpenMetricFlow('population')}
               />
-              <MetricCard
+              <DrawerMetricCard
+                layoutId={overviewSlots[2]}
                 label="GDP per Capita"
                 value={
                   latestGdpPerCapita
@@ -1237,7 +1202,8 @@ export function CountryDrawer({
                 testId="kpi-flow-gdpPerCapita"
                 onClick={() => onOpenMetricFlow('gdpPerCapita')}
               />
-              <MetricCard
+              <DrawerMetricCard
+                layoutId={overviewSlots[3]}
                 label="Unemployment Rate"
                 value={formatPercent(latestUnemp?.value, 1)}
                 year={latestUnemp?.year}
@@ -1245,7 +1211,7 @@ export function CountryDrawer({
                 testId="kpi-flow-unemployment"
                 onClick={() => onOpenMetricFlow('unemployment')}
               />
-            </div>
+            </motion.div>
 
             {isLoadingIndicators && !indicators ? (
               <div
@@ -1258,133 +1224,112 @@ export function CountryDrawer({
               </div>
             ) : (
               <>
-                {/* 10-Year GDP & Population Sparkline Charts */}
+                {/* Interactive Zoomable GDP & Population Trajectory Charts */}
                 <div className={`grid gap-4 ${expanded ? 'grid-cols-2' : 'grid-cols-1'}`}>
-                  <div className="rounded-xl glass-panel-subtle p-4">
-                    <div className="flex items-baseline justify-between gap-2">
-                      <h3 className="font-display text-xs font-semibold text-slate-800 dark:text-slate-200">
-                        10-Year Nominal GDP Trajectory
-                      </h3>
-                      <span className="text-[11px] text-slate-500 dark:text-slate-400">
-                        World Bank / OECD
-                        {gdpHistory.length >= 2
-                          ? ` · ${gdpHistory[0].year}–${gdpHistory[gdpHistory.length - 1].year}`
-                          : ''}
-                      </span>
-                    </div>
-                    {gdpHistory.length >= 2 ? (
-                      <div className="mt-3 h-40 w-full">
-                        <ResponsiveContainer width="100%" height="100%">
-                          <AreaChart
-                            data={gdpHistory}
-                            margin={{ top: 6, right: 8, left: -12, bottom: 0 }}
-                          >
-                            <defs>
-                              <linearGradient id="gdpSparkFill" x1="0" y1="0" x2="0" y2="1">
-                                <stop offset="0%" stopColor="#0EA5E9" stopOpacity={0.38} />
-                                <stop offset="100%" stopColor="#0EA5E9" stopOpacity={0.02} />
-                              </linearGradient>
-                            </defs>
-                            <CartesianGrid stroke={gridStroke} vertical={false} />
-                            <XAxis
-                              dataKey="year"
-                              tick={{ fill: axisTick, fontSize: 11 }}
-                              axisLine={false}
-                              tickLine={false}
-                            />
-                            <YAxis
-                              tick={{ fill: axisTick, fontSize: 11 }}
-                              axisLine={false}
-                              tickLine={false}
-                              tickFormatter={(v) => `$${v}B`}
-                            />
-                            <Tooltip
-                              contentStyle={tooltipStyle}
-                              formatter={(v: unknown) => [
-                                `$${Number(v).toLocaleString()}B`,
-                                'Nominal GDP',
-                              ]}
-                            />
-                            <Area
-                              type="monotone"
-                              dataKey="gdpBillions"
-                              stroke="#0284C7"
-                              strokeWidth={2}
-                              fill="url(#gdpSparkFill)"
-                              isAnimationActive={false}
-                            />
-                          </AreaChart>
-                        </ResponsiveContainer>
+                  <ZoomableMetricChart
+                    title={
+                      gdpChartMode === 'nominal'
+                        ? 'Nominal GDP Trajectory'
+                        : 'GDP per Capita Trajectory'
+                    }
+                    sourceLabel="World Bank / OECD"
+                    chartType="area"
+                    annualRows={gdpChartMode === 'nominal' ? gdpHistory : gdpPerCapitaHistory}
+                    series={
+                      gdpChartMode === 'nominal'
+                        ? [
+                            {
+                              dataKey: 'gdpBillions',
+                              name: 'Nominal GDP',
+                              color: '#0284C7',
+                              gradientId: 'gdpSparkFill',
+                            },
+                          ]
+                        : [
+                            {
+                              dataKey: 'gdpPerCapita',
+                              name: 'GDP per Capita',
+                              color: '#0EA5E9',
+                              gradientId: 'gdpPcSparkFill',
+                            },
+                          ]
+                    }
+                    primaryDeltaKey={gdpChartMode === 'nominal' ? 'gdpBillions' : 'gdpPerCapita'}
+                    deltaMode="percent"
+                    defaultPreset="10y"
+                    heightClass="h-52"
+                    isLight={isLight}
+                    yAxisTickFormatter={(v) =>
+                      gdpChartMode === 'nominal'
+                        ? `$${v}B`
+                        : `$${v >= 1000 ? `${(v / 1000).toFixed(0)}k` : v}`
+                    }
+                    tooltipFormatter={(v) =>
+                      gdpChartMode === 'nominal'
+                        ? [`$${v.toLocaleString()}B`, 'Nominal GDP']
+                        : [`$${Math.round(v).toLocaleString()}`, 'GDP per Capita']
+                    }
+                    emptyMessage={`${DATA_NA_LABEL} — Multi-year GDP records were not reported by World Bank / OECD.`}
+                    testIdPrefix="gdp-chart"
+                    resetKey={`${country.cca3}-${gdpChartMode}`}
+                    headerRightSlot={
+                      <div
+                        role="group"
+                        aria-label="GDP chart series toggle"
+                        className="inline-flex rounded-lg border border-slate-900/10 dark:border-white/10 bg-slate-900/[0.04] dark:bg-white/[0.04] p-0.5 text-[10px]"
+                      >
+                        <button
+                          type="button"
+                          onClick={() => setGdpChartMode('nominal')}
+                          aria-pressed={gdpChartMode === 'nominal'}
+                          className={`rounded-md px-2 py-0.5 font-semibold transition-colors ${
+                            gdpChartMode === 'nominal'
+                              ? 'bg-cyan-600/20 dark:bg-cyan-500/25 text-cyan-950 dark:text-cyan-50'
+                              : 'text-slate-600 dark:text-slate-400 hover:text-slate-950 dark:hover:text-white'
+                          }`}
+                        >
+                          Total GDP
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setGdpChartMode('perCapita')}
+                          aria-pressed={gdpChartMode === 'perCapita'}
+                          className={`rounded-md px-2 py-0.5 font-semibold transition-colors ${
+                            gdpChartMode === 'perCapita'
+                              ? 'bg-cyan-600/20 dark:bg-cyan-500/25 text-cyan-950 dark:text-cyan-50'
+                              : 'text-slate-600 dark:text-slate-400 hover:text-slate-950 dark:hover:text-white'
+                          }`}
+                        >
+                          Per Capita
+                        </button>
                       </div>
-                    ) : (
-                      <div className="mt-4 py-8 text-center text-xs text-slate-500">
-                        {DATA_NA_LABEL} — Multi-year GDP records were not reported by World Bank / OECD.
-                      </div>
-                    )}
-                  </div>
+                    }
+                  />
 
-                  <div className="rounded-xl glass-panel-subtle p-4">
-                    <div className="flex items-baseline justify-between gap-2">
-                      <h3 className="font-display text-xs font-semibold text-slate-800 dark:text-slate-200">
-                        10-Year Population Trajectory
-                      </h3>
-                      <span className="text-[11px] text-slate-500 dark:text-slate-400">
-                        UN Pop. Div. / WB
-                        {popHistory.length >= 2
-                          ? ` · ${popHistory[0].year}–${popHistory[popHistory.length - 1].year}`
-                          : ''}
-                      </span>
-                    </div>
-                    {popHistory.length >= 2 ? (
-                      <div className="mt-3 h-40 w-full">
-                        <ResponsiveContainer width="100%" height="100%">
-                          <AreaChart
-                            data={popHistory}
-                            margin={{ top: 6, right: 8, left: -12, bottom: 0 }}
-                          >
-                            <defs>
-                              <linearGradient id="popSparkFill" x1="0" y1="0" x2="0" y2="1">
-                                <stop offset="0%" stopColor="#10B981" stopOpacity={0.38} />
-                                <stop offset="100%" stopColor="#10B981" stopOpacity={0.02} />
-                              </linearGradient>
-                            </defs>
-                            <CartesianGrid stroke={gridStroke} vertical={false} />
-                            <XAxis
-                              dataKey="year"
-                              tick={{ fill: axisTick, fontSize: 11 }}
-                              axisLine={false}
-                              tickLine={false}
-                            />
-                            <YAxis
-                              tick={{ fill: axisTick, fontSize: 11 }}
-                              axisLine={false}
-                              tickLine={false}
-                              tickFormatter={(v) => `${v}M`}
-                            />
-                            <Tooltip
-                              contentStyle={tooltipStyle}
-                              formatter={(v: unknown) => [
-                                `${Number(v).toLocaleString()}M`,
-                                'Population',
-                              ]}
-                            />
-                            <Area
-                              type="monotone"
-                              dataKey="popMillions"
-                              stroke="#10B981"
-                              strokeWidth={2}
-                              fill="url(#popSparkFill)"
-                              isAnimationActive={false}
-                            />
-                          </AreaChart>
-                        </ResponsiveContainer>
-                      </div>
-                    ) : (
-                      <div className="mt-4 py-8 text-center text-xs text-slate-500">
-                        {DATA_NA_LABEL} — Insufficient multi-year population records.
-                      </div>
-                    )}
-                  </div>
+                  <ZoomableMetricChart
+                    title="Population Trajectory"
+                    sourceLabel="UN Pop. Div. / WB"
+                    chartType="area"
+                    annualRows={popHistory}
+                    series={[
+                      {
+                        dataKey: 'popMillions',
+                        name: 'Population',
+                        color: '#10B981',
+                        gradientId: 'popSparkFill',
+                      },
+                    ]}
+                    primaryDeltaKey="popMillions"
+                    deltaMode="percent"
+                    defaultPreset="10y"
+                    heightClass="h-52"
+                    isLight={isLight}
+                    yAxisTickFormatter={(v) => `${v}M`}
+                    tooltipFormatter={(v) => [`${v.toLocaleString()}M`, 'Population']}
+                    emptyMessage={`${DATA_NA_LABEL} — Insufficient multi-year population records.`}
+                    testIdPrefix="pop-chart"
+                    resetKey={country.cca3}
+                  />
                 </div>
 
                 {/* Quick Jump Cards to 10–20Y Simulator, Sectors, AI & Trends & Human Interest */}
@@ -1543,35 +1488,54 @@ export function CountryDrawer({
                         />
                       </div>
 
-                      <div className="mt-4 grid grid-cols-3 gap-3">
-                        <div className="rounded-lg bg-slate-900/[0.04] dark:bg-white/[0.03] p-3">
-                          <div className="flex items-center gap-1.5 text-[11px] text-slate-600 dark:text-slate-400">
+                      <motion.div
+                        layout
+                        transition={METRIC_CARD_LAYOUT_TRANSITION}
+                        className="mt-4 grid grid-cols-3 gap-3"
+                      >
+                        <motion.div
+                          layout
+                          transition={METRIC_CARD_LAYOUT_TRANSITION}
+                          style={{ borderRadius: 8 }}
+                          className="rounded-lg bg-slate-900/[0.04] dark:bg-white/[0.03] p-3"
+                        >
+                          <motion.div layout="position" className="flex items-center gap-1.5 text-[11px] text-slate-600 dark:text-slate-400">
                             <span className="h-2 w-2 rounded-sm bg-emerald-500" />
                             <span>Youth (0–14)</span>
-                          </div>
-                          <div className="mt-1 font-mono text-base font-semibold text-slate-950 dark:text-white tabular-nums">
+                          </motion.div>
+                          <motion.div layout="position" className="mt-1 font-mono text-base font-semibold text-slate-950 dark:text-white tabular-nums">
                             {formatPercent(age0to14.value, 1)}
-                          </div>
-                        </div>
-                        <div className="rounded-lg bg-slate-900/[0.04] dark:bg-white/[0.03] p-3">
-                          <div className="flex items-center gap-1.5 text-[11px] text-slate-600 dark:text-slate-400">
+                          </motion.div>
+                        </motion.div>
+                        <motion.div
+                          layout
+                          transition={METRIC_CARD_LAYOUT_TRANSITION}
+                          style={{ borderRadius: 8 }}
+                          className="rounded-lg bg-slate-900/[0.04] dark:bg-white/[0.03] p-3"
+                        >
+                          <motion.div layout="position" className="flex items-center gap-1.5 text-[11px] text-slate-600 dark:text-slate-400">
                             <span className="h-2 w-2 rounded-sm bg-cyan-500 dark:bg-cyan-400" />
                             <span>Working (15–64)</span>
-                          </div>
-                          <div className="mt-1 font-mono text-base font-semibold text-slate-950 dark:text-white tabular-nums">
+                          </motion.div>
+                          <motion.div layout="position" className="mt-1 font-mono text-base font-semibold text-slate-950 dark:text-white tabular-nums">
                             {formatPercent(age15to64.value, 1)}
-                          </div>
-                        </div>
-                        <div className="rounded-lg bg-slate-900/[0.04] dark:bg-white/[0.03] p-3">
-                          <div className="flex items-center gap-1.5 text-[11px] text-slate-600 dark:text-slate-400">
+                          </motion.div>
+                        </motion.div>
+                        <motion.div
+                          layout
+                          transition={METRIC_CARD_LAYOUT_TRANSITION}
+                          style={{ borderRadius: 8 }}
+                          className="rounded-lg bg-slate-900/[0.04] dark:bg-white/[0.03] p-3"
+                        >
+                          <motion.div layout="position" className="flex items-center gap-1.5 text-[11px] text-slate-600 dark:text-slate-400">
                             <span className="h-2 w-2 rounded-sm bg-amber-500 dark:bg-amber-400" />
                             <span>Senior (65+)</span>
-                          </div>
-                          <div className="mt-1 font-mono text-base font-semibold text-slate-950 dark:text-white tabular-nums">
+                          </motion.div>
+                          <motion.div layout="position" className="mt-1 font-mono text-base font-semibold text-slate-950 dark:text-white tabular-nums">
                             {formatPercent(age65Plus.value, 1)}
-                          </div>
-                        </div>
-                      </div>
+                          </motion.div>
+                        </motion.div>
+                      </motion.div>
 
                       {derivedDemo.totalDependencyRatio !== null && (
                         <div className="mt-3.5 border-t border-slate-900/10 dark:border-white/10 pt-3 text-xs leading-relaxed text-slate-700 dark:text-slate-300">
@@ -1696,33 +1660,42 @@ export function CountryDrawer({
                   </div>
                 </div>
 
-                {/* Growth, Life Expectancy, Fertility & Literacy KPIs */}
-                <div className="grid grid-cols-2 gap-3">
-                  <MetricCard
+                {/* Growth, Life Expectancy, Fertility & Literacy KPIs (Layout-animated) */}
+                <motion.div
+                  layout
+                  transition={METRIC_CARD_LAYOUT_TRANSITION}
+                  className="grid grid-cols-2 gap-3"
+                  data-testid="demographics-metric-grid"
+                >
+                  <DrawerMetricCard
+                    layoutId={demographicsSlots[0]}
                     label="Annual Population Growth"
                     value={formatPercent(popGrowth?.value, 2)}
                     year={popGrowth?.year}
                     source="UN Pop. Div. / World Bank"
                   />
-                  <MetricCard
+                  <DrawerMetricCard
+                    layoutId={demographicsSlots[1]}
                     label="Life Expectancy at Birth"
                     value={formatYears(lifeExp?.value)}
                     year={lifeExp?.year}
                     source={lifeExp?.source ?? 'WHO GHO / UN Pop. Div.'}
                   />
-                  <MetricCard
+                  <DrawerMetricCard
+                    layoutId={demographicsSlots[2]}
                     label="Total Fertility Rate"
                     value={fertility ? `${fertility.value.toFixed(2)} births/woman` : DATA_NA_LABEL}
                     year={fertility?.year}
                     source="UN Population Division"
                   />
-                  <MetricCard
+                  <DrawerMetricCard
+                    layoutId={demographicsSlots[3]}
                     label="Adult Literacy Rate"
                     value={formatPercent(literacy?.value, 1)}
                     year={literacy?.year}
                     source="UNESCO (UIS)"
                   />
-                </div>
+                </motion.div>
               </>
             )}
           </div>
@@ -1787,164 +1760,85 @@ export function CountryDrawer({
               <DrawerSkeleton />
             ) : (
               <>
-                <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-                  <div className="rounded-xl glass-panel-subtle p-3.5">
-                    <div className="text-xs text-slate-600 dark:text-slate-400">
-                      Total Unemployment
-                    </div>
-                    <div className="mt-1 font-mono text-lg font-semibold text-slate-950 dark:text-white tabular-nums">
-                      {formatPercent(latestUnemp?.value, 1)}
-                    </div>
-                    <div className="mt-1">
-                      {renderDelta(
-                        latestUnemp?.value ?? null,
-                        africaLaborBenchmarks.unemploymentAvg,
-                        true
-                      )}
-                    </div>
-                    <div className="mt-1 text-[10px] text-slate-500 dark:text-slate-400 tabular-nums">
-                      {latestUnemp
-                        ? formatSourceCredit(latestUnemp.source, latestUnemp.year)
-                        : 'Checked: ILO (ILOSTAT) / IMF'}
-                    </div>
-                  </div>
+                <motion.div
+                  layout
+                  transition={METRIC_CARD_LAYOUT_TRANSITION}
+                  className="grid grid-cols-1 gap-3 sm:grid-cols-3"
+                  data-testid="labor-metric-grid"
+                >
+                  <DrawerMetricCard
+                    layoutId={laborSlots[0]}
+                    label="Total Unemployment"
+                    value={formatPercent(latestUnemp?.value, 1)}
+                    year={latestUnemp?.year}
+                    source={latestUnemp?.source ?? 'ILO (ILOSTAT) / IMF'}
+                    onClick={() => onOpenMetricFlow('unemployment')}
+                    extra={renderDelta(
+                      latestUnemp?.value ?? null,
+                      africaLaborBenchmarks.unemploymentAvg,
+                      true
+                    )}
+                  />
+                  <DrawerMetricCard
+                    layoutId={laborSlots[1]}
+                    label="Youth Unemployment (15–24)"
+                    value={formatPercent(latestYouthUnemp?.value, 1)}
+                    year={latestYouthUnemp?.year}
+                    source="ILO (ILOSTAT)"
+                    extra={renderDelta(
+                      latestYouthUnemp?.value ?? null,
+                      africaLaborBenchmarks.youthUnemploymentAvg,
+                      true
+                    )}
+                  />
+                  <DrawerMetricCard
+                    layoutId={laborSlots[2]}
+                    label="Labor Force Participation"
+                    value={formatPercent(latestLfp?.value, 1)}
+                    year={latestLfp?.year}
+                    source="ILO (ILOSTAT)"
+                    extra={renderDelta(
+                      latestLfp?.value ?? null,
+                      africaLaborBenchmarks.laborParticipationAvg,
+                      false
+                    )}
+                  />
+                </motion.div>
 
-                  <div className="rounded-xl glass-panel-subtle p-3.5">
-                    <div className="text-xs text-slate-600 dark:text-slate-400">
-                      Youth Unemployment (15–24)
-                    </div>
-                    <div className="mt-1 font-mono text-lg font-semibold text-slate-950 dark:text-white tabular-nums">
-                      {formatPercent(latestYouthUnemp?.value, 1)}
-                    </div>
-                    <div className="mt-1">
-                      {renderDelta(
-                        latestYouthUnemp?.value ?? null,
-                        africaLaborBenchmarks.youthUnemploymentAvg,
-                        true
-                      )}
-                    </div>
-                    <div className="mt-1 text-[10px] text-slate-500 dark:text-slate-400 tabular-nums">
-                      {latestYouthUnemp
-                        ? formatSourceCredit('ILO (ILOSTAT)', latestYouthUnemp.year)
-                        : 'Checked: ILO (ILOSTAT)'}
-                    </div>
-                  </div>
-
-                  <div className="rounded-xl glass-panel-subtle p-3.5">
-                    <div className="text-xs text-slate-600 dark:text-slate-400">
-                      Labor Force Participation
-                    </div>
-                    <div className="mt-1 font-mono text-lg font-semibold text-slate-950 dark:text-white tabular-nums">
-                      {formatPercent(latestLfp?.value, 1)}
-                    </div>
-                    <div className="mt-1">
-                      {renderDelta(
-                        latestLfp?.value ?? null,
-                        africaLaborBenchmarks.laborParticipationAvg,
-                        false
-                      )}
-                    </div>
-                    <div className="mt-1 text-[10px] text-slate-500 dark:text-slate-400 tabular-nums">
-                      {latestLfp
-                        ? formatSourceCredit('ILO (ILOSTAT)', latestLfp.year)
-                        : 'Checked: ILO (ILOSTAT)'}
-                    </div>
-                  </div>
-                </div>
-
-                {/* 10-Year Labor Market Trendlines */}
-                <div className="rounded-xl glass-panel-subtle p-4">
-                  <div className="flex flex-wrap items-baseline justify-between gap-2">
-                    <h3 className="font-display text-sm font-semibold text-slate-900 dark:text-slate-100">
-                      10-Year Labor Force &amp; Unemployment Trends
-                    </h3>
-                    <span className="text-[11px] text-slate-500 dark:text-slate-400">
-                      % of Labor Force · ILO / World Bank
-                    </span>
-                  </div>
-
-                  {laborHistoryData.length >= 2 ? (
-                    <>
-                      <div className="mt-3 h-56 w-full">
-                        <ResponsiveContainer width="100%" height="100%">
-                          <LineChart
-                            data={laborHistoryData}
-                            margin={{ top: 8, right: 8, left: -14, bottom: 0 }}
-                          >
-                            <CartesianGrid stroke={gridStroke} vertical={false} />
-                            <XAxis
-                              dataKey="year"
-                              tick={{ fill: axisTick, fontSize: 11 }}
-                              axisLine={false}
-                              tickLine={false}
-                            />
-                            <YAxis
-                              tick={{ fill: axisTick, fontSize: 11 }}
-                              axisLine={false}
-                              tickLine={false}
-                              tickFormatter={(v) => `${v}%`}
-                            />
-                            <Tooltip
-                              contentStyle={tooltipStyle}
-                              formatter={(v: unknown, name: unknown) => [
-                                `${Number(v).toFixed(1)}%`,
-                                String(name),
-                              ]}
-                            />
-                            <Line
-                              type="monotone"
-                              dataKey="laborParticipation"
-                              name="Labor Participation"
-                              stroke="#10B981"
-                              strokeWidth={2}
-                              dot={{ r: 2.5 }}
-                              connectNulls
-                              isAnimationActive={false}
-                            />
-                            <Line
-                              type="monotone"
-                              dataKey="youthUnemployment"
-                              name="Youth Unemployment (15–24)"
-                              stroke="#F59E0B"
-                              strokeWidth={2}
-                              dot={{ r: 2.5 }}
-                              connectNulls
-                              isAnimationActive={false}
-                            />
-                            <Line
-                              type="monotone"
-                              dataKey="unemployment"
-                              name="Total Unemployment"
-                              stroke="#0284C7"
-                              strokeWidth={2}
-                              dot={{ r: 2.5 }}
-                              connectNulls
-                              isAnimationActive={false}
-                            />
-                          </LineChart>
-                        </ResponsiveContainer>
-                      </div>
-                      <div className="mt-3 flex flex-wrap items-center gap-4 text-[11px] text-slate-700 dark:text-slate-300">
-                        <span className="flex items-center gap-1.5">
-                          <span className="h-2 w-2 rounded-full bg-emerald-500" />
-                          Labor Participation
-                        </span>
-                        <span className="flex items-center gap-1.5">
-                          <span className="h-2 w-2 rounded-full bg-amber-500" />
-                          Youth Unemployment (15–24)
-                        </span>
-                        <span className="flex items-center gap-1.5">
-                          <span className="h-2 w-2 rounded-full bg-sky-600" />
-                          Total Unemployment
-                        </span>
-                      </div>
-                    </>
-                  ) : (
-                    <div className="mt-4 py-8 text-center text-xs text-slate-500">
-                      {DATA_NA_LABEL} — Multi-year employment trend data unavailable.
-                    </div>
-                  )}
-                </div>
+                {/* Interactive Zoomable Labor Market Trendlines */}
+                <ZoomableMetricChart
+                  title="Labor Force & Unemployment Trends"
+                  sourceLabel="% of Labor Force · ILO / World Bank"
+                  chartType="line"
+                  annualRows={laborHistoryData}
+                  series={[
+                    {
+                      dataKey: 'laborParticipation',
+                      name: 'Labor Participation',
+                      color: '#10B981',
+                    },
+                    {
+                      dataKey: 'youthUnemployment',
+                      name: 'Youth Unemployment (15–24)',
+                      color: '#F59E0B',
+                    },
+                    {
+                      dataKey: 'unemployment',
+                      name: 'Total Unemployment',
+                      color: '#0284C7',
+                    },
+                  ]}
+                  primaryDeltaKey="unemployment"
+                  deltaMode="pp"
+                  defaultPreset="10y"
+                  heightClass="h-64"
+                  isLight={isLight}
+                  yAxisTickFormatter={(v) => `${v}%`}
+                  tooltipFormatter={(v, name) => [`${v.toFixed(1)}%`, name]}
+                  emptyMessage={`${DATA_NA_LABEL} — Multi-year employment trend data unavailable.`}
+                  testIdPrefix="labor-chart"
+                  resetKey={country.cca3}
+                />
 
                 {/* Continental Benchmark Reference */}
                 <div className="rounded-xl glass-panel-subtle p-4 text-xs text-slate-700 dark:text-slate-300">
@@ -1993,7 +1887,8 @@ export function CountryDrawer({
             onRequestBriefing={onRequestBriefing}
           />
         )}
-      </div>
+      </motion.div>
+      </LayoutGroup>
         </motion.aside>
       )}
     </AnimatePresence>

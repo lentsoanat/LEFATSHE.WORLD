@@ -19,7 +19,12 @@ import {
   TrendingUp,
   X,
 } from 'lucide-react';
+import { motion } from 'motion/react';
 import { getRegionLabel } from '../data/continents';
+import {
+  METRIC_CARD_LAYOUT_TRANSITION,
+  getTabMetricSlotIds,
+} from '../utils/drawerMetricLayout';
 import type {
   CountryFullIndicators,
   CountryMetadata,
@@ -594,15 +599,30 @@ export function TrendSimulatorTab({
 
       {/* 2. TARGET-YEAR OUTCOME SUMMARY STRIP (4 HIGH-SIGNAL KPIs + MILESTONES) */}
       <section aria-label="Projected target year outcomes" className="space-y-3">
-        <div className={`grid gap-2.5 ${expanded ? 'grid-cols-4' : 'grid-cols-2'}`}>
-          <div className="rounded-xl glass-panel-subtle p-3.5">
-            <div className="text-[11px] text-slate-600 dark:text-slate-400">
+        {(() => {
+          const simSlots = getTabMetricSlotIds('simulator');
+          return (
+        <motion.div
+          layout
+          transition={METRIC_CARD_LAYOUT_TRANSITION}
+          data-testid="simulator-metric-grid"
+          className={`grid gap-2.5 ${expanded ? 'grid-cols-4' : 'grid-cols-2'}`}
+        >
+          <motion.div
+            layout
+            layoutId={simSlots[0]}
+            transition={METRIC_CARD_LAYOUT_TRANSITION}
+            style={{ borderRadius: 12 }}
+            data-metric-layout-card="true"
+            className="rounded-xl glass-panel-subtle p-3.5"
+          >
+            <motion.div layout="position" className="text-[11px] text-slate-600 dark:text-slate-400">
               Projected GDP ({outcome.targetYear})
-            </div>
-            <div className="mt-1 font-mono text-lg font-semibold text-slate-950 dark:text-white tabular-nums">
+            </motion.div>
+            <motion.div layout="position" className="mt-1 font-mono text-lg font-semibold text-slate-950 dark:text-white tabular-nums">
               {formatCompactCurrency(outcome.simulatedTerminal.simGdpUsd)}
-            </div>
-            <div className="mt-1 text-[11px] font-mono tabular-nums">
+            </motion.div>
+            <motion.div layout="position" className="mt-1 text-[11px] font-mono tabular-nums">
               <span
                 className={
                   outcome.gdpDeltaUsd > 0
@@ -616,20 +636,27 @@ export function TrendSimulatorTab({
                   ? 'Matches Status Quo'
                   : `${formatCompactSignedCurrency(outcome.gdpDeltaUsd)} (${formatSignedPercent(outcome.gdpDeltaPct, 1)})`}
               </span>
-            </div>
-            <div className="mt-0.5 text-[10.5px] text-slate-500 dark:text-slate-400 font-mono tabular-nums">
+            </motion.div>
+            <motion.div layout="position" className="mt-0.5 text-[10.5px] text-slate-500 dark:text-slate-400 font-mono tabular-nums">
               {outcome.gdpMagnitudeVsToday.toFixed(2)}× today · SQ {formatCompactCurrency(outcome.baselineTerminal.baselineGdpUsd)}
-            </div>
-          </div>
+            </motion.div>
+          </motion.div>
 
-          <div className="rounded-xl glass-panel-subtle p-3.5">
-            <div className="text-[11px] text-slate-600 dark:text-slate-400">
+          <motion.div
+            layout
+            layoutId={simSlots[2]}
+            transition={METRIC_CARD_LAYOUT_TRANSITION}
+            style={{ borderRadius: 12 }}
+            data-metric-layout-card="true"
+            className="rounded-xl glass-panel-subtle p-3.5"
+          >
+            <motion.div layout="position" className="text-[11px] text-slate-600 dark:text-slate-400">
               GDP per Capita ({outcome.targetYear})
-            </div>
-            <div className="mt-1 font-mono text-lg font-semibold text-slate-950 dark:text-white tabular-nums">
+            </motion.div>
+            <motion.div layout="position" className="mt-1 font-mono text-lg font-semibold text-slate-950 dark:text-white tabular-nums">
               ${outcome.simulatedTerminal.simGdpPerCapitaUsd.toLocaleString('en-US')}
-            </div>
-            <div className="mt-1 text-[11px] font-mono tabular-nums">
+            </motion.div>
+            <motion.div layout="position" className="mt-1 text-[11px] font-mono tabular-nums">
               <span
                 className={
                   outcome.gdpPerCapitaDeltaUsd > 0
@@ -643,37 +670,51 @@ export function TrendSimulatorTab({
                   ? 'Matches Status Quo'
                   : `${outcome.gdpPerCapitaDeltaUsd > 0 ? '+' : '-'}$${Math.abs(outcome.gdpPerCapitaDeltaUsd).toLocaleString('en-US')} (${formatSignedPercent(outcome.gdpPerCapitaDeltaPct, 1)})`}
               </span>
-            </div>
-            <div className="mt-0.5 truncate text-[10.5px] text-slate-500 dark:text-slate-400">
+            </motion.div>
+            <motion.div layout="position" className="mt-0.5 truncate text-[10.5px] text-slate-500 dark:text-slate-400">
               {outcome.incomeTierEnd}
-            </div>
-          </div>
+            </motion.div>
+          </motion.div>
 
-          <div className="rounded-xl glass-panel-subtle p-3.5">
-            <div className="text-[11px] text-slate-600 dark:text-slate-400">
+          <motion.div
+            layout
+            layoutId={simSlots[1]}
+            transition={METRIC_CARD_LAYOUT_TRANSITION}
+            style={{ borderRadius: 12 }}
+            data-metric-layout-card="true"
+            className="rounded-xl glass-panel-subtle p-3.5"
+          >
+            <motion.div layout="position" className="text-[11px] text-slate-600 dark:text-slate-400">
               Population ({outcome.targetYear})
-            </div>
-            <div className="mt-1 font-mono text-lg font-semibold text-slate-950 dark:text-white tabular-nums">
+            </motion.div>
+            <motion.div layout="position" className="mt-1 font-mono text-lg font-semibold text-slate-950 dark:text-white tabular-nums">
               {formatCompactNumber(outcome.simulatedTerminal.simPopulation)}
-            </div>
-            <div className="mt-1 text-[11px] font-mono tabular-nums text-slate-700 dark:text-slate-300">
+            </motion.div>
+            <motion.div layout="position" className="mt-1 text-[11px] font-mono tabular-nums text-slate-700 dark:text-slate-300">
               {outcome.populationDelta === 0
                 ? 'Matches Status Quo'
                 : `${formatCompactSignedNumber(outcome.populationDelta)} (${formatSignedPercent(outcome.populationDeltaPct, 1)})`}
-            </div>
-            <div className="mt-0.5 text-[10.5px] text-slate-500 dark:text-slate-400 font-mono tabular-nums">
+            </motion.div>
+            <motion.div layout="position" className="mt-0.5 text-[10.5px] text-slate-500 dark:text-slate-400 font-mono tabular-nums">
               {outcome.populationMagnitudeVsToday.toFixed(2)}× today · Labor {formatCompactNumber(outcome.simulatedTerminal.simLaborForce)}
-            </div>
-          </div>
+            </motion.div>
+          </motion.div>
 
-          <div className="rounded-xl glass-panel-subtle p-3.5">
-            <div className="text-[11px] text-slate-600 dark:text-slate-400">
+          <motion.div
+            layout
+            layoutId={simSlots[3]}
+            transition={METRIC_CARD_LAYOUT_TRANSITION}
+            style={{ borderRadius: 12 }}
+            data-metric-layout-card="true"
+            className="rounded-xl glass-panel-subtle p-3.5"
+          >
+            <motion.div layout="position" className="text-[11px] text-slate-600 dark:text-slate-400">
               AI Adoption ({outcome.targetYear})
-            </div>
-            <div className="mt-1 font-mono text-lg font-semibold text-slate-950 dark:text-white tabular-nums">
+            </motion.div>
+            <motion.div layout="position" className="mt-1 font-mono text-lg font-semibold text-slate-950 dark:text-white tabular-nums">
               {formatPercent(outcome.simulatedTerminal.simAiAdoptionPct, 1)}
-            </div>
-            <div className="mt-1 text-[11px] font-mono tabular-nums">
+            </motion.div>
+            <motion.div layout="position" className="mt-1 text-[11px] font-mono tabular-nums">
               <span
                 className={
                   outcome.aiAdoptionDeltaPts > 0
@@ -687,12 +728,14 @@ export function TrendSimulatorTab({
                   ? 'Matches Status Quo'
                   : `${formatDeltaSign(outcome.aiAdoptionDeltaPts, 1, ' pts vs SQ')}`}
               </span>
-            </div>
-            <div className="mt-0.5 text-[10.5px] text-slate-500 dark:text-slate-400 font-mono tabular-nums">
+            </motion.div>
+            <motion.div layout="position" className="mt-0.5 text-[10.5px] text-slate-500 dark:text-slate-400 font-mono tabular-nums">
               {outcome.aiMagnitudeVsToday.toFixed(2)}× today · Enterprise {outcome.simulatedTerminal.simAiEnterprisePct.toFixed(0)}%
-            </div>
-          </div>
-        </div>
+            </motion.div>
+          </motion.div>
+        </motion.div>
+          );
+        })()}
 
         {/* Quiet Milestone & Rank-Shift Callout Line */}
         <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 rounded-xl border border-slate-900/10 dark:border-white/10 bg-white/60 dark:bg-white/[0.025] px-3.5 py-2.5 text-xs text-slate-700 dark:text-slate-300">

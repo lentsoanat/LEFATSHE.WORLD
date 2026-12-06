@@ -1,5 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
-import { AnimatePresence, motion } from 'motion/react';
+import { useEffect, useState } from 'react';
 import {
   Bar,
   BarChart,
@@ -10,6 +9,7 @@ import {
   YAxis,
 } from 'recharts';
 import { ArrowLeftRight, GitCompareArrows, Layers, RefreshCw, X } from 'lucide-react';
+import { AnimatePresence, motion } from 'motion/react';
 import { INDUSTRY_SECTOR_CATALOG } from '../data/africaConstants';
 import { AI_READINESS_BASELINES } from '../data/globalFlows';
 import type {
@@ -27,12 +27,7 @@ import {
   formatCompactNumber,
   formatPercent,
 } from '../utils/atlasMath';
-import {
-  IOS_SNAPPY_SPRING,
-  TACTILE_TAP,
-  modalBackdropVariants,
-  modalZoomVariants,
-} from '../utils/motionPresets';
+import { modalBackdropVariants, modalZoomVariants } from '../utils/motionPresets';
 import { CountryFlag } from './CountryFlag';
 
 interface CompareModalProps {
@@ -154,16 +149,12 @@ export function CompareModal({
   const aiB = isoB ? AI_READINESS_BASELINES[isoB] : undefined;
   const aiC = isoC ? AI_READINESS_BASELINES[isoC] : undefined;
 
-  const sortedOptions = useMemo(
-    () =>
-      [...countries].sort((a, b) => {
-        if (a.isSovereignAfrica !== b.isSovereignAfrica) {
-          return a.isSovereignAfrica ? -1 : 1;
-        }
-        return a.name.localeCompare(b.name);
-      }),
-    [countries]
-  );
+  const sortedOptions = [...countries].sort((a, b) => {
+    if (a.isSovereignAfrica !== b.isSovereignAfrica) {
+      return a.isSovereignAfrica ? -1 : 1;
+    }
+    return a.name.localeCompare(b.name);
+  });
 
   const pickLead = (
     vals: Array<number | null>,
@@ -397,15 +388,15 @@ export function CompareModal({
     <AnimatePresence>
       {isOpen && (
         <motion.div
-          key="compare-modal-backdrop"
+          key="compare-backdrop"
+          variants={modalBackdropVariants}
+          initial="hidden"
+          animate="visible"
+          exit="exit"
           role="dialog"
           aria-modal="true"
           aria-label="Side-by-side intelligence comparison"
           data-testid="compare-modal"
-          variants={modalBackdropVariants}
-          initial="initial"
-          animate="animate"
-          exit="exit"
           className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 dark:bg-[#060911]/80 p-3 backdrop-blur-md sm:p-6"
           onClick={(e) => {
             if (e.target === e.currentTarget) onClose();
@@ -413,85 +404,68 @@ export function CompareModal({
         >
           <motion.div
             variants={modalZoomVariants}
-            initial="initial"
-            animate="animate"
+            initial="hidden"
+            animate="visible"
             exit="exit"
-            className="flex max-h-[90vh] w-full max-w-5xl flex-col overflow-hidden rounded-2xl glass-panel modal-luminous-shell"
+            className="flex max-h-[90vh] w-full max-w-5xl flex-col overflow-hidden rounded-2xl liquid-glass modal-luminous-shell"
           >
-            {/* Header with Countries (up to 3) vs 2 Sectors mode toggle */}
-            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-900/10 dark:border-white/10 px-5 py-4">
-              <div className="flex items-center gap-2.5">
-                <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-amber-500/15 border border-amber-500/30 glow-amber">
-                  <GitCompareArrows
-                    className="h-4 w-4 text-amber-600 dark:text-amber-400"
-                    aria-hidden="true"
-                  />
-                </span>
-                <h2 className="font-display text-base font-bold text-slate-950 dark:text-white">
-                  Intelligence Comparison Studio
-                </h2>
-              </div>
+        {/* Header with Countries (up to 3) vs 2 Sectors mode toggle */}
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-900/10 dark:border-white/10 px-5 py-4">
+          <div className="flex items-center gap-2.5">
+            <GitCompareArrows
+              className="h-4 w-4 text-amber-600 dark:text-amber-400"
+              aria-hidden="true"
+            />
+            <h2 className="font-display text-base font-bold text-slate-950 dark:text-white">
+              Intelligence Comparison Studio
+            </h2>
+          </div>
 
-              <div className="flex items-center gap-2">
-                <div
-                  role="group"
-                  aria-label="Comparison mode"
-                  className="relative flex items-center rounded-lg bg-slate-900/[0.06] dark:bg-slate-950/65 p-0.5 border border-slate-900/10 dark:border-white/10"
-                >
-                  <button
-                    type="button"
-                    data-testid="compare-mode-countries"
-                    aria-pressed={mode === 'countries'}
-                    onClick={() => setMode('countries')}
-                    className={`relative rounded-md px-2.5 py-1 text-xs font-medium transition-colors ${
-                      mode === 'countries'
-                        ? 'text-cyan-950 dark:text-cyan-100'
-                        : 'text-slate-600 dark:text-slate-400 hover:text-slate-950 dark:hover:text-white'
-                    }`}
-                  >
-                    {mode === 'countries' && (
-                      <motion.span
-                        layoutId="compare-mode-pill"
-                        transition={IOS_SNAPPY_SPRING}
-                        className="absolute inset-0 rounded-md bg-cyan-600/15 dark:bg-cyan-500/22 border border-cyan-600/35 dark:border-cyan-400/40 glow-cyan"
-                      />
-                    )}
-                    <span className="relative z-10">Countries (up to 3)</span>
-                  </button>
-                  <button
-                    type="button"
-                    data-testid="compare-mode-sectors"
-                    aria-pressed={mode === 'sectors'}
-                    onClick={() => setMode('sectors')}
-                    className={`relative flex items-center gap-1 rounded-md px-2.5 py-1 text-xs font-medium transition-colors ${
-                      mode === 'sectors'
-                        ? 'text-cyan-950 dark:text-cyan-100'
-                        : 'text-slate-600 dark:text-slate-400 hover:text-slate-950 dark:hover:text-white'
-                    }`}
-                  >
-                    {mode === 'sectors' && (
-                      <motion.span
-                        layoutId="compare-mode-pill"
-                        transition={IOS_SNAPPY_SPRING}
-                        className="absolute inset-0 rounded-md bg-cyan-600/15 dark:bg-cyan-500/22 border border-cyan-600/35 dark:border-cyan-400/40 glow-cyan"
-                      />
-                    )}
-                    <Layers className="relative z-10 h-3 w-3" aria-hidden="true" />
-                    <span className="relative z-10">2 Sectors</span>
-                  </button>
-                </div>
-
-                <motion.button
-                  type="button"
-                  whileTap={TACTILE_TAP}
-                  onClick={onClose}
-                  aria-label="Close comparison modal"
-                  className="glass-interactive flex h-8 w-8 items-center justify-center rounded-lg border border-slate-900/12 dark:border-white/10 bg-white/70 dark:bg-white/[0.05] text-slate-600 dark:text-slate-300 hover:bg-slate-900/10 dark:hover:bg-white/10 hover:text-slate-950 dark:hover:text-white"
-                >
-                  <X className="h-4 w-4" />
-                </motion.button>
-              </div>
+          <div className="flex items-center gap-2">
+            <div
+              role="group"
+              aria-label="Comparison mode"
+              className="flex items-center rounded-lg bg-slate-900/[0.06] dark:bg-slate-950/65 p-0.5 border border-slate-900/10 dark:border-white/10"
+            >
+              <button
+                type="button"
+                data-testid="compare-mode-countries"
+                aria-pressed={mode === 'countries'}
+                onClick={() => setMode('countries')}
+                className={`rounded-md px-2.5 py-1 text-xs font-medium transition-colors ${
+                  mode === 'countries'
+                    ? 'bg-cyan-600/15 dark:bg-cyan-500/20 text-cyan-950 dark:text-cyan-100 border border-cyan-600/35 dark:border-cyan-400/35'
+                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-950 dark:hover:text-white border border-transparent'
+                }`}
+              >
+                Countries (up to 3)
+              </button>
+              <button
+                type="button"
+                data-testid="compare-mode-sectors"
+                aria-pressed={mode === 'sectors'}
+                onClick={() => setMode('sectors')}
+                className={`flex items-center gap-1 rounded-md px-2.5 py-1 text-xs font-medium transition-colors ${
+                  mode === 'sectors'
+                    ? 'bg-cyan-600/15 dark:bg-cyan-500/20 text-cyan-950 dark:text-cyan-100 border border-cyan-600/35 dark:border-cyan-400/35'
+                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-950 dark:hover:text-white border border-transparent'
+                }`}
+              >
+                <Layers className="h-3 w-3" aria-hidden="true" />
+                <span>2 Sectors</span>
+              </button>
             </div>
+
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Close comparison modal"
+              className="glass-interactive flex h-8 w-8 items-center justify-center rounded-lg border border-slate-900/12 dark:border-white/10 bg-white/70 dark:bg-white/[0.05] text-slate-600 dark:text-slate-300 hover:bg-slate-900/10 dark:hover:bg-white/10 hover:text-slate-950 dark:hover:text-white"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+        </div>
 
         {/* MODE A: UP TO 3 COUNTRIES COMPARISON */}
         {mode === 'countries' && (

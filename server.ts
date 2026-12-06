@@ -12,28 +12,39 @@ import {
   type RawEonetPayload,
   type RawGdacsPayload,
   type RawUsgsPayload,
-} from './src/utils/weatherDisruptions';
+} from './src/utils/weatherDisruptions.ts';
 import {
   parseGrokipediaHtml,
   parseWikipediaExtract,
-} from './src/utils/encyclopediaParser';
+} from './src/utils/encyclopediaParser.ts';
 import {
   deriveOceanTurmoilFromDisruptions,
   extractOceanTurmoilFromRssItems,
   mergeOceanTurmoilEvents,
   normalizeNewsTurmoilEvents,
-} from './src/utils/oceanTurmoil';
+} from './src/utils/oceanTurmoil.ts';
 import {
   classifyFeedHeadlineTarget,
   formatOfficialMetricValue,
-} from './src/utils/officialSources';
+} from './src/utils/officialSources.ts';
+import {
+  buildYouTubeNewsQuery,
+  getNewsChannelsForContext,
+  isValidYouTubeChannelId,
+  parseYouTubeChannelRss,
+  parseYouTubeInitialDataVideos,
+} from './src/utils/youtubeNews.ts';
 import type {
   CountryLiveFeedItem,
   CountryLiveFeedPayload,
   CountryOfficialStatsPayload,
   OfficialAgencyStatus,
   OfficialStatMetric,
-} from './src/types/atlas';
+  YouTubeNewsChannel,
+  YouTubeNewsContextKind,
+  YouTubeNewsPayload,
+  YouTubeVideoItem,
+} from './src/types/atlas.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -3129,6 +3140,152 @@ async function startServer() {
     } catch (err) {
       console.error('[LEFATSHE /api/country-live-feed error]', err);
       res.status(502).json({ error: 'Unable to load country live feed right now.' });
+    }
+  });
+
+  // Live YouTube Area News & Regional News Channels Endpoint (15-minute in-memory cache)
+  const youtubeNewsCache = new Map<string, { data: YouTubeNewsPayload; ts: number }>();
+  const YOUTUBE_NEWS_TTL = 1000 * 60 * 15;
+
+  app.get('/api/youtube/news', async (req, res) => {
+    const areaName = sanitizeShortString(req.query.area, 100);
+    const rawKind = sanitizeShortString(req.query.kind, 24);
+    const kind: YouTubeNewsContextKind =
+      rawKind === 'country' ||
+      rawKind === 'corridor' ||
+      rawKind === 'disruption' ||
+      rawKind === 'turmoil' ||
+      rawKind === 'region'
+        ? rawKind
+        : 'country';
+    const rawIso3 = sanitizeShortString(req.query.iso3, 8).toUpperCase();
+    const iso3 = /^[A-Z]{2,3}$/.test(rawIso3) ? rawIso3 : '';
+    const region = sanitizeShortString(req.query.region, 64);
+    const customQuery = sanitizeShortString(req.query.q, 140);
+    const rawChannelId = sanitizeShortString(req.query.channelId, 40);
+    const force = req.query.refresh === '1';
+
+    if (!areaName && !customQuery && !rawChannelId) {
+      res.status(400).json({ error: 'Area name or query is required.' });
+      return;
+    }
+
+    const query = buildYouTubeNewsQuery({
+      areaName: areaName || customQuery,
+      kind,
+      queryOverride: customQuery || undefined,
+    });
+    const contextKey = `${kind}:${iso3 || areaName.toLowerCase()}:${rawChannelId || 'all'}`;
+
+    const cached = youtubeNewsCache.get(contextKey);
+    if (!force && cached && Date.now() - cached.ts < YOUTUBE_NEWS_TTL) {
+      res.json(cached.data);
+      return;
+    }
+
+    const matchedChannels = getNewsChannelsForContext({
+      iso3: iso3 || undefined,
+      region: region || undefined,
+      limit: 6,
+    });
+
+    const ytHeaders = {
+      'User-Agent':
+        'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
+      'Accept-Language': 'en-US,en;q=0.9',
+    };
+
+    try {
+      // 1. Live YouTube Search for latest videos about this exact country / point of interest
+      const searchUrl = `https://www.youtube.com/results?search_query=${encodeURIComponent(query)}&hl=en&gl=US`;
+      const searchPromise: Promise<YouTubeVideoItem[]> = fetch(searchUrl, {
+        signal: AbortSignal.timeout(7000),
+        headers: ytHeaders,
+      })
+        .then((r) => (r.ok ? r.text() : ''))
+        .then((html) => (html ? parseYouTubeInitialDataVideos(html, 10) : []))
+        .catch(() => []);
+
+      // 2. Official YouTube Atom RSS feeds for the top local/regional news channels (or specific requested channel)
+      const rssTargets: YouTubeNewsChannel[] = [];
+      if (rawChannelId && isValidYouTubeChannelId(rawChannelId)) {
+        const known = matchedChannels.find((c) => c.channelId === rawChannelId);
+        rssTargets.push(
+          known ?? {
+            channelId: rawChannelId,
+            name: areaName || 'News Channel',
+            scopeLabel: 'YouTube News Channel',
+            regionTag: region || 'Regional',
+          }
+        );
+      } else {
+        rssTargets.push(...matchedChannels.slice(0, 2));
+      }
+
+      const rssPromises = rssTargets.map((channel) => {
+        const rssUrl = `https://www.youtube.com/feeds/videos.xml?channel_id=${encodeURIComponent(channel.channelId)}`;
+        return fetch(rssUrl, {
+          signal: AbortSignal.timeout(6000),
+          headers: {
+            'User-Agent': 'LEFATSHE.WORLD/2.0 (open-intelligence-atlas)',
+            Accept: 'application/atom+xml, application/xml, text/xml',
+          },
+        })
+          .then((r) => (r.ok ? r.text() : ''))
+          .then((xml) => (xml ? parseYouTubeChannelRss(xml, channel, 5) : []))
+          .catch(() => [] as YouTubeVideoItem[]);
+      });
+
+      const [searchVideos, ...rssVideoBatches] = await Promise.all([
+        searchPromise,
+        ...rssPromises,
+      ]);
+
+      const channelVideos: YouTubeVideoItem[] = [];
+      const seenChannelVid = new Set<string>();
+      for (const batch of rssVideoBatches) {
+        for (const v of batch) {
+          if (!seenChannelVid.has(v.videoId)) {
+            seenChannelVid.add(v.videoId);
+            channelVideos.push(v);
+          }
+        }
+      }
+
+      // Discover any additional local/news YouTube channels directly from live search results
+      const combinedChannels: YouTubeNewsChannel[] = [...matchedChannels];
+      const knownChannelIds = new Set(combinedChannels.map((c) => c.channelId));
+      for (const vid of searchVideos) {
+        if (combinedChannels.length >= 9) break;
+        if (vid.channelId && !knownChannelIds.has(vid.channelId)) {
+          knownChannelIds.add(vid.channelId);
+          combinedChannels.push({
+            channelId: vid.channelId,
+            name: vid.channelName,
+            scopeLabel: `${areaName || 'Area'} Coverage`,
+            regionTag: region || 'Local / Search',
+          });
+        }
+      }
+
+      const videos = searchVideos.length > 0 ? searchVideos : channelVideos.slice(0, 8);
+
+      const payload: YouTubeNewsPayload = {
+        contextKey,
+        areaName: areaName || query,
+        kind,
+        query,
+        videos,
+        channelVideos: channelVideos.slice(0, 10),
+        channels: combinedChannels,
+        fetchedAt: new Date().toISOString(),
+      };
+
+      youtubeNewsCache.set(contextKey, { data: payload, ts: Date.now() });
+      res.json(payload);
+    } catch (err) {
+      console.error('[LEFATSHE /api/youtube/news error]', err);
+      res.status(502).json({ error: 'Unable to load YouTube news videos right now.' });
     }
   });
 

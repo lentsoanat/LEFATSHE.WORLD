@@ -18,6 +18,7 @@ interface ParticleFlowsCanvasProps {
   visualTheme: VisualTheme;
   particleLayers: MapParticleLayers;
   selectedCorridorId?: string | null;
+  hoveredCorridorId?: string | null;
 }
 
 interface PrecomputedRoute {
@@ -27,6 +28,10 @@ interface PrecomputedRoute {
   points: Array<[number, number]>;
   particleCount: number;
   speed: number;
+}
+
+interface BaseProjectedRoute extends PrecomputedRoute {
+  basePts: Array<[number, number]>;
 }
 
 const MODALITY_VISUALS: Record<
@@ -51,9 +56,9 @@ const MODALITY_VISUALS: Record<
     haloMid: 'rgba(245, 158, 11, 0.5)',
     haloOuter: 'rgba(245, 158, 11, 0)',
     dash: [5, 4],
-    tailSpan: 0.015,
+    tailSpan: 0.018,
     coreRadius: 1.85,
-    haloRadius: 5.6,
+    haloRadius: 5.8,
     lineWidth: 1.4,
   },
   air: {
@@ -63,9 +68,9 @@ const MODALITY_VISUALS: Record<
     haloMid: 'rgba(251, 113, 133, 0.56)',
     haloOuter: 'rgba(251, 113, 133, 0)',
     dash: [9, 6],
-    tailSpan: 0.032,
-    coreRadius: 1.7,
-    haloRadius: 5.4,
+    tailSpan: 0.044,
+    coreRadius: 1.75,
+    haloRadius: 6.6,
     lineWidth: 1.25,
   },
   rail: {
@@ -75,7 +80,7 @@ const MODALITY_VISUALS: Record<
     haloMid: 'rgba(52, 211, 153, 0.52)',
     haloOuter: 'rgba(52, 211, 153, 0)',
     dash: [2, 3],
-    tailSpan: 0.018,
+    tailSpan: 0.02,
     coreRadius: 1.75,
     haloRadius: 5.2,
     lineWidth: 1.5,
@@ -87,12 +92,72 @@ const MODALITY_VISUALS: Record<
     haloMid: 'rgba(34, 211, 238, 0.54)',
     haloOuter: 'rgba(34, 211, 238, 0)',
     dash: null,
-    tailSpan: 0.022,
+    tailSpan: 0.024,
     coreRadius: 1.55,
     haloRadius: 5.0,
     lineWidth: 1.15,
   },
 };
+
+function drawMiniAircraft(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  angleRad: number,
+  scale: number,
+  fillColor: string,
+  accentColor: string,
+  isLight: boolean
+) {
+  // Subtle offset ground shadow for aerial flying-over depth
+  ctx.save();
+  ctx.translate(x + 2.6 * scale, y + 4.2 * scale);
+  ctx.rotate(angleRad);
+  ctx.scale(scale * 0.85, scale * 0.85);
+  ctx.fillStyle = isLight ? 'rgba(15, 23, 42, 0.22)' : 'rgba(2, 6, 23, 0.55)';
+  ctx.beginPath();
+  ctx.moveTo(6.4, 0);
+  ctx.lineTo(-1.4, -4.8);
+  ctx.lineTo(-0.4, -0.9);
+  ctx.lineTo(-5.2, -2.0);
+  ctx.lineTo(-4.2, 0);
+  ctx.lineTo(-5.2, 2.0);
+  ctx.lineTo(-0.4, 0.9);
+  ctx.lineTo(-1.4, 4.8);
+  ctx.closePath();
+  ctx.fill();
+  ctx.restore();
+
+  // Crisp oriented aircraft silhouette
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.rotate(angleRad);
+  ctx.scale(scale, scale);
+  ctx.fillStyle = fillColor;
+  ctx.strokeStyle = accentColor;
+  ctx.lineWidth = 0.65;
+  ctx.beginPath();
+  ctx.moveTo(7.0, 0);
+  ctx.lineTo(1.2, -1.2);
+  ctx.lineTo(-1.8, -5.8);
+  ctx.lineTo(-3.1, -5.1);
+  ctx.lineTo(-1.1, -1.0);
+  ctx.lineTo(-5.0, -0.8);
+  ctx.lineTo(-6.3, -2.6);
+  ctx.lineTo(-7.1, -2.1);
+  ctx.lineTo(-5.8, 0);
+  ctx.lineTo(-7.1, 2.1);
+  ctx.lineTo(-6.3, 2.6);
+  ctx.lineTo(-5.0, 0.8);
+  ctx.lineTo(-1.1, 1.0);
+  ctx.lineTo(-3.1, 5.1);
+  ctx.lineTo(-1.8, 5.8);
+  ctx.lineTo(1.2, 1.2);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+  ctx.restore();
+}
 
 export function ParticleFlowsCanvas({
   width,
@@ -103,8 +168,11 @@ export function ParticleFlowsCanvas({
   visualTheme,
   particleLayers,
   selectedCorridorId = null,
+  hoveredCorridorId = null,
 }: ParticleFlowsCanvasProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const startTimeRef = useRef<number>(performance.now());
+
   const enabled =
     particleLayers.shippingLanes ||
     particleLayers.airRoutes ||
@@ -118,9 +186,9 @@ export function ParticleFlowsCanvas({
         id: lane.id,
         kind: 'shipping',
         colorHex: lane.colorHex,
-        points: interpolateGreatCircleWaypoints(lane.waypoints, 10),
-        particleCount: 16,
-        speed: 0.055,
+        points: interpolateGreatCircleWaypoints(lane.waypoints, 12),
+        particleCount: 15,
+        speed: 0.052,
       });
     }
     for (const air of GLOBAL_AIR_ROUTES) {
@@ -128,9 +196,9 @@ export function ParticleFlowsCanvas({
         id: air.id,
         kind: 'air',
         colorHex: air.colorHex,
-        points: interpolateGreatCircleWaypoints(air.waypoints, 12),
-        particleCount: 14,
-        speed: 0.145,
+        points: interpolateGreatCircleWaypoints(air.waypoints, 16),
+        particleCount: 9,
+        speed: 0.125,
       });
     }
     for (const rail of GLOBAL_RAIL_CORRIDORS) {
@@ -149,19 +217,16 @@ export function ParticleFlowsCanvas({
         kind: 'cable',
         colorHex: cable.colorHex,
         points: interpolateGreatCircleWaypoints(cable.waypoints, 12),
-        particleCount: 20,
+        particleCount: 18,
         speed: 0.115,
       });
     }
     return out;
   }, []);
 
-  // Project all active corridor points into 2D canvas pixel coordinates whenever camera changes
-  const projectedRoutes = useMemo(() => {
+  // Base geographic projection only recalculates when projection or active layer toggles change (NOT on pan/zoom!)
+  const baseProjectedRoutes = useMemo<BaseProjectedRoute[]>(() => {
     if (!enabled) return [];
-    const cx = width * 0.5;
-    const cy = height * 0.5;
-
     return precomputed
       .filter((r) => {
         if (r.kind === 'shipping') return particleLayers.shippingLanes;
@@ -170,20 +235,15 @@ export function ParticleFlowsCanvas({
         return particleLayers.internetCables;
       })
       .map((route) => {
-        const screenPts: Array<[number, number]> = [];
+        const basePts: Array<[number, number]> = [];
         for (const lonLat of route.points) {
           const p = projection(lonLat);
           if (!p || !Number.isFinite(p[0]) || !Number.isFinite(p[1])) continue;
-          const sx = cx + pan2d.x + (p[0] - cx) * zoom2d;
-          const sy = cy + pan2d.y + (p[1] - cy) * zoom2d;
-          screenPts.push([sx, sy]);
+          basePts.push([p[0], p[1]]);
         }
-        return {
-          ...route,
-          screenPts,
-        };
+        return { ...route, basePts };
       })
-      .filter((r) => r.screenPts.length >= 2);
+      .filter((r) => r.basePts.length >= 2);
   }, [
     enabled,
     precomputed,
@@ -192,12 +252,25 @@ export function ParticleFlowsCanvas({
     particleLayers.railCorridors,
     particleLayers.internetCables,
     projection,
-    width,
-    height,
-    pan2d.x,
-    pan2d.y,
-    zoom2d,
   ]);
+
+  // Keep volatile camera & hover state in a ref so the animation loop NEVER tears down or resets during pan/zoom/hover
+  const renderStateRef = useRef({
+    baseProjectedRoutes,
+    pan2d,
+    zoom2d,
+    visualTheme,
+    selectedCorridorId,
+    hoveredCorridorId,
+  });
+  renderStateRef.current = {
+    baseProjectedRoutes,
+    pan2d,
+    zoom2d,
+    visualTheme,
+    selectedCorridorId,
+    hoveredCorridorId,
+  };
 
   useEffect(() => {
     if (!enabled) return;
@@ -210,31 +283,53 @@ export function ParticleFlowsCanvas({
     canvas.width = Math.max(1, Math.floor(width * dpr));
     canvas.height = Math.max(1, Math.floor(height * dpr));
 
-    const isLight = visualTheme === 'light';
     const prefersReduced =
       typeof window !== 'undefined' &&
       window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
 
     let rafId = 0;
-    const startTime = performance.now();
 
     const drawFrame = (now: number) => {
-      const elapsedSec = prefersReduced ? 4.2 : (now - startTime) / 1000;
+      const {
+        baseProjectedRoutes: routes,
+        pan2d: curPan,
+        zoom2d: curZoom,
+        visualTheme: curTheme,
+        selectedCorridorId: curSelectedId,
+        hoveredCorridorId: curHoveredId,
+      } = renderStateRef.current;
+
+      const isLight = curTheme === 'light';
+      const elapsedSec = prefersReduced ? 4.2 : (now - startTimeRef.current) / 1000;
+      const cx = width * 0.5;
+      const cy = height * 0.5;
 
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       ctx.clearRect(0, 0, width, height);
 
-      const hasSelection = Boolean(
-        selectedCorridorId && projectedRoutes.some((r) => r.id === selectedCorridorId)
+      const activeFocusId = curHoveredId || curSelectedId;
+      const hasFocus = Boolean(
+        activeFocusId && routes.some((r) => r.id === activeFocusId)
       );
 
-      for (const route of projectedRoutes) {
-        const pts = route.screenPts;
-        if (pts.length < 2) continue;
+      for (const route of routes) {
+        const basePts = route.basePts;
+        if (basePts.length < 2) continue;
+
+        // Fast affine camera transform directly into screen space without tearing down rAF
+        const pts: Array<[number, number]> = new Array(basePts.length);
+        for (let i = 0; i < basePts.length; i++) {
+          pts[i] = [
+            cx + curPan.x + (basePts[i][0] - cx) * curZoom,
+            cy + curPan.y + (basePts[i][1] - cy) * curZoom,
+          ];
+        }
 
         const visual = MODALITY_VISUALS[route.kind];
-        const isSelected = hasSelection && route.id === selectedCorridorId;
-        const dimFactor = hasSelection && !isSelected ? 0.35 : 1;
+        const isSelected = Boolean(curSelectedId && route.id === curSelectedId);
+        const isHovered = Boolean(curHoveredId && route.id === curHoveredId);
+        const isHighlighted = isSelected || isHovered;
+        const dimFactor = hasFocus && !isHighlighted ? 0.32 : 1;
 
         const baseColor = isLight
           ? visual.lightHex
@@ -254,29 +349,28 @@ export function ParticleFlowsCanvas({
           }
         }
 
-        if (isSelected) {
-          // Outer highlight glow on active inspected corridor
+        if (isHighlighted) {
           ctx.save();
           ctx.strokeStyle = baseColor;
-          ctx.globalAlpha = isLight ? 0.32 : 0.45;
-          ctx.lineWidth = visual.lineWidth * 4.5;
+          ctx.globalAlpha = isHovered ? (isLight ? 0.38 : 0.52) : (isLight ? 0.3 : 0.42);
+          ctx.lineWidth = visual.lineWidth * (isHovered ? 5.2 : 4.4);
           ctx.lineCap = 'round';
           ctx.stroke();
           ctx.restore();
         }
 
         ctx.strokeStyle = baseColor;
-        ctx.globalAlpha = isSelected
-          ? 0.95
+        ctx.globalAlpha = isHighlighted
+          ? 0.96
           : (isLight ? 0.38 : 0.32) * dimFactor;
-        ctx.lineWidth = isSelected ? visual.lineWidth * 1.9 : visual.lineWidth;
-        if (visual.dash && !isSelected) {
+        ctx.lineWidth = isHighlighted ? visual.lineWidth * 1.95 : visual.lineWidth;
+        if (visual.dash && !isHighlighted) {
           ctx.setLineDash(visual.dash);
         }
         ctx.stroke();
         ctx.restore();
 
-        // 2. Flowing luminous particles / atoms along corridor
+        // 2. Flowing aircraft / ships / trains / subsea pulses along corridor
         const count = route.particleCount;
         for (let i = 0; i < count; i++) {
           const offset = i / count;
@@ -285,26 +379,78 @@ export function ParticleFlowsCanvas({
           if (!pos) continue;
 
           const [px, py] = pos;
-          if (px < -16 || px > width + 16 || py < -16 || py > height + 16) continue;
+          if (px < -24 || px > width + 24 || py < -24 || py > height + 24) continue;
 
-          // Subtle trailing tail
           const tailT = Math.max(0, t - visual.tailSpan);
           const tailPos = samplePolylineAtT(pts, tailT);
-          if (tailPos && Math.hypot(px - tailPos[0], py - tailPos[1]) < 62) {
+          const aheadPos = samplePolylineAtT(pts, Math.min(1, t + 0.008));
+
+          const hasShortTail =
+            tailPos && Math.hypot(px - tailPos[0], py - tailPos[1]) < 84;
+
+          if (hasShortTail && tailPos) {
+            const gradTrail = ctx.createLinearGradient(tailPos[0], tailPos[1], px, py);
+            gradTrail.addColorStop(0, visual.haloOuter);
+            gradTrail.addColorStop(1, baseColor);
             ctx.save();
             ctx.beginPath();
             ctx.moveTo(tailPos[0], tailPos[1]);
             ctx.lineTo(px, py);
-            ctx.strokeStyle = baseColor;
-            ctx.globalAlpha = (isSelected ? 0.88 : isLight ? 0.48 : 0.56) * dimFactor;
-            ctx.lineWidth = isSelected ? visual.lineWidth * 1.85 : visual.lineWidth * 1.25;
+            ctx.strokeStyle = gradTrail;
+            ctx.globalAlpha = (isHighlighted ? 0.92 : isLight ? 0.56 : 0.68) * dimFactor;
+            ctx.lineWidth = isHighlighted ? visual.lineWidth * 2.05 : visual.lineWidth * 1.35;
             ctx.lineCap = 'round';
             ctx.stroke();
             ctx.restore();
           }
 
-          // Outer glow halo
-          const haloRadius = isSelected ? visual.haloRadius * 1.38 : visual.haloRadius;
+          // Directional flying aircraft silhouette with ground shadow for aviation corridors
+          if (route.kind === 'air') {
+            let dx = 1;
+            let dy = 0;
+            if (
+              aheadPos &&
+              Math.hypot(aheadPos[0] - px, aheadPos[1] - py) > 0.5 &&
+              Math.hypot(aheadPos[0] - px, aheadPos[1] - py) < 84
+            ) {
+              dx = aheadPos[0] - px;
+              dy = aheadPos[1] - py;
+            } else if (hasShortTail && tailPos) {
+              dx = px - tailPos[0];
+              dy = py - tailPos[1];
+            }
+            const angle = Math.atan2(dy, dx);
+            const planeScale = isHighlighted ? 1.18 : 0.9;
+
+            const haloRadius = isHighlighted ? visual.haloRadius * 1.45 : visual.haloRadius;
+            const grad = ctx.createRadialGradient(px, py, 0.5, px, py, haloRadius);
+            grad.addColorStop(0, isLight ? baseColor : visual.haloInnerDark);
+            grad.addColorStop(0.5, visual.haloMid);
+            grad.addColorStop(1, visual.haloOuter);
+
+            ctx.save();
+            ctx.globalAlpha = dimFactor;
+            ctx.fillStyle = grad;
+            ctx.beginPath();
+            ctx.arc(px, py, haloRadius, 0, Math.PI * 2);
+            ctx.fill();
+
+            drawMiniAircraft(
+              ctx,
+              px,
+              py,
+              angle,
+              planeScale,
+              isLight ? baseColor : '#FFF1F2',
+              isLight ? '#FFFFFF' : baseColor,
+              isLight
+            );
+            ctx.restore();
+            continue;
+          }
+
+          // Outer glow halo & atomic core for shipping, rail & subsea cable pulses
+          const haloRadius = isHighlighted ? visual.haloRadius * 1.4 : visual.haloRadius;
           const grad = ctx.createRadialGradient(px, py, 0.4, px, py, haloRadius);
           grad.addColorStop(0, isLight ? baseColor : visual.haloInnerDark);
           grad.addColorStop(0.45, visual.haloMid);
@@ -317,13 +463,12 @@ export function ParticleFlowsCanvas({
           ctx.arc(px, py, haloRadius, 0, Math.PI * 2);
           ctx.fill();
 
-          // Bright atomic core
           ctx.fillStyle = isLight ? baseColor : '#FFFFFF';
           ctx.beginPath();
           ctx.arc(
             px,
             py,
-            isSelected ? visual.coreRadius * 1.35 : visual.coreRadius,
+            isHighlighted ? visual.coreRadius * 1.38 : visual.coreRadius,
             0,
             Math.PI * 2
           );
@@ -341,7 +486,7 @@ export function ParticleFlowsCanvas({
     return () => {
       window.cancelAnimationFrame(rafId);
     };
-  }, [enabled, width, height, visualTheme, projectedRoutes, selectedCorridorId]);
+  }, [enabled, width, height]);
 
   if (!enabled) return null;
 

@@ -11,13 +11,13 @@ import type {
   OfficialStatMetric,
   WeatherDisruptionEvent,
   WorldBankIndicatorCode,
-} from '../types/atlas';
+} from '../types/atlas.ts';
 import {
   describeWmoWeatherCode,
   formatCompactCurrency,
   formatCompactNumber,
   formatPercent,
-} from './atlasMath';
+} from './atlasMath.ts';
 
 export interface IndicatorProvenanceMeta {
   organization: string;

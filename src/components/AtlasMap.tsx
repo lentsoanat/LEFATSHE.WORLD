@@ -25,19 +25,21 @@ import {
 } from '../data/africaConstants';
 import {
   CONTINENT_BY_ID,
+  getCountryCanonicalSubregion,
   getRegionLabel,
   isContinentId,
 } from '../data/continents';
 import type {
-  AfricaSubregion,
   AtlasCameraState,
   ChoroplethMetricKey,
   CountryMetadata,
   CountryOverviewMetrics,
+  FlowCorridor,
   MapParticleLayers,
   OceanTurmoilEvent,
   ProjectionMode,
   RegionFocus,
+  SubregionFilter,
   ViewVisibilityConfig,
   VisualTheme,
   WeatherDisruptionEvent,
@@ -53,16 +55,28 @@ import {
   type ChoroplethScale,
 } from '../utils/atlasMath';
 import { getActiveCorridors } from '../utils/corridorAnalytics';
+import {
+  computeOrbit2DFrame,
+  computeOrbit3DFrame,
+  dampAngleDeg,
+  dampScalar,
+  resolveOrbitAnchor,
+} from '../utils/cinematicOrbit';
+import {
+  buildFlightArcFrame,
+  computeCursorAnchoredPan,
+} from '../utils/flightArcMath';
 import { interpolateGreatCircleWaypoints } from '../utils/intelligenceUtils';
+import { popoverZoomVariants } from '../utils/motionPresets';
 import {
   WEATHER_CATEGORY_META,
   formatDisruptionAge,
   haversineKm,
 } from '../utils/weatherDisruptions';
-import { animate, stagger } from 'animejs';
+import { animate } from 'animejs';
+import { FastForward, Orbit, Plane, Route, Square } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
 import { captureAtlasViewportScreenshot } from '../utils/viewportCapture';
-import { tooltipPopVariants, popoverZoomVariants } from '../utils/motionPresets';
 import { CountryFlag } from './CountryFlag';
 import { LivingOceanCanvas } from './LivingOceanCanvas';
 import { ParticleFlowsCanvas } from './ParticleFlowsCanvas';
@@ -81,11 +95,12 @@ interface AtlasMapProps {
   countriesByIso3: Record<string, CountryMetadata>;
   overviewByIso3: Record<string, CountryOverviewMetrics>;
   regionFocus: RegionFocus;
-  subregion: AfricaSubregion;
+  subregion: SubregionFilter;
   projectionMode: ProjectionMode;
   visualTheme: VisualTheme;
   photorealOverlayOpacity: number;
   globeAutoSpin: boolean;
+  cinematicFlyover?: boolean;
   particleLayers: MapParticleLayers;
   showOceanWaves: boolean;
   showWeatherDisruptions: boolean;
@@ -101,6 +116,7 @@ interface AtlasMapProps {
   compareIso3s: string[];
   zoomCommand: { seq: number; type: 'in' | 'out' | 'reset' };
   onStopAutoSpin?: () => void;
+  onStopCinematicFlyover?: () => void;
   onSelectCorridor?: (corridorId: string | null) => void;
   onSelectDisruption?: (event: WeatherDisruptionEvent) => void;
   onSelectCountry: (country: CountryMetadata) => void;
@@ -114,6 +130,12 @@ interface HoverState {
 
 interface DisruptionHoverState {
   event: WeatherDisruptionEvent;
+  x: number;
+  y: number;
+}
+
+interface CorridorHoverState {
+  corridor: FlowCorridor;
   x: number;
   y: number;
 }
@@ -165,6 +187,7 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
     visualTheme,
     photorealOverlayOpacity,
     globeAutoSpin,
+    cinematicFlyover = false,
     particleLayers,
     showOceanWaves,
     showWeatherDisruptions,
@@ -180,6 +203,7 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
     compareIso3s,
     zoomCommand,
     onStopAutoSpin,
+    onStopCinematicFlyover,
     onSelectCorridor,
     onSelectDisruption,
     onSelectCountry,
@@ -202,6 +226,7 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
 
   const [hovered, setHovered] = useState<HoverState | null>(null);
   const [hoveredDisruption, setHoveredDisruption] = useState<DisruptionHoverState | null>(null);
+  const [hoveredCorridor, setHoveredCorridor] = useState<CorridorHoverState | null>(null);
   const [isDragging, setIsDragging] = useState(false);
   const [isFlying, setIsFlying] = useState(false);
   const [flightArc, setFlightArc] = useState<ActiveFlightArc | null>(null);
@@ -224,6 +249,10 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
   subregionRef.current = subregion;
   const globeAutoSpinRef = useRef(globeAutoSpin);
   globeAutoSpinRef.current = globeAutoSpin;
+  const cinematicFlyoverRef = useRef(cinematicFlyover);
+  cinematicFlyoverRef.current = cinematicFlyover;
+  const onStopCinematicFlyoverRef = useRef(onStopCinematicFlyover);
+  onStopCinematicFlyoverRef.current = onStopCinematicFlyover;
   const visualThemeRef = useRef(visualTheme);
   visualThemeRef.current = visualTheme;
 
@@ -233,26 +262,10 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
   const lastFocalCoordsRef = useRef<[number, number]>(DEFAULT_AFRICA_CENTER);
   const flyAnimRef = useRef<{ pause: () => void } | null>(null);
   const fly2dRafRef = useRef<number | null>(null);
+  const fly3dRafRef = useRef<number | null>(null);
+  const flyTargetSnapRef = useRef<(() => void) | null>(null);
   const flightFadeTimerRef = useRef<number | null>(null);
-  const rippleGroupRef = useRef<SVGGElement>(null);
   const selectedContourRef = useRef<SVGPathElement>(null);
-
-  // Unified rAF damped camera & momentum physics engine (zero desync between SVG + Canvas + WebGL)
-  const cameraPhysicsRef = useRef({
-    rafId: null as number | null,
-    lastTime: 0,
-    targetZoom2d: 1,
-    targetPanX: 0,
-    targetPanY: 0,
-    velPanX: 0,
-    velPanY: 0,
-    targetLambda: -19,
-    targetPhi: -2,
-    targetGamma: 0,
-    targetZoom3d: 1,
-    velLambda: 0,
-    velPhi: 0,
-  });
 
   const dragRef = useRef<{
     active: boolean;
@@ -263,6 +276,8 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
     lastX: number;
     lastY: number;
     lastTime: number;
+    vx: number;
+    vy: number;
     startPanX: number;
     startPanY: number;
     startRot: [number, number, number];
@@ -275,144 +290,20 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
     lastX: 0,
     lastY: 0,
     lastTime: 0,
+    vx: 0,
+    vy: 0,
     startPanX: 0,
     startPanY: 0,
     startRot: [-19, -2, 0],
   });
 
-  const stopCameraPhysics = useCallback(() => {
-    const p = cameraPhysicsRef.current;
-    if (p.rafId !== null) {
-      cancelAnimationFrame(p.rafId);
-      p.rafId = null;
-    }
-    p.velPanX = 0;
-    p.velPanY = 0;
-    p.velLambda = 0;
-    p.velPhi = 0;
-  }, []);
-
-  const syncPhysicsTargetsToCurrent = useCallback(
-    (overrides?: {
-      zoom2d?: number;
-      panX?: number;
-      panY?: number;
-      rot?: [number, number, number];
-      zoom3d?: number;
-    }) => {
-      const p = cameraPhysicsRef.current;
-      p.targetZoom2d = overrides?.zoom2d ?? zoom2dRef.current;
-      p.targetPanX = overrides?.panX ?? pan2dRef.current.x;
-      p.targetPanY = overrides?.panY ?? pan2dRef.current.y;
-      const rot = overrides?.rot ?? rotation3dRef.current;
-      p.targetLambda = rot[0];
-      p.targetPhi = rot[1];
-      p.targetGamma = rot[2];
-      p.targetZoom3d = overrides?.zoom3d ?? zoom3dRef.current;
-      p.velPanX = 0;
-      p.velPanY = 0;
-      p.velLambda = 0;
-      p.velPhi = 0;
-    },
-    []
-  );
-
-  const ensureCameraPhysicsRunning = useCallback(() => {
-    const p = cameraPhysicsRef.current;
-    if (p.rafId !== null) return;
-    p.lastTime = performance.now();
-
-    const step = (now: number) => {
-      const dt = Math.min(0.05, Math.max(0.001, (now - p.lastTime) / 1000));
-      p.lastTime = now;
-      const dragging = dragRef.current.active;
-      const mode = projectionModeRef.current;
-      let needsMore = dragging;
-
-      if (mode === '2d') {
-        // Apply silky momentum glide after drag release
-        if (!dragging && (Math.abs(p.velPanX) > 4 || Math.abs(p.velPanY) > 4)) {
-          p.targetPanX += p.velPanX * dt;
-          p.targetPanY += p.velPanY * dt;
-          const decay = Math.exp(-7.5 * dt);
-          p.velPanX *= decay;
-          p.velPanY *= decay;
-          if (Math.abs(p.velPanX) < 4) p.velPanX = 0;
-          if (Math.abs(p.velPanY) < 4) p.velPanY = 0;
-          needsMore = true;
-        }
-
-        const followRate = dragging ? 30 : 15;
-        const alpha = 1 - Math.exp(-followRate * dt);
-        const curZ = zoom2dRef.current;
-        const curX = pan2dRef.current.x;
-        const curY = pan2dRef.current.y;
-
-        const dz = p.targetZoom2d - curZ;
-        const dx = p.targetPanX - curX;
-        const dy = p.targetPanY - curY;
-
-        if (Math.abs(dz) > 0.0005 || Math.abs(dx) > 0.15 || Math.abs(dy) > 0.15) {
-          const nextZ = Math.abs(dz) < 0.0008 ? p.targetZoom2d : curZ + dz * alpha;
-          const nextX = Math.abs(dx) < 0.2 ? p.targetPanX : curX + dx * alpha;
-          const nextY = Math.abs(dy) < 0.2 ? p.targetPanY : curY + dy * alpha;
-          zoom2dRef.current = nextZ;
-          pan2dRef.current = { x: nextX, y: nextY };
-          setZoom2d(nextZ);
-          setPan2d({ x: nextX, y: nextY });
-          needsMore = true;
-        }
-      } else {
-        // Apply smooth Apple-Earth orbital momentum after drag release
-        if (!dragging && (Math.abs(p.velLambda) > 0.4 || Math.abs(p.velPhi) > 0.4)) {
-          p.targetLambda += p.velLambda * dt;
-          p.targetPhi = Math.max(-72, Math.min(72, p.targetPhi + p.velPhi * dt));
-          const decay = Math.exp(-5.4 * dt);
-          p.velLambda *= decay;
-          p.velPhi *= decay;
-          if (Math.abs(p.velLambda) < 0.4) p.velLambda = 0;
-          if (Math.abs(p.velPhi) < 0.4) p.velPhi = 0;
-          needsMore = true;
-        }
-
-        const followRate = dragging ? 28 : 14;
-        const alpha = 1 - Math.exp(-followRate * dt);
-        const curRot = rotation3dRef.current;
-        const curZ = zoom3dRef.current;
-
-        const dLam = p.targetLambda - curRot[0];
-        const dPhi = p.targetPhi - curRot[1];
-        const dGam = p.targetGamma - curRot[2];
-        const dz = p.targetZoom3d - curZ;
-
-        if (
-          Math.abs(dLam) > 0.01 ||
-          Math.abs(dPhi) > 0.01 ||
-          Math.abs(dGam) > 0.01 ||
-          Math.abs(dz) > 0.0006
-        ) {
-          const nextLam = Math.abs(dLam) < 0.015 ? p.targetLambda : curRot[0] + dLam * alpha;
-          const nextPhi = Math.abs(dPhi) < 0.015 ? p.targetPhi : curRot[1] + dPhi * alpha;
-          const nextGam = Math.abs(dGam) < 0.015 ? p.targetGamma : curRot[2] + dGam * alpha;
-          const nextZ = Math.abs(dz) < 0.0008 ? p.targetZoom3d : curZ + dz * alpha;
-          const nextRot: [number, number, number] = [nextLam, nextPhi, nextGam];
-          rotation3dRef.current = nextRot;
-          zoom3dRef.current = nextZ;
-          setRotation3d(nextRot);
-          setZoom3d(nextZ);
-          needsMore = true;
-        }
-      }
-
-      if (needsMore) {
-        p.rafId = requestAnimationFrame(step);
-      } else {
-        p.rafId = null;
-      }
-    };
-
-    p.rafId = requestAnimationFrame(step);
-  }, []);
+  // Smooth spring-damped cursor-anchored zoom & drag release inertia loop
+  const smoothLoopRafRef = useRef<number | null>(null);
+  const smoothTargetZoom2dRef = useRef<number | null>(null);
+  const smoothTargetPan2dRef = useRef<{ x: number; y: number } | null>(null);
+  const smoothTargetZoom3dRef = useRef<number | null>(null);
+  const inertiaVelRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
+  const smoothLastTsRef = useRef<number>(0);
 
   const isLight = visualTheme === 'light';
   const isPhotoreal = visualTheme === 'photoreal';
@@ -435,7 +326,7 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
 
   // Gentle orbital auto-spin in 3D Globe mode
   useEffect(() => {
-    if (projectionMode !== '3d' || !globeAutoSpin || isDragging || selectedIso3) return;
+    if (projectionMode !== '3d' || !globeAutoSpin || cinematicFlyover || isDragging || selectedIso3) return;
     const prefersReduced =
       typeof window !== 'undefined' &&
       window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
@@ -451,29 +342,133 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
     };
     rafId = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(rafId);
-  }, [projectionMode, globeAutoSpin, isDragging, selectedIso3]);
+  }, [projectionMode, globeAutoSpin, cinematicFlyover, isDragging, selectedIso3]);
 
-  // Return to centered framing smoothly when closing a focused country
+  // Return to centered framing when closing a focused country or resizing without focus
   useEffect(() => {
-    if (!selectedIso3 && projectionMode === '2d') {
+    if (!selectedIso3 && projectionMode === '2d' && !cinematicFlyover) {
       if (
         pendingBookmarkCameraRef.current ||
         performance.now() < suppressAutoCameraUntilRef.current
       ) {
         return;
       }
-      const p = cameraPhysicsRef.current;
-      p.targetZoom2d = 1;
-      p.targetPanX = 0;
-      p.targetPanY = 0;
-      p.velPanX = 0;
-      p.velPanY = 0;
-      ensureCameraPhysicsRunning();
+      setZoom2d(1);
+      setPan2d({ x: 0, y: 0 });
     }
-  }, [selectedIso3, projectionMode, size.width, ensureCameraPhysicsRunning]);
+  }, [selectedIso3, projectionMode, cinematicFlyover, size.width]);
+
+  const stopSmoothCameraLoop = useCallback(() => {
+    if (smoothLoopRafRef.current !== null) {
+      cancelAnimationFrame(smoothLoopRafRef.current);
+      smoothLoopRafRef.current = null;
+    }
+    smoothTargetZoom2dRef.current = null;
+    smoothTargetPan2dRef.current = null;
+    smoothTargetZoom3dRef.current = null;
+    inertiaVelRef.current = { x: 0, y: 0 };
+  }, []);
+
+  const ensureSmoothCameraLoop = useCallback(() => {
+    if (smoothLoopRafRef.current !== null) return;
+    smoothLastTsRef.current = performance.now();
+
+    const tick = (now: number) => {
+      const dt = Math.min(48, Math.max(4, now - smoothLastTsRef.current));
+      smoothLastTsRef.current = now;
+      const zoomAlpha = 1 - Math.exp(-dt * 0.0165);
+      const friction = Math.exp(-dt * 0.0062);
+      let keepRunning = false;
+
+      if (smoothTargetZoom2dRef.current !== null) {
+        const target = smoothTargetZoom2dRef.current;
+        const cur = zoom2dRef.current;
+        const diff = target - cur;
+        if (Math.abs(diff) < 0.0018) {
+          zoom2dRef.current = target;
+          setZoom2d(target);
+          smoothTargetZoom2dRef.current = null;
+        } else {
+          const next = cur + diff * zoomAlpha;
+          zoom2dRef.current = next;
+          setZoom2d(next);
+          keepRunning = true;
+        }
+      }
+
+      if (smoothTargetPan2dRef.current !== null) {
+        const targetPan = smoothTargetPan2dRef.current;
+        const curPan = pan2dRef.current;
+        const dx = targetPan.x - curPan.x;
+        const dy = targetPan.y - curPan.y;
+        if (Math.hypot(dx, dy) < 0.35) {
+          pan2dRef.current = targetPan;
+          setPan2d(targetPan);
+          smoothTargetPan2dRef.current = null;
+        } else {
+          const nextPan = {
+            x: curPan.x + dx * zoomAlpha,
+            y: curPan.y + dy * zoomAlpha,
+          };
+          pan2dRef.current = nextPan;
+          setPan2d(nextPan);
+          keepRunning = true;
+        }
+      }
+
+      if (smoothTargetZoom3dRef.current !== null) {
+        const target = smoothTargetZoom3dRef.current;
+        const cur = zoom3dRef.current;
+        const diff = target - cur;
+        if (Math.abs(diff) < 0.0018) {
+          zoom3dRef.current = target;
+          setZoom3d(target);
+          smoothTargetZoom3dRef.current = null;
+        } else {
+          const next = cur + diff * zoomAlpha;
+          zoom3dRef.current = next;
+          setZoom3d(next);
+          keepRunning = true;
+        }
+      }
+
+      const vel = inertiaVelRef.current;
+      if (!dragRef.current.active && (Math.abs(vel.x) > 0.012 || Math.abs(vel.y) > 0.012)) {
+        if (projectionModeRef.current === '2d') {
+          const nextX = pan2dRef.current.x + vel.x * dt;
+          const nextY = pan2dRef.current.y + vel.y * dt;
+          pan2dRef.current = { x: nextX, y: nextY };
+          setPan2d({ x: nextX, y: nextY });
+        } else {
+          const sensitivity = 0.28 / Math.max(0.7, zoom3dRef.current);
+          const curRot = rotation3dRef.current;
+          const nextLambda = curRot[0] + vel.x * dt * sensitivity;
+          const nextPhi = Math.max(-72, Math.min(72, curRot[1] - vel.y * dt * sensitivity));
+          rotation3dRef.current = [nextLambda, nextPhi, 0];
+          setRotation3d([nextLambda, nextPhi, 0]);
+        }
+        vel.x *= friction;
+        vel.y *= friction;
+        if (Math.abs(vel.x) > 0.012 || Math.abs(vel.y) > 0.012) {
+          keepRunning = true;
+        } else {
+          vel.x = 0;
+          vel.y = 0;
+        }
+      }
+
+      if (keepRunning) {
+        smoothLoopRafRef.current = requestAnimationFrame(tick);
+      } else {
+        smoothLoopRafRef.current = null;
+      }
+    };
+
+    smoothLoopRafRef.current = requestAnimationFrame(tick);
+  }, []);
 
   const cancelFlyAnimation = useCallback(() => {
-    stopCameraPhysics();
+    stopSmoothCameraLoop();
     if (flyAnimRef.current) {
       flyAnimRef.current.pause();
       flyAnimRef.current = null;
@@ -482,14 +477,26 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
       cancelAnimationFrame(fly2dRafRef.current);
       fly2dRafRef.current = null;
     }
+    if (fly3dRafRef.current !== null) {
+      cancelAnimationFrame(fly3dRafRef.current);
+      fly3dRafRef.current = null;
+    }
+    flyTargetSnapRef.current = null;
     if (flightFadeTimerRef.current !== null) {
       window.clearTimeout(flightFadeTimerRef.current);
       flightFadeTimerRef.current = null;
     }
     setIsFlying(false);
-  }, [stopCameraPhysics]);
+  }, [stopSmoothCameraLoop]);
 
-  // Cinematic Parabolic 2D Flight / Teleport camera transition with altitude swoop & great-circle trail
+  const handleSkipFlight = useCallback(() => {
+    const snap = flyTargetSnapRef.current;
+    cancelFlyAnimation();
+    snap?.();
+    setFlightArc(null);
+  }, [cancelFlyAnimation]);
+
+  // Cinematic Parabolic 2D Flight / Teleport camera transition with altitude swoop & elevated aircraft trail
   const animateMap2dTo = useCallback(
     (
       targetZoom: number,
@@ -509,30 +516,54 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
       const panDist = Math.hypot(targetPanX - startPanX, targetPanY - startPanY);
       const zoomDist = Math.abs(targetZoom - startZoom);
 
-      if (prefersReduced || (panDist < 4 && zoomDist < 0.03)) {
+      const originCoords = lastFocalCoordsRef.current;
+      const geoKm = destCoords ? haversineKm(originCoords, destCoords) : 0;
+      const showArc = Boolean(destCoords && geoKm > 150);
+
+      if (prefersReduced || (panDist < 4 && zoomDist < 0.03 && !showArc)) {
         setZoom2d(targetZoom);
         setPan2d({ x: targetPanX, y: targetPanY });
         if (destCoords) lastFocalCoordsRef.current = destCoords;
         return;
       }
 
-      const originCoords = lastFocalCoordsRef.current;
-      const geoKm = destCoords ? haversineKm(originCoords, destCoords) : 0;
-      const showArc = Boolean(destCoords && geoKm > 180);
-
       // Parabolic altitude dip: pull out smoothly during long hops so the map glides like aerial flight
-      const dipStrength = Math.min(0.42, (panDist / Math.max(420, size.width)) * 0.48);
-      const duration = Math.round(Math.min(920, Math.max(540, 500 + panDist * 0.45)));
+      const geoFactor = Math.min(1, geoKm / 9000);
+      const dipStrength = Math.min(
+        0.42,
+        Math.max((panDist / Math.max(420, size.width)) * 0.48, showArc ? 0.14 + geoFactor * 0.16 : 0)
+      );
+      const duration = Math.round(
+        Math.min(1240, Math.max(showArc ? 860 : 580, 540 + panDist * 0.48 + (showArc ? geoFactor * 360 : 0)))
+      );
       const startTime = performance.now();
       setIsFlying(true);
 
+      if (showArc && destCoords) {
+        setFlightArc({
+          from: originCoords,
+          to: destCoords,
+          label: destLabel || 'Destination',
+          distanceKm: Math.round(geoKm),
+          progress: 0.01,
+        });
+      }
+
+      flyTargetSnapRef.current = () => {
+        zoom2dRef.current = targetZoom;
+        pan2dRef.current = { x: targetPanX, y: targetPanY };
+        setZoom2d(targetZoom);
+        setPan2d({ x: targetPanX, y: targetPanY });
+        if (destCoords) lastFocalCoordsRef.current = destCoords;
+      };
+
       const step = (now: number) => {
         const rawT = Math.min(1, (now - startTime) / duration);
-        // Smooth quintic ease-in-out for weightless teleport glide
+        // Smooth quartic-quintic ease-in-out for weightless aerial glide
         const t =
           rawT < 0.5
-            ? 4 * rawT * rawT * rawT
-            : 1 - Math.pow(-2 * rawT + 2, 3) / 2;
+            ? 8 * rawT * rawT * rawT * rawT
+            : 1 - Math.pow(-2 * rawT + 2, 4) / 2;
 
         const baseZoom = startZoom + (targetZoom - startZoom) * t;
         const altitudeFactor = 1 - Math.sin(rawT * Math.PI) * dipStrength;
@@ -540,6 +571,8 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
         const curPanX = startPanX + (targetPanX - startPanX) * t;
         const curPanY = startPanY + (targetPanY - startPanY) * t;
 
+        zoom2dRef.current = curZoom;
+        pan2dRef.current = { x: curPanX, y: curPanY };
         setZoom2d(curZoom);
         setPan2d({ x: curPanX, y: curPanY });
 
@@ -549,7 +582,7 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
             to: destCoords,
             label: destLabel || 'Destination',
             distanceKm: Math.round(geoKm),
-            progress: rawT,
+            progress: t,
           });
         }
 
@@ -557,9 +590,9 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
           fly2dRafRef.current = requestAnimationFrame(step);
         } else {
           fly2dRafRef.current = null;
+          flyTargetSnapRef.current = null;
           zoom2dRef.current = targetZoom;
           pan2dRef.current = { x: targetPanX, y: targetPanY };
-          syncPhysicsTargetsToCurrent({ zoom2d: targetZoom, panX: targetPanX, panY: targetPanY });
           setZoom2d(targetZoom);
           setPan2d({ x: targetPanX, y: targetPanY });
           setIsFlying(false);
@@ -567,23 +600,23 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
           if (showArc) {
             flightFadeTimerRef.current = window.setTimeout(() => {
               setFlightArc(null);
-            }, 520);
+            }, 680);
           }
         }
       };
 
       fly2dRafRef.current = requestAnimationFrame(step);
     },
-    [cancelFlyAnimation, size.width, syncPhysicsTargetsToCurrent]
+    [cancelFlyAnimation, size.width]
   );
 
-  // Anime.js smooth 3D globe orbital flight with mid-arc altitude swoop & great-circle trail
+  // Pure 60fps 3D globe orbital flight with mid-arc altitude swoop & continuous great-circle trail
   const animateGlobeTo = useCallback(
     (
       targetLambda: number,
       targetPhi: number,
       targetZoom: number,
-      duration = 720,
+      duration = 760,
       destLabel?: string | null
     ) => {
       cancelFlyAnimation();
@@ -606,6 +639,8 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
       const destCoords: [number, number] = [-targetLambda, -targetPhi];
 
       if (prefersReduced || alreadyAtTarget) {
+        rotation3dRef.current = [targetLambda, targetPhi, 0];
+        zoom3dRef.current = targetZoom;
         setRotation3d([targetLambda, targetPhi, 0]);
         setZoom3d(targetZoom);
         lastFocalCoordsRef.current = destCoords;
@@ -613,56 +648,69 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
       }
 
       const geoKm = haversineKm(originCoords, destCoords);
-      const showArc = geoKm > 240;
-      const orbitalDip = Math.min(0.24, angularDist * 0.0022);
-      const cam = { progress: 0 };
+      const showArc = geoKm > 200;
+      const orbitalDip = Math.min(0.28, angularDist * 0.0025);
+      const totalDuration = Math.max(duration, Math.min(1140, 580 + angularDist * 3.4));
+      const startTime = performance.now();
       setIsFlying(true);
 
-      const anim = animate(cam, {
-        progress: 1,
-        duration: Math.max(duration, Math.min(1050, 540 + angularDist * 3.0)),
-        ease: 'inOutCubic',
-        onUpdate: () => {
-          const p = cam.progress;
-          const curLambda = startLambda + deltaLambda * p;
-          const curPhi = startPhi + (targetPhi - startPhi) * p;
-          const baseZoom = startZoom + (targetZoom - startZoom) * p;
-          const swoopZoom = Math.max(0.7, baseZoom * (1 - Math.sin(p * Math.PI) * orbitalDip));
-          const nextRot: [number, number, number] = [curLambda, curPhi, 0];
-          rotation3dRef.current = nextRot;
-          zoom3dRef.current = swoopZoom;
-          setRotation3d(nextRot);
-          setZoom3d(swoopZoom);
-          if (showArc) {
-            setFlightArc({
-              from: originCoords,
-              to: destCoords,
-              label: destLabel || 'Destination',
-              distanceKm: Math.round(geoKm),
-              progress: p,
-            });
-          }
-        },
-        onComplete: () => {
-          const finalRot: [number, number, number] = [targetLambda, targetPhi, 0];
-          rotation3dRef.current = finalRot;
+      flyTargetSnapRef.current = () => {
+        rotation3dRef.current = [targetLambda, targetPhi, 0];
+        zoom3dRef.current = targetZoom;
+        setRotation3d([targetLambda, targetPhi, 0]);
+        setZoom3d(targetZoom);
+        lastFocalCoordsRef.current = destCoords;
+      };
+
+      const step = (now: number) => {
+        const rawT = Math.min(1, (now - startTime) / totalDuration);
+        const p =
+          rawT < 0.5
+            ? 8 * rawT * rawT * rawT * rawT
+            : 1 - Math.pow(-2 * rawT + 2, 4) / 2;
+
+        const curLambda = startLambda + deltaLambda * p;
+        const curPhi = startPhi + (targetPhi - startPhi) * p;
+        const baseZoom = startZoom + (targetZoom - startZoom) * p;
+        const swoopZoom = Math.max(0.7, baseZoom * (1 - Math.sin(rawT * Math.PI) * orbitalDip));
+
+        rotation3dRef.current = [curLambda, curPhi, 0];
+        zoom3dRef.current = swoopZoom;
+        setRotation3d([curLambda, curPhi, 0]);
+        setZoom3d(swoopZoom);
+
+        if (showArc) {
+          setFlightArc({
+            from: originCoords,
+            to: destCoords,
+            label: destLabel || 'Destination',
+            distanceKm: Math.round(geoKm),
+            progress: p,
+          });
+        }
+
+        if (rawT < 1) {
+          fly3dRafRef.current = requestAnimationFrame(step);
+        } else {
+          fly3dRafRef.current = null;
+          flyTargetSnapRef.current = null;
+          rotation3dRef.current = [targetLambda, targetPhi, 0];
           zoom3dRef.current = targetZoom;
-          syncPhysicsTargetsToCurrent({ rot: finalRot, zoom3d: targetZoom });
-          setRotation3d(finalRot);
+          setRotation3d([targetLambda, targetPhi, 0]);
           setZoom3d(targetZoom);
           setIsFlying(false);
           lastFocalCoordsRef.current = destCoords;
-          flyAnimRef.current = null;
           if (showArc) {
             flightFadeTimerRef.current = window.setTimeout(() => {
               setFlightArc(null);
-            }, 480);
+            }, 640);
           }
-        },
-      });
-      flyAnimRef.current = anim;
+        }
+      };
+
+      fly3dRafRef.current = requestAnimationFrame(step);
     },
-    [cancelFlyAnimation, syncPhysicsTargetsToCurrent]
+    [cancelFlyAnimation]
   );
 
   // Clean up any active fly animation on unmount
@@ -684,11 +732,7 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
         if (animated) {
           animateGlobeTo(lam, phi, z, 680, getRegionLabel(regionFocus));
         } else {
-          const nextRot: [number, number, number] = [lam, phi, 0];
-          rotation3dRef.current = nextRot;
-          zoom3dRef.current = z;
-          syncPhysicsTargetsToCurrent({ rot: nextRot, zoom3d: z });
-          setRotation3d(nextRot);
+          setRotation3d([lam, phi, 0]);
           setZoom3d(z);
           lastFocalCoordsRef.current = targetCenter;
         }
@@ -696,16 +740,13 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
         if (animated) {
           animateMap2dTo(1, 0, 0, targetCenter, getRegionLabel(regionFocus));
         } else {
-          zoom2dRef.current = 1;
-          pan2dRef.current = { x: 0, y: 0 };
-          syncPhysicsTargetsToCurrent({ zoom2d: 1, panX: 0, panY: 0 });
           setZoom2d(1);
           setPan2d({ x: 0, y: 0 });
           lastFocalCoordsRef.current = targetCenter;
         }
       }
     },
-    [regionFocus, projectionMode, cancelFlyAnimation, animateGlobeTo, animateMap2dTo, syncPhysicsTargetsToCurrent]
+    [regionFocus, projectionMode, cancelFlyAnimation, animateGlobeTo, animateMap2dTo]
   );
 
   const applyCameraNow = useCallback(
@@ -795,37 +836,32 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
     resetCamera(regionChanged);
   }, [regionFocus, projectionMode, resetCamera, applyCameraNow]);
 
-  // Respond to external zoom buttons with smooth exponential damping
+  // Respond to external zoom buttons with smooth spring easing
   useEffect(() => {
     if (zoomCommand.seq === 0) return;
+    if (cinematicFlyoverRef.current) {
+      onStopCinematicFlyoverRef.current?.();
+    }
     if (zoomCommand.type === 'reset') {
       resetCamera(true);
       return;
     }
     const factor = zoomCommand.type === 'in' ? 1.32 : 1 / 1.32;
-    const p = cameraPhysicsRef.current;
     if (projectionMode === '2d') {
-      const baseZ = p.rafId !== null ? p.targetZoom2d : zoom2dRef.current;
-      const nextZ = Math.max(0.6, Math.min(7, baseZ * factor));
-      const ratio = nextZ / Math.max(0.01, baseZ);
-      p.targetZoom2d = nextZ;
-      p.targetPanX = (p.rafId !== null ? p.targetPanX : pan2dRef.current.x) * ratio;
-      p.targetPanY = (p.rafId !== null ? p.targetPanY : pan2dRef.current.y) * ratio;
-      ensureCameraPhysicsRunning();
+      const base = smoothTargetZoom2dRef.current ?? zoom2dRef.current;
+      smoothTargetZoom2dRef.current = Math.max(0.6, Math.min(7, base * factor));
+      smoothTargetPan2dRef.current = null;
+      ensureSmoothCameraLoop();
     } else {
-      if (flyAnimRef.current) {
-        flyAnimRef.current.pause();
-        flyAnimRef.current = null;
-        setIsFlying(false);
+      if (fly3dRafRef.current !== null) {
+        cancelAnimationFrame(fly3dRafRef.current);
+        fly3dRafRef.current = null;
       }
-      const baseZ = p.rafId !== null ? p.targetZoom3d : zoom3dRef.current;
-      p.targetLambda = p.rafId !== null ? p.targetLambda : rotation3dRef.current[0];
-      p.targetPhi = p.rafId !== null ? p.targetPhi : rotation3dRef.current[1];
-      p.targetGamma = p.rafId !== null ? p.targetGamma : rotation3dRef.current[2];
-      p.targetZoom3d = Math.max(0.65, Math.min(4.5, baseZ * factor));
-      ensureCameraPhysicsRunning();
+      const base = smoothTargetZoom3dRef.current ?? zoom3dRef.current;
+      smoothTargetZoom3dRef.current = Math.max(0.65, Math.min(4.5, base * factor));
+      ensureSmoothCameraLoop();
     }
-  }, [zoomCommand, projectionMode, resetCamera, ensureCameraPhysicsRunning]);
+  }, [zoomCommand, projectionMode, resetCamera, ensureSmoothCameraLoop]);
 
   // Smoothly fly camera to an inspected weather disruption, ocean turmoil zone, or custom coordinate
   useEffect(() => {
@@ -898,9 +934,152 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
     return smallPin?.coordinates ?? centroidByCcn3[country.ccn3] ?? null;
   }, [selectedIso3, countriesByIso3, centroidByCcn3]);
 
+  // Resolve focal anchor for Cinematic Fly-Over (selected country -> active subregion -> continent -> global)
+  const orbitAnchor = useMemo(
+    () =>
+      resolveOrbitAnchor({
+        selectedIso3,
+        selectedCoords,
+        countriesByIso3,
+        regionFocus,
+        subregion,
+        centroidByCcn3,
+      }),
+    [selectedIso3, selectedCoords, countriesByIso3, regionFocus, subregion, centroidByCcn3]
+  );
+  const orbitAnchorRef = useRef(orbitAnchor);
+  orbitAnchorRef.current = orbitAnchor;
+
+  // Smooth continuous Cinematic Fly-Over orbit loop in both 3D Globe and 2D Atlas modes
+  useEffect(() => {
+    if (!cinematicFlyover || isDragging) return;
+    cancelFlyAnimation();
+    setFlightArc(null);
+
+    const prefersReduced =
+      typeof window !== 'undefined' &&
+      window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+
+    if (prefersReduced) {
+      const anchor = orbitAnchorRef.current;
+      if (projectionMode === '3d') {
+        const frame = computeOrbit3DFrame({
+          anchor: anchor.coordinates,
+          elapsedSec: 0,
+          scope: anchor.scope,
+          regionFocus: regionFocusRef.current,
+        });
+        rotation3dRef.current = frame.rotation;
+        zoom3dRef.current = frame.zoom;
+        setRotation3d(frame.rotation);
+        setZoom3d(frame.zoom);
+      } else {
+        const curRegion = regionFocusRef.current;
+        const continentMeta = isContinentId(curRegion) ? CONTINENT_BY_ID[curRegion] : null;
+        const curSize = sizeRef.current;
+        const baseScale = continentMeta
+          ? Math.min(curSize.width, curSize.height) * continentMeta.scale2dFactor
+          : Math.min(curSize.width / 5.4, curSize.height / 2.85);
+        const baseProj = geoNaturalEarth1()
+          .center(continentMeta ? continentMeta.center2d : DEFAULT_GLOBAL_CENTER)
+          .scale(baseScale)
+          .translate([curSize.width * 0.52, curSize.height * 0.51]);
+        const projected = baseProj(anchor.coordinates);
+        if (projected && Number.isFinite(projected[0]) && Number.isFinite(projected[1])) {
+          const frame = computeOrbit2DFrame({
+            anchorScreen: [projected[0], projected[1]],
+            viewportWidth: curSize.width,
+            viewportHeight: curSize.height,
+            elapsedSec: 0,
+            scope: anchor.scope,
+            regionFocus: curRegion,
+          });
+          pan2dRef.current = frame.pan;
+          zoom2dRef.current = frame.zoom;
+          setPan2d(frame.pan);
+          setZoom2d(frame.zoom);
+        }
+      }
+      lastFocalCoordsRef.current = anchor.coordinates;
+      return;
+    }
+
+    let rafId = 0;
+    let lastTs = performance.now();
+    let elapsedSec = 0;
+
+    const tick = (now: number) => {
+      const dtSec = Math.min(0.05, Math.max(0.004, (now - lastTs) / 1000));
+      lastTs = now;
+      elapsedSec += dtSec;
+
+      const anchor = orbitAnchorRef.current;
+      const curRegion = regionFocusRef.current;
+      const dampRate = 3.2;
+
+      if (projectionMode === '3d') {
+        const target = computeOrbit3DFrame({
+          anchor: anchor.coordinates,
+          elapsedSec,
+          scope: anchor.scope,
+          regionFocus: curRegion,
+        });
+        const curRot = rotation3dRef.current;
+        const nextLambda = dampAngleDeg(curRot[0], target.rotation[0], dampRate, dtSec);
+        const nextPhi = dampScalar(curRot[1], target.rotation[1], dampRate, dtSec);
+        const nextZoom = dampScalar(zoom3dRef.current, target.zoom, dampRate, dtSec);
+
+        const nextRot: [number, number, number] = [nextLambda, nextPhi, 0];
+        rotation3dRef.current = nextRot;
+        zoom3dRef.current = nextZoom;
+        setRotation3d(nextRot);
+        setZoom3d(nextZoom);
+      } else {
+        const continentMeta = isContinentId(curRegion) ? CONTINENT_BY_ID[curRegion] : null;
+        const curSize = sizeRef.current;
+        const baseScale = continentMeta
+          ? Math.min(curSize.width, curSize.height) * continentMeta.scale2dFactor
+          : Math.min(curSize.width / 5.4, curSize.height / 2.85);
+        const baseProj = geoNaturalEarth1()
+          .center(continentMeta ? continentMeta.center2d : DEFAULT_GLOBAL_CENTER)
+          .scale(baseScale)
+          .translate([curSize.width * 0.52, curSize.height * 0.51]);
+        const projected = baseProj(anchor.coordinates);
+
+        if (projected && Number.isFinite(projected[0]) && Number.isFinite(projected[1])) {
+          const target = computeOrbit2DFrame({
+            anchorScreen: [projected[0], projected[1]],
+            viewportWidth: curSize.width,
+            viewportHeight: curSize.height,
+            elapsedSec,
+            scope: anchor.scope,
+            regionFocus: curRegion,
+          });
+          const curPan = pan2dRef.current;
+          const nextPan = {
+            x: dampScalar(curPan.x, target.pan.x, dampRate, dtSec),
+            y: dampScalar(curPan.y, target.pan.y, dampRate, dtSec),
+          };
+          const nextZoom = dampScalar(zoom2dRef.current, target.zoom, dampRate, dtSec);
+          pan2dRef.current = nextPan;
+          zoom2dRef.current = nextZoom;
+          setPan2d(nextPan);
+          setZoom2d(nextZoom);
+        }
+      }
+
+      lastFocalCoordsRef.current = anchor.coordinates;
+      rafId = requestAnimationFrame(tick);
+    };
+
+    rafId = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(rafId);
+  }, [cinematicFlyover, projectionMode, isDragging, cancelFlyAnimation]);
+
   // Smoothly fly/teleport camera onto selected country in both 2D & 3D
   useEffect(() => {
     if (!selectedIso3 || !selectedCoords) return;
+    if (cinematicFlyover) return;
     if (
       pendingBookmarkCameraRef.current ||
       performance.now() < suppressAutoCameraUntilRef.current
@@ -941,6 +1120,7 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
   }, [
     selectedIso3,
     selectedCoords,
+    cinematicFlyover,
     countriesByIso3,
     projectionMode,
     regionFocus,
@@ -950,7 +1130,7 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
     animateMap2dTo,
   ]);
 
-  // Anime.js organic epicenter pulse & glowing contour settle whenever a country is selected
+  // Smooth glowing contour settle whenever a country is selected (no center pulsing dot)
   useEffect(() => {
     if (!selectedIso3) return;
     const prefersReduced =
@@ -958,35 +1138,15 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
       window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
     if (prefersReduced) return;
 
-    const anims: Array<{ pause: () => void }> = [];
-
-    if (rippleGroupRef.current) {
-      const rings = rippleGroupRef.current.querySelectorAll<SVGCircleElement>('.selection-ripple-ring');
-      if (rings.length > 0) {
-        anims.push(
-          animate(rings, {
-            scale: [0.3, 2.85],
-            opacity: [0.88, 0],
-            delay: stagger(130),
-            duration: 820,
-            ease: 'outExpo',
-          })
-        );
-      }
-    }
-
-    if (selectedContourRef.current) {
-      anims.push(
-        animate(selectedContourRef.current, {
-          opacity: [0.25, 1],
-          duration: 340,
-          ease: 'outQuad',
-        })
-      );
-    }
+    if (!selectedContourRef.current) return;
+    const anim = animate(selectedContourRef.current, {
+      opacity: [0.35, 1],
+      duration: 360,
+      ease: 'outQuad',
+    });
 
     return () => {
-      anims.forEach((a) => a.pause());
+      anim.pause();
     };
   }, [selectedIso3, projectionMode]);
 
@@ -1100,13 +1260,13 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
       .filter((item): item is NonNullable<typeof item> => item !== null);
   }, [projectionMode, particleLayers, projection, size.width]);
 
-  // Pointer drag / rotate with pointer capture, velocity inertia & cursor-anchored smooth wheel zoom
+  // Pointer drag / rotate with pointer capture, release inertia & cursor-anchored wheel zoom
   const handlePointerDown = (e: React.PointerEvent<SVGSVGElement>) => {
     if (e.button !== 0) return;
     cancelFlyAnimation();
     if (globeAutoSpin) onStopAutoSpin?.();
+    if (cinematicFlyoverRef.current) onStopCinematicFlyoverRef.current?.();
     const now = performance.now();
-    syncPhysicsTargetsToCurrent();
     dragRef.current = {
       active: true,
       moved: false,
@@ -1116,15 +1276,12 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
       lastX: e.clientX,
       lastY: e.clientY,
       lastTime: now,
+      vx: 0,
+      vy: 0,
       startPanX: pan2dRef.current.x,
       startPanY: pan2dRef.current.y,
       startRot: [...rotation3dRef.current] as [number, number, number],
     };
-    try {
-      e.currentTarget.setPointerCapture(e.pointerId);
-    } catch {
-      // Ignore synthetic events without active pointer
-    }
     setIsDragging(true);
   };
 
@@ -1132,145 +1289,192 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
     if (!dragRef.current.active) return;
     const dx = e.clientX - dragRef.current.startX;
     const dy = e.clientY - dragRef.current.startY;
-    if (Math.abs(dx) > 4 || Math.abs(dy) > 4) {
-      if (!dragRef.current.moved) {
-        dragRef.current.moved = true;
-        setHovered(null);
-        setHoveredDisruption(null);
+    if (!dragRef.current.moved && (Math.abs(dx) > 4 || Math.abs(dy) > 4)) {
+      dragRef.current.moved = true;
+      setHovered(null);
+      setHoveredCorridor(null);
+      setHoveredDisruption(null);
+      try {
+        e.currentTarget.setPointerCapture(e.pointerId);
+      } catch {
+        // Ignore if pointer capture isn't supported
       }
     }
     if (!dragRef.current.moved) return;
 
     const now = performance.now();
-    const dt = Math.max(0.004, Math.min(0.05, (now - dragRef.current.lastTime) / 1000));
+    const dt = Math.max(4, now - dragRef.current.lastTime);
     const stepX = e.clientX - dragRef.current.lastX;
     const stepY = e.clientY - dragRef.current.lastY;
+    // Exponentially smoothed pointer velocity (px/ms) for silky release glide
+    dragRef.current.vx = dragRef.current.vx * 0.55 + (stepX / dt) * 0.45;
+    dragRef.current.vy = dragRef.current.vy * 0.55 + (stepY / dt) * 0.45;
     dragRef.current.lastX = e.clientX;
     dragRef.current.lastY = e.clientY;
     dragRef.current.lastTime = now;
 
-    const p = cameraPhysicsRef.current;
-
     if (projectionMode === '2d') {
-      p.targetPanX = dragRef.current.startPanX + dx;
-      p.targetPanY = dragRef.current.startPanY + dy;
-      const instVx = stepX / dt;
-      const instVy = stepY / dt;
-      p.velPanX = Math.max(-2200, Math.min(2200, p.velPanX * 0.55 + instVx * 0.45));
-      p.velPanY = Math.max(-2200, Math.min(2200, p.velPanY * 0.55 + instVy * 0.45));
+      const nextPan = {
+        x: dragRef.current.startPanX + dx,
+        y: dragRef.current.startPanY + dy,
+      };
+      pan2dRef.current = nextPan;
+      setPan2d(nextPan);
     } else {
-      const sensitivity = 0.27 / Math.max(0.68, zoom3dRef.current);
-      p.targetLambda = dragRef.current.startRot[0] + dx * sensitivity;
-      p.targetPhi = Math.max(-72, Math.min(72, dragRef.current.startRot[1] - dy * sensitivity));
-      p.targetGamma = 0;
-      const instVLam = (stepX * sensitivity) / dt;
-      const instVPhi = (-stepY * sensitivity) / dt;
-      p.velLambda = Math.max(-320, Math.min(320, p.velLambda * 0.55 + instVLam * 0.45));
-      p.velPhi = Math.max(-200, Math.min(200, p.velPhi * 0.55 + instVPhi * 0.45));
+      const sensitivity = 0.28 / Math.max(0.7, zoom3dRef.current);
+      const nextLambda = dragRef.current.startRot[0] + dx * sensitivity;
+      const nextPhi = Math.max(-72, Math.min(72, dragRef.current.startRot[1] - dy * sensitivity));
+      const nextRot: [number, number, number] = [nextLambda, nextPhi, 0];
+      rotation3dRef.current = nextRot;
+      setRotation3d(nextRot);
     }
-
-    ensureCameraPhysicsRunning();
   };
 
   const handlePointerUp = (e?: React.PointerEvent<SVGSVGElement>) => {
-    if (!dragRef.current.active) return;
-    if (e && dragRef.current.pointerId !== null) {
-      try {
-        if (e.currentTarget.hasPointerCapture(dragRef.current.pointerId)) {
-          e.currentTarget.releasePointerCapture(dragRef.current.pointerId);
-        }
-      } catch {
-        // Ignore release errors
-      }
-    }
-    const elapsedSinceMove = performance.now() - dragRef.current.lastTime;
-    if (elapsedSinceMove > 75 || !dragRef.current.moved) {
-      // User paused before releasing — settle cleanly with zero drift
-      cameraPhysicsRef.current.velPanX = 0;
-      cameraPhysicsRef.current.velPanY = 0;
-      cameraPhysicsRef.current.velLambda = 0;
-      cameraPhysicsRef.current.velPhi = 0;
-    }
+    const wasMoved = dragRef.current.moved;
+    const staleMs = performance.now() - dragRef.current.lastTime;
+    const vx = staleMs < 95 ? Math.max(-1.75, Math.min(1.75, dragRef.current.vx)) : 0;
+    const vy = staleMs < 95 ? Math.max(-1.75, Math.min(1.75, dragRef.current.vy)) : 0;
+    const pid = dragRef.current.pointerId;
     dragRef.current.active = false;
     dragRef.current.pointerId = null;
     setIsDragging(false);
-    ensureCameraPhysicsRunning();
+
+    if (e && pid !== null) {
+      try {
+        if (e.currentTarget.hasPointerCapture(pid)) {
+          e.currentTarget.releasePointerCapture(pid);
+        }
+      } catch {
+        // Ignore capture release failures
+      }
+    }
+
+    if (wasMoved && (Math.abs(vx) > 0.035 || Math.abs(vy) > 0.035)) {
+      inertiaVelRef.current = { x: vx, y: vy };
+      ensureSmoothCameraLoop();
+    }
   };
 
-  const handleWheel = (e: React.WheelEvent<SVGSVGElement>) => {
-    e.preventDefault();
-    if (flyAnimRef.current) {
-      flyAnimRef.current.pause();
-      flyAnimRef.current = null;
-      setIsFlying(false);
-    }
-    if (fly2dRafRef.current !== null) {
-      cancelAnimationFrame(fly2dRafRef.current);
-      fly2dRafRef.current = null;
-      setIsFlying(false);
-    }
-
-    // Normalize mouse wheel vs trackpad delta smoothly so zooming feels buttery & continuous
-    const unitScale = e.deltaMode === 1 ? 28 : e.deltaMode === 2 ? 180 : 1;
-    const clampedDelta = Math.max(-140, Math.min(140, e.deltaY * unitScale));
-    const zoomFactor = Math.exp(-clampedDelta * 0.0022);
-
-    const p = cameraPhysicsRef.current;
+  // Smooth double-click fly-in directly toward the clicked location in 2D or 3D
+  const handleDoubleClick = (e: React.MouseEvent<SVGSVGElement>) => {
+    if (cinematicFlyoverRef.current) onStopCinematicFlyoverRef.current?.();
+    const rect = svgRef.current?.getBoundingClientRect();
+    if (!rect) return;
+    const clickX = e.clientX - rect.left;
+    const clickY = e.clientY - rect.top;
 
     if (projectionMode === '2d') {
-      const baseZ = p.rafId !== null ? p.targetZoom2d : zoom2dRef.current;
-      const basePanX = p.rafId !== null ? p.targetPanX : pan2dRef.current.x;
-      const basePanY = p.rafId !== null ? p.targetPanY : pan2dRef.current.y;
-      const nextZ = Math.max(0.6, Math.min(7, baseZ * zoomFactor));
-      const ratio = nextZ / Math.max(0.01, baseZ);
-
-      // Anchor zoom gently around the pointer cursor so zooming in/out feels natural & grounded
-      const rect = containerRef.current?.getBoundingClientRect();
-      if (rect) {
-        const cursorRelX = e.clientX - rect.left - size.width * 0.5;
-        const cursorRelY = e.clientY - rect.top - size.height * 0.5;
-        p.targetPanX = cursorRelX - (cursorRelX - basePanX) * ratio;
-        p.targetPanY = cursorRelY - (cursorRelY - basePanY) * ratio;
-      }
-      p.targetZoom2d = nextZ;
+      const curZoom = smoothTargetZoom2dRef.current ?? zoom2dRef.current;
+      const curPan = smoothTargetPan2dRef.current ?? pan2dRef.current;
+      const nextZoom = Math.min(7, curZoom * 1.65);
+      const cx = sizeRef.current.width * 0.5;
+      const cy = sizeRef.current.height * 0.5;
+      // Compute map-space point under click and center it smoothly
+      const mapX = cx + (clickX - cx - curPan.x) / curZoom;
+      const mapY = cy + (clickY - cy - curPan.y) / curZoom;
+      const targetPanX = (cx - mapX) * nextZoom;
+      const targetPanY = (cy - mapY) * nextZoom;
+      const destLonLat = projection.invert?.([mapX, mapY]) as [number, number] | null | undefined;
+      animateMap2dTo(
+        nextZoom,
+        targetPanX,
+        targetPanY,
+        destLonLat && Number.isFinite(destLonLat[0]) ? destLonLat : null,
+        hovered?.country.name ?? 'Zoom Target'
+      );
     } else {
-      const baseZ = p.rafId !== null ? p.targetZoom3d : zoom3dRef.current;
-      if (p.rafId === null) {
-        p.targetLambda = rotation3dRef.current[0];
-        p.targetPhi = rotation3dRef.current[1];
-        p.targetGamma = rotation3dRef.current[2];
+      const inverted = projection.invert?.([clickX, clickY]) as [number, number] | null | undefined;
+      if (inverted && Number.isFinite(inverted[0]) && Number.isFinite(inverted[1])) {
+        const nextZoom = Math.min(4.5, (smoothTargetZoom3dRef.current ?? zoom3dRef.current) * 1.38);
+        animateGlobeTo(-inverted[0], -inverted[1], nextZoom, 680, hovered?.country.name ?? 'Orbit Focus');
       }
-      p.targetZoom3d = Math.max(0.65, Math.min(4.5, baseZ * zoomFactor));
     }
-
-    ensureCameraPhysicsRunning();
   };
 
-  const handleCountryClick = (country: CountryMetadata | undefined) => {
-    if (dragRef.current.moved) return;
-    if (!country) return;
-    if (!matchesRegionFocus(country, regionFocus, 'All')) return;
-    onSelectCountry(country);
-  };
+  // Native non-passive wheel listener with cursor-anchored smooth 2D zoom & smooth 3D zoom
+  useEffect(() => {
+    const svgEl = svgRef.current;
+    if (!svgEl) return;
+
+    const onNativeWheel = (e: WheelEvent) => {
+      e.preventDefault();
+      if (cinematicFlyoverRef.current) {
+        onStopCinematicFlyoverRef.current?.();
+      }
+      if (fly2dRafRef.current !== null || fly3dRafRef.current !== null) {
+        cancelFlyAnimation();
+      }
+      const clampedDelta = Math.max(-120, Math.min(120, e.deltaY));
+      const factor = Math.exp(-clampedDelta * 0.0016);
+      if (projectionMode === '2d') {
+        const rect = svgEl.getBoundingClientRect();
+        const cursorX = e.clientX - rect.left;
+        const cursorY = e.clientY - rect.top;
+        const baseZoom = smoothTargetZoom2dRef.current ?? zoom2dRef.current;
+        const basePan = smoothTargetPan2dRef.current ?? pan2dRef.current;
+        const nextZoom = Math.max(0.6, Math.min(7, baseZoom * factor));
+        const anchoredPan = computeCursorAnchoredPan({
+          cursorX,
+          cursorY,
+          viewportWidth: sizeRef.current.width,
+          viewportHeight: sizeRef.current.height,
+          currentPanX: basePan.x,
+          currentPanY: basePan.y,
+          currentZoom: baseZoom,
+          nextZoom,
+        });
+        smoothTargetZoom2dRef.current = nextZoom;
+        smoothTargetPan2dRef.current = anchoredPan;
+        ensureSmoothCameraLoop();
+      } else {
+        const base = smoothTargetZoom3dRef.current ?? zoom3dRef.current;
+        smoothTargetZoom3dRef.current = Math.max(0.65, Math.min(4.5, base * factor));
+        ensureSmoothCameraLoop();
+      }
+    };
+
+    svgEl.addEventListener('wheel', onNativeWheel, { passive: false });
+    return () => {
+      svgEl.removeEventListener('wheel', onNativeWheel);
+    };
+  }, [projectionMode, ensureSmoothCameraLoop, cancelFlyAnimation]);
+
+  const handleCountryClick = useCallback(
+    (country: CountryMetadata | undefined) => {
+      if (dragRef.current.moved) return;
+      if (!country) return;
+      if (!matchesRegionFocus(country, regionFocus, 'All')) return;
+      setHovered(null);
+      onSelectCountry(country);
+    },
+    [regionFocus, onSelectCountry]
+  );
 
   const activeMetricMeta = useMemo(
     () => CHOROPLETH_METRICS.find((m) => m.key === activeMetric) ?? CHOROPLETH_METRICS[0],
     [activeMetric]
   );
 
+  const hoveredIso3 = hovered?.country.cca3 ?? null;
+
   // Tooltip calculations
-  const hoveredMetricPoint = hovered
-    ? getOverviewMetricPoint(overviewByIso3[hovered.country.cca3], activeMetric)
+  const hoveredMetricPoint = hoveredIso3
+    ? getOverviewMetricPoint(overviewByIso3[hoveredIso3], activeMetric)
     : null;
-  const hoveredRegionRank = hovered
-    ? computeRegionRank(
-        hovered.country.cca3,
-        activeMetric,
-        countriesByIso3,
-        overviewByIso3,
-        regionFocus
-      )
-    : null;
+  const hoveredRegionRank = useMemo(
+    () =>
+      hoveredIso3
+        ? computeRegionRank(
+            hoveredIso3,
+            activeMetric,
+            countriesByIso3,
+            overviewByIso3,
+            regionFocus
+          )
+        : null,
+    [hoveredIso3, activeMetric, countriesByIso3, overviewByIso3, regionFocus]
+  );
 
   const tooltipPos = useMemo(() => {
     if (!hovered) return null;
@@ -1295,16 +1499,22 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
 
   const inversePinScale = projectionMode === '2d' ? 1 / Math.pow(zoom2d, 0.72) : 1;
 
-  const selectedScreenPos = useMemo<[number, number] | null>(() => {
-    if (!selectedCoords) return null;
-    if (projectionMode === '3d') {
-      const viewCenter: [number, number] = [-rotation3d[0], -rotation3d[1]];
-      if (geoDistance(selectedCoords, viewCenter) > Math.PI / 2 - 0.04) return null;
-    }
-    const pt = projection(selectedCoords);
-    if (!pt || !Number.isFinite(pt[0]) || !Number.isFinite(pt[1])) return null;
-    return pt;
-  }, [selectedCoords, projection, projectionMode, rotation3d]);
+  const selectedGeoFeature = useMemo(() => {
+    if (!selectedIso3 || !features) return null;
+    const country = countriesByIso3[selectedIso3];
+    if (!country) return null;
+    return (
+      features.features.find(
+        (f) => normalizeNumericId(f.id as string | number | undefined) === country.ccn3
+      ) ?? null
+    );
+  }, [selectedIso3, features, countriesByIso3]);
+
+  const selectedFillColor = useMemo(() => {
+    if (!selectedIso3) return null;
+    const pt = getOverviewMetricPoint(overviewByIso3[selectedIso3], activeMetric);
+    return getChoroplethColor(pt?.value, choroplethScale);
+  }, [selectedIso3, overviewByIso3, activeMetric, choroplethScale]);
 
   const selectedFeaturePath = useMemo(() => {
     if (!selectedIso3) return null;
@@ -1314,10 +1524,11 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
   }, [selectedIso3, countriesByIso3, renderedFeatures]);
 
   const hoveredFeaturePath = useMemo(() => {
-    if (!hovered) return null;
-    if (hovered.country.cca3 === selectedIso3) return null;
-    return renderedFeatures.find((f) => f.ccn3 === hovered.country.ccn3)?.d ?? null;
-  }, [hovered, selectedIso3, renderedFeatures]);
+    if (!hoveredIso3 || hoveredIso3 === selectedIso3) return null;
+    const country = countriesByIso3[hoveredIso3];
+    if (!country) return null;
+    return renderedFeatures.find((f) => f.ccn3 === country.ccn3)?.d ?? null;
+  }, [hoveredIso3, selectedIso3, countriesByIso3, renderedFeatures]);
 
   const hoveredMetricShare = useMemo(() => {
     if (!hoveredMetricPoint || !Number.isFinite(hoveredMetricPoint.value)) return null;
@@ -1327,6 +1538,172 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
   }, [hoveredMetricPoint, choroplethScale]);
 
   const useThreeGlobe = projectionMode === '3d' && !webglFallback;
+
+  // Memoized country polygon layer using non-scaling strokes so 60fps 2D pan, zoom, inertia,
+  // mouse hover movement, and flying-over aircraft arcs skip reconciling 240+ SVG paths completely.
+  const countryPolygonsLayer = useMemo(() => {
+    return (
+      <g>
+        {renderedFeatures.map((feat) => {
+          const country = countriesByCcn3[feat.ccn3];
+          const isInteractive = Boolean(country && matchesRegionFocus(country, regionFocus, 'All'));
+          const isSubregionMatch =
+            !country ||
+            regionFocus === 'global' ||
+            subregion === 'All' ||
+            getCountryCanonicalSubregion(country, regionFocus) === subregion;
+
+          const isSelected = Boolean(country && selectedIso3 === country.cca3);
+          const isCompared = Boolean(country && compareIso3s.includes(country.cca3));
+          const isHovered = Boolean(country && hoveredIso3 === country.cca3);
+
+          let fill = isPhotoreal
+            ? viewVisibility.heatmap
+              ? 'rgba(2, 6, 23, 0.34)'
+              : 'transparent'
+            : isLight
+              ? '#CBD5E1'
+              : MUTED_WORLD_FILL;
+          let stroke = viewVisibility.countryBorders
+            ? isPhotoreal
+              ? 'rgba(255, 255, 255, 0.16)'
+              : isLight
+                ? '#94A3B8'
+                : MUTED_WORLD_STROKE
+            : 'none';
+          let fillOpacity = isPhotoreal ? 1 : isLight ? 0.88 : 0.72;
+          let strokeWidth = 0.55;
+
+          if (isInteractive && country) {
+            const pt = getOverviewMetricPoint(overviewByIso3[country.cca3], activeMetric);
+            const metricColor = getChoroplethColor(pt?.value, choroplethScale);
+            const neutralLandFill = isPhotoreal
+              ? isSelected || isHovered
+                ? 'rgba(56, 189, 248, 0.18)'
+                : 'rgba(0, 0, 0, 0.001)'
+              : isLight
+                ? '#DCE5F0'
+                : '#182538';
+            fill = viewVisibility.heatmap ? metricColor : neutralLandFill;
+
+            if (useThreeGlobe && isSelected) {
+              // Let the Three.js 3D extruded country relief & glowing border shine unobstructed in 3D Globe mode
+              fill = 'rgba(0, 0, 0, 0.001)';
+              fillOpacity = 0.01;
+              stroke = 'none';
+              strokeWidth = 0;
+            } else if (isPhotoreal) {
+              const baseBorder = viewVisibility.countryBorders ? 'rgba(255, 255, 255, 0.42)' : 'none';
+              stroke = isSelected
+                ? '#FFFFFF'
+                : isCompared
+                  ? '#FBBF24'
+                  : isHovered
+                    ? '#7DD3FC'
+                    : baseBorder;
+              if (viewVisibility.heatmap) {
+                const basePhotoAlpha = isSubregionMatch ? photorealOverlayOpacity : 0.06;
+                fillOpacity = isSelected
+                  ? Math.max(0.32, basePhotoAlpha + 0.14)
+                  : isHovered
+                    ? Math.max(0.24, basePhotoAlpha + 0.12)
+                    : basePhotoAlpha;
+              } else {
+                fillOpacity = 1;
+              }
+              strokeWidth = isSelected ? 2.1 : isCompared ? 1.6 : isHovered ? 1.45 : 0.75;
+            } else if (isLight) {
+              const baseBorder = viewVisibility.countryBorders ? 'rgba(255, 255, 255, 0.82)' : 'none';
+              stroke = isSelected
+                ? '#0F172A'
+                : isCompared
+                  ? '#D97706'
+                  : isHovered
+                    ? '#0284C7'
+                    : baseBorder;
+              const spotlightDim3d = useThreeGlobe && selectedIso3 && !isSelected ? 0.62 : 0.9;
+              fillOpacity = isSubregionMatch ? (isHovered || isSelected ? 1 : spotlightDim3d) : 0.25;
+              strokeWidth = isSelected ? 2.0 : isCompared ? 1.5 : isHovered ? 1.35 : 0.7;
+            } else {
+              const baseBorder = viewVisibility.countryBorders ? AFRICA_STROKE : 'none';
+              stroke = isSelected
+                ? '#F8FAFC'
+                : isCompared
+                  ? '#FBBF24'
+                  : isHovered
+                    ? '#E2E8F0'
+                    : baseBorder;
+              const spotlightDim3d = useThreeGlobe && selectedIso3 && !isSelected ? 0.56 : 0.92;
+              fillOpacity = isSubregionMatch ? (isHovered || isSelected ? 1 : spotlightDim3d) : 0.26;
+              strokeWidth = isSelected ? 1.8 : isCompared ? 1.4 : isHovered ? 1.25 : 0.65;
+            }
+          }
+
+          return (
+            <path
+              key={feat.key}
+              d={feat.d}
+              fill={fill}
+              fillOpacity={fillOpacity}
+              stroke={stroke}
+              strokeWidth={strokeWidth}
+              vectorEffect="non-scaling-stroke"
+              data-iso3={country?.cca3}
+              className={
+                isInteractive
+                  ? 'atlas-country-path cursor-pointer transition-[fill-opacity,stroke] duration-150'
+                  : 'pointer-events-none'
+              }
+              role={isInteractive ? 'button' : undefined}
+              tabIndex={isInteractive ? 0 : undefined}
+              aria-label={isInteractive && country ? `Inspect ${country.name}` : undefined}
+              onMouseMove={(e) => {
+                if (!isInteractive || !country) return;
+                const rect = containerRef.current?.getBoundingClientRect();
+                if (!rect) return;
+                setHovered({
+                  country,
+                  x: e.clientX - rect.left,
+                  y: e.clientY - rect.top,
+                });
+              }}
+              onMouseLeave={() => {
+                setHovered((prev) => (prev?.country.cca3 === country?.cca3 ? null : prev));
+              }}
+              onClick={(e) => {
+                e.currentTarget.blur();
+                handleCountryClick(country);
+              }}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                  e.preventDefault();
+                  handleCountryClick(country);
+                }
+              }}
+            />
+          );
+        })}
+      </g>
+    );
+  }, [
+    renderedFeatures,
+    countriesByCcn3,
+    regionFocus,
+    subregion,
+    selectedIso3,
+    compareIso3s,
+    hoveredIso3,
+    isPhotoreal,
+    isLight,
+    viewVisibility.heatmap,
+    viewVisibility.countryBorders,
+    overviewByIso3,
+    activeMetric,
+    choroplethScale,
+    photorealOverlayOpacity,
+    handleCountryClick,
+    useThreeGlobe,
+  ]);
 
   const canvasBgClass = isPhotoreal
     ? 'bg-[#030712]'
@@ -1341,6 +1718,13 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
       data-projection={projectionMode}
       data-region={regionFocus}
       data-visual-theme={visualTheme}
+      data-cinematic-flyover={cinematicFlyover ? 'on' : 'off'}
+      data-orbit-target={orbitAnchor.label}
+      data-camera-pose={
+        projectionMode === '3d'
+          ? `3d:${rotation3d[0].toFixed(2)},${rotation3d[1].toFixed(2)},${zoom3d.toFixed(3)}`
+          : `2d:${pan2d.x.toFixed(1)},${pan2d.y.toFixed(1)},${zoom2d.toFixed(3)}`
+      }
       className={`relative w-full h-full overflow-hidden select-none transition-colors duration-300 ${canvasBgClass}`}
     >
       {/* Subtle ambient atmospheric ocean illumination */}
@@ -1379,6 +1763,8 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
           rotation3d={rotation3d}
           zoom3d={zoom3d}
           selectedCoords={selectedCoords}
+          selectedFeature={selectedGeoFeature}
+          selectedFillColor={selectedFillColor}
           globeAutoSpin={globeAutoSpin}
           particleLayers={particleLayers}
           showOceanWaves={showOceanWaves && viewVisibility.oceanContours}
@@ -1453,14 +1839,14 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
         onPointerDown={handlePointerDown}
         onPointerMove={handlePointerMove}
         onPointerUp={handlePointerUp}
-        onPointerCancel={handlePointerUp}
+        onDoubleClick={handleDoubleClick}
         onPointerLeave={() => {
           if (!dragRef.current.active) {
             setHovered(null);
+            setHoveredCorridor(null);
             setHoveredDisruption(null);
           }
         }}
-        onWheel={handleWheel}
       >
         <defs>
           <radialGradient id="globeOceanGradDark" cx="42%" cy="38%" r="62%">
@@ -1477,27 +1863,39 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
             <stop offset="88%" stopColor="rgba(56,189,248,0)" />
             <stop
               offset="100%"
-              stopColor={isLight ? 'rgba(2,132,199,0.2)' : 'rgba(56,189,248,0.22)'}
+              stopColor={isLight ? 'rgba(2,132,199,0.2)' : 'rgba(56,189,248,0.18)'}
             />
           </radialGradient>
           {/* Luminous geographic contour glow for selected country (replaces ugly focus box) */}
-          <filter id="selectedCountryGlow" x="-18%" y="-18%" width="136%" height="136%">
-            <feGaussianBlur stdDeviation="3.2" result="blur" />
+          <filter id="selectedCountryGlow" x="-20%" y="-20%" width="140%" height="140%">
+            <feGaussianBlur stdDeviation="3.4" result="blur" />
             <feMerge>
               <feMergeNode in="blur" />
               <feMergeNode in="SourceGraphic" />
             </feMerge>
           </filter>
-          <filter id="hoverCountryGlow" x="-12%" y="-12%" width="124%" height="124%">
-            <feGaussianBlur stdDeviation="1.8" result="blur" />
+          {/* Soft ground drop shadow beneath the 3D popped-out country in 2D Map mode */}
+          <filter id="countryPopoutShadow" x="-25%" y="-25%" width="150%" height="160%">
+            <feGaussianBlur in="SourceAlpha" stdDeviation="3.2" result="shadowBlur" />
+            <feComponentTransfer in="shadowBlur" result="softShadow">
+              <feFuncA type="linear" slope="0.58" />
+            </feComponentTransfer>
             <feMerge>
-              <feMergeNode in="blur" />
-              <feMergeNode in="SourceGraphic" />
+              <feMergeNode in="softShadow" />
             </feMerge>
           </filter>
+          {/* Subtle top specular highlight sheen for elevated 3D country cap */}
+          <linearGradient id="countryPopoutSheen" x1="0%" y1="0%" x2="100%" y2="100%">
+            <stop offset="0%" stopColor="rgba(224,242,254,0.34)" />
+            <stop offset="45%" stopColor="rgba(56,189,248,0.08)" />
+            <stop offset="100%" stopColor="rgba(2,6,23,0.16)" />
+          </linearGradient>
         </defs>
 
-        <g transform={transform2d}>
+        <g
+          transform={transform2d}
+          className={!isDragging && !isFlying && projectionMode === '2d' ? 'map-camera-smooth' : undefined}
+        >
           {/* Ocean Sphere & Subtle Graticules */}
           {projectionMode === '3d' ? (
             <>
@@ -1549,228 +1947,144 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
                       ? 'rgba(15, 23, 42, 0.08)'
                       : 'rgba(148, 163, 184, 0.055)'
                 }
-                strokeWidth={0.6}
-                vectorEffect="non-scaling-stroke"
+                strokeWidth={0.55 / Math.sqrt(zoom2d)}
               />
             )
           )}
 
-          {/* Country Polygons (skip hit-testing during drag/rotate for zero-stutter frames) */}
-          <g pointerEvents={isDragging ? 'none' : undefined}>
-            {renderedFeatures.map((feat) => {
-              const country = countriesByCcn3[feat.ccn3];
-              const isInteractive = Boolean(country && matchesRegionFocus(country, regionFocus, 'All'));
-              const isSubregionMatch =
-                regionFocus !== 'africa' ||
-                subregion === 'All' ||
-                country?.africaSubregion === subregion;
+          {/* Country Polygons (memoized for 60fps zoom, pan, hover & aircraft flyovers) */}
+          {countryPolygonsLayer}
 
-              const isSelected = Boolean(country && selectedIso3 === country.cca3);
-              const isCompared = Boolean(country && compareIso3s.includes(country.cca3));
-              const isHovered = Boolean(country && hovered?.country.cca3 === country.cca3);
-
-              let fill = isPhotoreal
-                ? viewVisibility.heatmap
-                  ? 'rgba(2, 6, 23, 0.34)'
-                  : 'transparent'
-                : isLight
-                  ? '#CBD5E1'
-                  : MUTED_WORLD_FILL;
-              let stroke = viewVisibility.countryBorders
-                ? isPhotoreal
-                  ? 'rgba(255, 255, 255, 0.16)'
-                  : isLight
-                    ? '#94A3B8'
-                    : MUTED_WORLD_STROKE
-                : 'none';
-              let fillOpacity = isPhotoreal ? 1 : isLight ? 0.88 : 0.72;
-              let strokeWidth = 0.65;
-
-              if (isInteractive && country) {
-                const pt = getOverviewMetricPoint(overviewByIso3[country.cca3], activeMetric);
-                const metricColor = getChoroplethColor(pt?.value, choroplethScale);
-                const neutralLandFill = isPhotoreal
-                  ? isSelected || isHovered
-                    ? 'rgba(56, 189, 248, 0.22)'
-                    : 'rgba(0, 0, 0, 0.001)'
-                  : isLight
-                    ? '#DCE5F0'
-                    : '#182538';
-                fill = viewVisibility.heatmap ? metricColor : neutralLandFill;
-
-                if (isPhotoreal) {
-                  const baseBorder = viewVisibility.countryBorders ? 'rgba(255, 255, 255, 0.42)' : 'none';
-                  stroke = isSelected
-                    ? '#FFFFFF'
-                    : isCompared
-                      ? '#FBBF24'
-                      : isHovered
-                        ? '#7DD3FC'
-                        : baseBorder;
-                  if (viewVisibility.heatmap) {
-                    const basePhotoAlpha = isSubregionMatch ? photorealOverlayOpacity : 0.06;
-                    fillOpacity = isSelected
-                      ? Math.max(0.34, basePhotoAlpha + 0.16)
-                      : isHovered
-                        ? Math.max(0.26, basePhotoAlpha + 0.14)
-                        : basePhotoAlpha;
-                  } else {
-                    fillOpacity = 1;
-                  }
-                  strokeWidth = isSelected ? 2.1 : isCompared ? 1.6 : isHovered ? 1.45 : 0.75;
-                } else if (isLight) {
-                  const baseBorder = viewVisibility.countryBorders ? 'rgba(255, 255, 255, 0.82)' : 'none';
-                  stroke = isSelected
-                    ? '#0F172A'
-                    : isCompared
-                      ? '#D97706'
-                      : isHovered
-                        ? '#0284C7'
-                        : baseBorder;
-                  fillOpacity = isSubregionMatch ? (isHovered || isSelected ? 1 : 0.9) : 0.25;
-                  strokeWidth = isSelected ? 2.0 : isCompared ? 1.5 : isHovered ? 1.35 : 0.7;
-                } else {
-                  const baseBorder = viewVisibility.countryBorders ? AFRICA_STROKE : 'none';
-                  stroke = isSelected
-                    ? '#F8FAFC'
-                    : isCompared
-                      ? '#FBBF24'
-                      : isHovered
-                        ? '#E2E8F0'
-                        : baseBorder;
-                  fillOpacity = isSubregionMatch ? (isHovered || isSelected ? 1 : 0.92) : 0.26;
-                  strokeWidth = isSelected ? 1.9 : isCompared ? 1.45 : isHovered ? 1.3 : 0.7;
-                }
-              }
-
-              return (
-                <path
-                  key={feat.key}
-                  d={feat.d}
-                  fill={fill}
-                  fillOpacity={fillOpacity}
-                  stroke={stroke}
-                  strokeWidth={strokeWidth}
-                  vectorEffect="non-scaling-stroke"
-                  className={
-                    isInteractive
-                      ? 'atlas-country-path cursor-pointer transition-[fill-opacity,stroke] duration-150'
-                      : 'pointer-events-none'
-                  }
-                  role={isInteractive ? 'button' : undefined}
-                  tabIndex={isInteractive ? 0 : undefined}
-                  aria-label={isInteractive && country ? `Inspect ${country.name}` : undefined}
-                  onMouseMove={(e) => {
-                    if (!isInteractive || !country) return;
-                    const rect = containerRef.current?.getBoundingClientRect();
-                    if (!rect) return;
-                    setHovered({
-                      country,
-                      x: e.clientX - rect.left,
-                      y: e.clientY - rect.top,
-                    });
-                  }}
-                  onMouseLeave={() => {
-                    if (hovered?.country.cca3 === country?.cca3) {
-                      setHovered(null);
-                    }
-                  }}
-                  onClick={(e) => {
-                    // Blur pointer focus immediately so no browser bounding rectangle ever appears
-                    e.currentTarget.blur();
-                    handleCountryClick(country);
-                  }}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter' || e.key === ' ') {
-                      e.preventDefault();
-                      handleCountryClick(country);
-                    }
-                  }}
-                />
-              );
-            })}
-          </g>
-
-          {/* Elevated Organic Country Contour Layer (Hovered + Selected Luminous Coastline — Zero Box) */}
+          {/* Elevated 3D Country Pop-Out Relief + Luminous Pulsing Border Glow (Zero Center Dot) */}
           <g pointerEvents="none">
             {hoveredFeaturePath && (
-              <path
-                d={hoveredFeaturePath}
-                fill="none"
-                stroke={isLight ? '#0284C7' : '#7DD3FC'}
-                strokeWidth={1.75}
-                vectorEffect="non-scaling-stroke"
-                strokeLinejoin="round"
-                strokeOpacity={0.95}
-                filter="url(#hoverCountryGlow)"
-              />
+              <>
+                <path
+                  d={hoveredFeaturePath}
+                  fill="none"
+                  stroke={isLight ? '#0EA5E9' : '#38BDF8'}
+                  strokeWidth={(projectionMode === '2d' ? 4.4 : 3.8) / (projectionMode === '2d' ? Math.sqrt(zoom2d) : 1)}
+                  strokeLinejoin="round"
+                  strokeOpacity={isLight ? 0.24 : 0.3}
+                />
+                <path
+                  d={hoveredFeaturePath}
+                  fill="none"
+                  stroke={isLight ? '#0284C7' : '#BAE6FD'}
+                  strokeWidth={(projectionMode === '2d' ? 1.85 : 1.65) / (projectionMode === '2d' ? Math.sqrt(zoom2d) : 1)}
+                  strokeLinejoin="round"
+                  strokeOpacity={0.96}
+                />
+              </>
             )}
-            {selectedFeaturePath && (
-              <path
-                ref={selectedContourRef}
-                data-testid="selected-country-contour"
-                d={selectedFeaturePath}
-                fill="none"
-                stroke={isLight ? '#0369A1' : '#38BDF8'}
-                strokeWidth={2.45}
-                vectorEffect="non-scaling-stroke"
-                strokeLinejoin="round"
-                filter="url(#selectedCountryGlow)"
-                className="selected-contour-breathe"
-              />
+
+            {/* 2D Map 3D Extruded Pop-Out Country Relief + Glowing Pulsing Perimeter */}
+            {selectedFeaturePath && projectionMode === '2d' && (() => {
+              const liftScale = 1 / Math.sqrt(Math.max(0.75, zoom2d));
+              const bevelStep = 1.6 * liftScale;
+              return (
+                <g key={`popout-2d-${selectedIso3}`} data-testid="selected-country-popout-2d">
+                  {/* Soft ambient ground shadow directly beneath the lifted country */}
+                  <g transform={`translate(${1.6 * liftScale}, ${5.2 * liftScale})`}>
+                    <path
+                      d={selectedFeaturePath}
+                      fill={isLight ? 'rgba(15, 23, 42, 0.34)' : 'rgba(2, 6, 23, 0.85)'}
+                      filter="url(#countryPopoutShadow)"
+                    />
+                  </g>
+
+                  {/* Stepped 3D extruded bevel walls giving tangible physical height off the map */}
+                  <g transform={`translate(0, ${-bevelStep * 0.4})`}>
+                    <path
+                      d={selectedFeaturePath}
+                      fill={isLight ? '#0369A1' : '#0C4A6E'}
+                      fillOpacity={0.92}
+                      stroke={isLight ? '#0284C7' : '#0891B2'}
+                      strokeWidth={1.1 * liftScale}
+                      strokeLinejoin="round"
+                    />
+                  </g>
+                  <g transform={`translate(0, ${-bevelStep * 1.4})`}>
+                    <path
+                      d={selectedFeaturePath}
+                      fill={isLight ? '#0284C7' : '#075985'}
+                      fillOpacity={0.94}
+                      stroke={isLight ? '#38BDF8' : '#06B6D4'}
+                      strokeWidth={0.9 * liftScale}
+                      strokeLinejoin="round"
+                    />
+                  </g>
+
+                  {/* Elevated popped-out top cap + glowing pulsing border halo */}
+                  <g className="country-popout-lift">
+                    {/* Outer luminous pulsing halo around the lifted perimeter */}
+                    <path
+                      d={selectedFeaturePath}
+                      fill="none"
+                      stroke={isLight ? '#0EA5E9' : '#22D3EE'}
+                      strokeWidth={6.5 * liftScale}
+                      strokeLinejoin="round"
+                      className="country-border-glow-pulse"
+                    />
+                    {/* Elevated solid top country face preserving active heatmap fill */}
+                    <path
+                      d={selectedFeaturePath}
+                      fill={
+                        viewVisibility.heatmap && selectedFillColor
+                          ? selectedFillColor
+                          : isLight
+                            ? '#0284C7'
+                            : '#0E7490'
+                      }
+                      fillOpacity={isPhotoreal ? Math.max(0.52, photorealOverlayOpacity + 0.24) : 0.98}
+                    />
+                    {/* Top bevel specular sheen */}
+                    <path
+                      d={selectedFeaturePath}
+                      fill="url(#countryPopoutSheen)"
+                    />
+                    {/* Crisp inner luminous rim contour */}
+                    <path
+                      ref={selectedContourRef}
+                      data-testid="selected-country-contour"
+                      d={selectedFeaturePath}
+                      fill="none"
+                      stroke={isLight ? '#E0F2FE' : '#E0F2FE'}
+                      strokeWidth={2.05 * liftScale}
+                      strokeLinejoin="round"
+                      filter="url(#selectedCountryGlow)"
+                    />
+                  </g>
+                </g>
+              );
+            })()}
+
+            {/* 3D Globe Luminous Pulsing Border Halo synced over Three.js 3D Extruded Relief */}
+            {selectedFeaturePath && projectionMode === '3d' && (
+              <g key={`popout-3d-${selectedIso3}`} data-testid="selected-country-popout-3d">
+                {/* Ambient outer pulsing cyan halo around the lifted 3D country */}
+                <path
+                  d={selectedFeaturePath}
+                  fill="none"
+                  stroke={isLight ? '#0EA5E9' : '#22D3EE'}
+                  strokeWidth={6.0}
+                  strokeLinejoin="round"
+                  className="country-border-glow-pulse"
+                />
+                {/* Crisp inner luminous rim contour */}
+                <path
+                  ref={selectedContourRef}
+                  data-testid="selected-country-contour"
+                  d={selectedFeaturePath}
+                  fill="none"
+                  stroke="#E0F2FE"
+                  strokeWidth={2.0}
+                  strokeLinejoin="round"
+                  filter="url(#selectedCountryGlow)"
+                />
+              </g>
             )}
           </g>
-
-          {/* Concentric Pulsing Selection Beacon & Ripple at Selected Country Centroid */}
-          {selectedScreenPos && (
-            <g
-              ref={rippleGroupRef}
-              pointerEvents="none"
-              transform={`translate(${selectedScreenPos[0]}, ${selectedScreenPos[1]}) scale(${inversePinScale})`}
-            >
-              {/* Continuous soft pulsing epicenter rings */}
-              <circle
-                r={13}
-                fill="none"
-                stroke={isLight ? '#0284C7' : '#22D3EE'}
-                strokeWidth={1.4}
-                className="beacon-live-ring"
-              />
-              <circle
-                r={13}
-                fill="none"
-                stroke={isLight ? '#10B981' : '#67E8F9'}
-                strokeWidth={1.1}
-                className="beacon-live-ring-delayed"
-              />
-              {/* Initial selection burst rings */}
-              <circle
-                className="selection-ripple-ring"
-                r={12}
-                fill="none"
-                stroke={isLight ? '#0284C7' : '#38BDF8'}
-                strokeWidth={1.8}
-                opacity={0}
-                style={{ transformOrigin: '0px 0px' }}
-              />
-              <circle
-                className="selection-ripple-ring"
-                r={12}
-                fill="none"
-                stroke={isLight ? '#0EA5E9' : '#BAE6FD'}
-                strokeWidth={1.2}
-                opacity={0}
-                style={{ transformOrigin: '0px 0px' }}
-              />
-              <circle
-                r={3.5}
-                fill={isLight ? '#0284C7' : '#E0F2FE'}
-                stroke={isLight ? '#FFFFFF' : '#22D3EE'}
-                strokeWidth={1.4}
-                filter="url(#selectedCountryGlow)"
-              />
-            </g>
-          )}
 
           {/* Clickable Glassmorphic Pin/Halo Indicators for Small & Island African Nations */}
           {viewVisibility.smallNationPins && (
@@ -1780,7 +2094,7 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
               const isSubregionMatch =
                 regionFocus === 'global' ||
                 subregion === 'All' ||
-                country.africaSubregion === subregion;
+                getCountryCanonicalSubregion(country, regionFocus) === subregion;
               const pt = getOverviewMetricPoint(overviewByIso3[country.cca3], activeMetric);
               const color = getChoroplethColor(pt?.value, choroplethScale);
               const isSelected = selectedIso3 === country.cca3;
@@ -1870,7 +2184,7 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
             })}
           </g>
           )}
-          {/* Interactive 2D Clickable Trade & Travel Corridor Hit-Targets */}
+          {/* Interactive 2D Clickable & Hoverable Trade & Travel Corridor Hit-Targets */}
           {projectionMode === '2d' && interactiveCorridorPaths.length > 0 && onSelectCorridor && (
             <g>
               {interactiveCorridorPaths.map(({ corridor, d }) => (
@@ -1879,13 +2193,38 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
                   d={d}
                   fill="none"
                   stroke="transparent"
-                  strokeWidth={14 / Math.sqrt(zoom2d)}
+                  strokeWidth={16 / Math.sqrt(zoom2d)}
                   strokeLinecap="round"
                   strokeLinejoin="round"
                   className="cursor-pointer focus:outline-none"
                   role="button"
                   tabIndex={0}
                   aria-label={`Inspect trade corridor ${corridor.name} ($${corridor.annualTradeValueUsdBillions}B/yr)`}
+                  onPointerEnter={(e) => {
+                    if (dragRef.current.active) return;
+                    const rect = containerRef.current?.getBoundingClientRect();
+                    if (!rect) return;
+                    setHoveredCorridor({
+                      corridor,
+                      x: e.clientX - rect.left,
+                      y: e.clientY - rect.top,
+                    });
+                  }}
+                  onPointerMove={(e) => {
+                    if (dragRef.current.active) return;
+                    const rect = containerRef.current?.getBoundingClientRect();
+                    if (!rect) return;
+                    setHoveredCorridor({
+                      corridor,
+                      x: e.clientX - rect.left,
+                      y: e.clientY - rect.top,
+                    });
+                  }}
+                  onPointerLeave={() => {
+                    setHoveredCorridor((prev) =>
+                      prev?.corridor.id === corridor.id ? null : prev
+                    );
+                  }}
                   onClick={(e) => {
                     e.stopPropagation();
                     if (dragRef.current.moved) return;
@@ -1898,9 +2237,7 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
                       onSelectCorridor(corridor.id === selectedCorridorId ? null : corridor.id);
                     }
                   }}
-                >
-                  <title>{`${corridor.name} — ~$${corridor.annualTradeValueUsdBillions}B/yr`}</title>
-                </path>
+                />
               ))}
             </g>
           )}
@@ -2022,9 +2359,9 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
               })}
             </g>
           )}
-          {/* Luminous Great-Circle Flight / Teleport Trajectory Arc & Comet Head */}
+          {/* Cinematic Elevated Great-Circle Flyover Arc, Ground Shadow, Contrail & Oriented Jet Craft */}
           {flightArc && (() => {
-            const pts = interpolateGreatCircleWaypoints([flightArc.from, flightArc.to], 26)
+            const pts = interpolateGreatCircleWaypoints([flightArc.from, flightArc.to], 46)
               .map((coord) => {
                 if (projectionMode === '3d') {
                   const centerLonLat: [number, number] = [-rotation3d[0], -rotation3d[1]];
@@ -2033,73 +2370,265 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
                 return projection(coord);
               })
               .filter((p): p is [number, number] => Boolean(p && Number.isFinite(p[0]) && Number.isFinite(p[1])));
-            if (pts.length < 2) return null;
-            const d = pts
-              .map((p, i) => `${i === 0 ? 'M' : 'L'}${p[0].toFixed(1)},${p[1].toFixed(1)}`)
-              .join(' ');
-            const headIdx = Math.min(pts.length - 1, Math.floor(flightArc.progress * (pts.length - 1)));
-            const headPt = pts[headIdx];
-            const tailStart = Math.max(0, headIdx - 8);
-            const activeTrailD = pts
-              .slice(tailStart, headIdx + 1)
-              .map((p, i) => `${i === 0 ? 'M' : 'L'}${p[0].toFixed(1)},${p[1].toFixed(1)}`)
-              .join(' ');
-            const fadeOpacity = flightArc.progress >= 1 ? 0.35 : 0.92;
+            const frame = buildFlightArcFrame(pts, flightArc.progress, {
+              maxLiftPx: projectionMode === '3d' ? 0 : undefined,
+              trailSpan: 0.32,
+            });
+            if (!frame) return null;
+
+            const fadeOpacity = flightArc.progress >= 0.99 ? 0.45 : 0.98;
+            const craftScale = inversePinScale * (0.94 + frame.altitudeFactor * 0.42);
+            const shadowScale = inversePinScale * (0.85 - frame.altitudeFactor * 0.22);
+            const arrivalPulse = Math.max(0, (flightArc.progress - 0.55) / 0.45);
+
             return (
-              <g data-testid="flight-trajectory-arc" pointerEvents="none" style={{ opacity: fadeOpacity }}>
-                <path
-                  d={d}
-                  fill="none"
-                  stroke={isLight ? '#0284C7' : '#38BDF8'}
-                  strokeOpacity={0.34}
-                  strokeWidth={1.6 * inversePinScale}
-                  strokeDasharray={`${5 * inversePinScale} ${4 * inversePinScale}`}
-                />
-                {activeTrailD && (
+              <g
+                data-testid="flight-trajectory-arc"
+                pointerEvents="none"
+                style={{ opacity: fadeOpacity, transition: 'opacity 260ms ease-out' }}
+              >
+                {/* 1. Subtle unlifted ground shadow arc (2D altitude depth cue) */}
+                {projectionMode === '2d' && (
                   <path
-                    d={activeTrailD}
+                    d={frame.groundShadowPath}
                     fill="none"
-                    stroke={isLight ? '#0369A1' : '#7DD3FC'}
-                    strokeWidth={2.8 * inversePinScale}
+                    stroke={isLight ? '#0F172A' : '#020617'}
+                    strokeOpacity={isLight ? 0.14 : 0.42}
+                    strokeWidth={2.2 * inversePinScale}
                     strokeLinecap="round"
                   />
                 )}
-                {headPt && (
-                  <g transform={`translate(${headPt[0]}, ${headPt[1]}) scale(${inversePinScale})`}>
-                    <circle r={9} fill={isLight ? '#0284C7' : '#38BDF8'} fillOpacity={0.22} />
-                    <circle r={4.2} fill={isLight ? '#0284C7' : '#E0F2FE'} stroke="#22D3EE" strokeWidth={1.4} />
+
+                {/* 2. Planned elevated great-circle guide track */}
+                <path
+                  d={frame.fullArcPath}
+                  fill="none"
+                  stroke={isLight ? '#0284C7' : '#38BDF8'}
+                  strokeOpacity={isLight ? 0.26 : 0.24}
+                  strokeWidth={1.45 * inversePinScale}
+                  strokeDasharray={`${5.5 * inversePinScale} ${4.5 * inversePinScale}`}
+                  strokeLinecap="round"
+                />
+
+                {/* 3. Completed arc soft luminous trace */}
+                {frame.completedPath && (
+                  <path
+                    d={frame.completedPath}
+                    fill="none"
+                    stroke={isLight ? '#0284C7' : '#38BDF8'}
+                    strokeOpacity={0.34}
+                    strokeWidth={2.4 * inversePinScale}
+                    strokeLinecap="round"
+                  />
+                )}
+
+                {/* 4. High-energy contrail bloom + hot inner core behind the craft */}
+                {frame.contrailPath && (
+                  <>
+                    <path
+                      d={frame.contrailPath}
+                      fill="none"
+                      stroke={isLight ? '#0EA5E9' : '#22D3EE'}
+                      strokeOpacity={isLight ? 0.28 : 0.34}
+                      strokeWidth={6.5 * inversePinScale}
+                      strokeLinecap="round"
+                    />
+                    <path
+                      d={frame.contrailPath}
+                      fill="none"
+                      stroke={isLight ? '#0369A1' : '#E0F2FE'}
+                      strokeOpacity={0.92}
+                      strokeWidth={2.2 * inversePinScale}
+                      strokeLinecap="round"
+                    />
+                  </>
+                )}
+
+                {/* 5. Departure origin beacon */}
+                <g transform={`translate(${frame.origin.x}, ${frame.origin.y}) scale(${inversePinScale})`}>
+                  <circle
+                    r={5.5}
+                    fill="none"
+                    stroke={isLight ? '#0284C7' : '#38BDF8'}
+                    strokeWidth={1.2}
+                    strokeOpacity={0.48}
+                  />
+                  <circle r={2.3} fill={isLight ? '#0284C7' : '#7DD3FC'} />
+                </g>
+
+                {/* 6. Destination landing reticle (brightens & locks in as craft approaches) */}
+                <g transform={`translate(${frame.destination.x}, ${frame.destination.y}) scale(${inversePinScale})`}>
+                  <circle
+                    r={7.5 + arrivalPulse * 8}
+                    fill="none"
+                    stroke={isLight ? '#0284C7' : '#22D3EE'}
+                    strokeWidth={1.3}
+                    strokeOpacity={0.22 + arrivalPulse * 0.45}
+                    className="weather-radar-ring"
+                  />
+                  <circle
+                    r={4.8}
+                    fill={isLight ? '#0284C7' : '#22D3EE'}
+                    fillOpacity={0.18 + arrivalPulse * 0.25}
+                    stroke={isLight ? '#0369A1' : '#E0F2FE'}
+                    strokeWidth={1.2}
+                  />
+                  <circle r={2} fill={isLight ? '#0369A1' : '#FFFFFF'} />
+                </g>
+
+                {/* 7. Ground shadow silhouette directly beneath the flying aircraft in 2D */}
+                {projectionMode === '2d' && frame.altitudeFactor > 0.04 && (
+                  <g
+                    transform={`translate(${frame.shadow.x}, ${frame.shadow.y}) rotate(${frame.headingDeg}) scale(${shadowScale})`}
+                    opacity={isLight ? 0.22 : 0.45}
+                  >
+                    <path
+                      d="M 9 0 L -2.5 -6.5 L -0.5 -1.4 L -7.5 -2.8 L -6 0 L -7.5 2.8 L -0.5 1.4 L -2.5 6.5 Z"
+                      fill="#020617"
+                    />
                   </g>
                 )}
+
+                {/* 8. Sculpted Delta Jet / Flyover Craft oriented smoothly along heading */}
+                <g
+                  data-testid="flight-aircraft-craft"
+                  transform={`translate(${frame.aircraft.x}, ${frame.aircraft.y}) rotate(${frame.headingDeg}) scale(${craftScale})`}
+                >
+                  {/* Ambient luminous aura around flying craft */}
+                  <circle
+                    r={13}
+                    fill={isLight ? '#0284C7' : '#38BDF8'}
+                    fillOpacity={isLight ? 0.16 : 0.22}
+                  />
+                  {/* Afterburner slipstream glow */}
+                  <ellipse
+                    cx={-7.5}
+                    cy={0}
+                    rx={5.5}
+                    ry={2.1}
+                    fill={isLight ? '#0EA5E9' : '#22D3EE'}
+                    fillOpacity={0.68}
+                  />
+                  {/* Sleek aircraft silhouette (nose pointing +X) */}
+                  <path
+                    d="M 10.5 0 L 2.2 -1.9 L -2.6 -8.2 L -4.4 -7.4 L -1.6 -1.6 L -7.4 -1.2 L -9.2 -3.6 L -10.4 -3.1 L -8.6 0 L -10.4 3.1 L -9.2 3.6 L -7.4 1.2 L -1.6 1.6 L -4.4 7.4 L -2.6 8.2 L 2.2 1.9 Z"
+                    fill={isLight ? '#0369A1' : '#F0F9FF'}
+                    stroke={isLight ? '#FFFFFF' : '#22D3EE'}
+                    strokeWidth={0.95}
+                    strokeLinejoin="round"
+                  />
+                  {/* Cockpit / nose specular highlight */}
+                  <circle cx={4.2} cy={0} r={1.2} fill={isLight ? '#BAE6FD' : '#FFFFFF'} />
+                </g>
               </g>
             );
           })()}
         </g>
       </svg>
 
-      {/* Auto-fading Liquid Glass Flight / Teleport Telemetry Indicator */}
+      {/* Auto-fading Interactive Liquid Glass Flight Telemetry HUD */}
       <AnimatePresence>
-        {flightArc && (
+        {flightArc && (() => {
+          const pct = Math.max(0, Math.min(100, Math.round(flightArc.progress * 100)));
+          const phaseLabel =
+            flightArc.progress >= 0.96
+              ? 'Arrived'
+              : flightArc.progress < 0.24
+                ? 'Climbing'
+                : flightArc.progress < 0.76
+                  ? 'Cruising'
+                  : 'Approaching';
+          return (
+            <motion.div
+              key="flight-telemetry-hud"
+              initial={{ opacity: 0, y: -6, scale: 0.96 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0, y: -6, scale: 0.97 }}
+              transition={{ duration: 0.15, ease: [0.22, 1, 0.36, 1] }}
+              data-testid="flight-telemetry-badge"
+              aria-live="polite"
+              className="pointer-events-auto fixed left-1/2 top-[4.65rem] z-30 -translate-x-1/2 flex flex-col gap-1.5 rounded-2xl liquid-glass modal-luminous-shell px-4 py-2 text-xs text-slate-900 dark:text-cyan-50 min-w-[248px] max-w-[92vw]"
+            >
+              <div className="flex items-center justify-between gap-3">
+                <div className="flex items-center gap-2 min-w-0">
+                  <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-lg bg-cyan-500/15 text-cyan-700 dark:text-cyan-300 ring-1 ring-cyan-500/30">
+                    <Plane className="h-3.5 w-3.5" aria-hidden="true" />
+                  </span>
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-1.5 truncate">
+                      <span className="text-[10.5px] font-semibold uppercase tracking-wider text-cyan-700 dark:text-cyan-300">
+                        {phaseLabel}
+                      </span>
+                      <span aria-hidden="true" className="text-slate-400">·</span>
+                      <strong className="truncate font-display text-xs font-semibold text-slate-950 dark:text-white">
+                        {flightArc.label}
+                      </strong>
+                    </div>
+                  </div>
+                </div>
+                <div className="flex items-center gap-2 shrink-0">
+                  <span className="font-mono text-[11px] font-medium text-cyan-700 dark:text-cyan-300 tabular-nums">
+                    {flightArc.distanceKm.toLocaleString()} km
+                  </span>
+                  {flightArc.progress < 0.96 && (
+                    <button
+                      type="button"
+                      data-testid="flight-skip-btn"
+                      onClick={handleSkipFlight}
+                      title="Skip flyover animation"
+                      aria-label="Skip flyover animation"
+                      className="glass-interactive inline-flex items-center gap-1 rounded-lg bg-slate-900/5 dark:bg-white/10 px-2 py-0.5 text-[10.5px] font-medium text-slate-700 dark:text-slate-200 hover:bg-cyan-500/20 hover:text-cyan-900 dark:hover:text-cyan-100"
+                    >
+                      <FastForward className="h-3 w-3" aria-hidden="true" />
+                      <span>Skip</span>
+                    </button>
+                  )}
+                </div>
+              </div>
+              {/* Smooth luminous flight progress track */}
+              <div className="h-1 w-full overflow-hidden rounded-full bg-slate-900/10 dark:bg-white/10">
+                <div
+                  className="h-full rounded-full bg-gradient-to-r from-cyan-500 via-sky-400 to-emerald-400"
+                  style={{ width: `${pct}%` }}
+                />
+              </div>
+            </motion.div>
+          );
+        })()}
+        {cinematicFlyover && !flightArc && (
           <motion.div
-            key="flight-telemetry-badge"
-            variants={popoverZoomVariants}
-            initial="initial"
-            animate="animate"
-            exit="exit"
-            data-testid="flight-telemetry-badge"
+            key="cinematic-flyover-hud"
+            initial={{ opacity: 0, y: -8, scale: 0.95 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={{ opacity: 0, y: -8, scale: 0.96 }}
+            transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
+            data-testid="cinematic-flyover-hud"
             aria-live="polite"
-            className="pointer-events-none fixed left-1/2 top-[4.65rem] z-30 -translate-x-1/2 flex items-center gap-2 rounded-full liquid-glass glow-cyan px-3.5 py-1.5 text-xs font-medium text-slate-900 dark:text-cyan-50 shadow-lg"
+            className="pointer-events-auto fixed left-1/2 top-[4.65rem] z-30 -translate-x-1/2 flex items-center gap-2.5 rounded-full liquid-glass modal-luminous-shell px-3.5 py-1.5 text-xs text-slate-900 dark:text-cyan-50 max-w-[90vw]"
           >
-            <span className="relative flex h-2.5 w-2.5 items-center justify-center" aria-hidden="true">
-              <span className="absolute inline-flex h-full w-full rounded-full bg-cyan-400 opacity-75 animate-ping" />
-              <span className="relative inline-flex h-2 w-2 rounded-full bg-cyan-500" />
+            <span className="relative flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-cyan-500/18 text-cyan-700 dark:text-cyan-300 ring-1 ring-cyan-500/35">
+              <Orbit className="h-3 w-3 animate-[spin_6s_linear_infinite]" aria-hidden="true" />
             </span>
-            <span>
-              {flightArc.progress < 0.96 ? 'Flying to' : 'Arrived at'}{' '}
-              <strong className="font-semibold">{flightArc.label}</strong>
-            </span>
-            <span className="font-mono text-[11px] text-cyan-700 dark:text-cyan-300 tabular-nums">
-              {flightArc.distanceKm.toLocaleString()} km
-            </span>
+            <div className="flex items-center gap-1.5 truncate">
+              <span className="text-[10.5px] font-semibold uppercase tracking-wider text-cyan-700 dark:text-cyan-300">
+                Cinematic Fly-Over
+              </span>
+              <span aria-hidden="true" className="text-slate-400">·</span>
+              <strong className="truncate font-display text-xs font-semibold text-slate-950 dark:text-white">
+                {orbitAnchor.label}
+              </strong>
+            </div>
+            <button
+              type="button"
+              data-testid="cinematic-flyover-stop-btn"
+              onClick={() => onStopCinematicFlyover?.()}
+              aria-label="Stop cinematic fly-over"
+              title="Stop cinematic fly-over (Press C or drag map)"
+              className="glass-interactive ml-0.5 inline-flex shrink-0 items-center gap-1 rounded-full border border-slate-900/12 dark:border-white/15 bg-slate-900/5 dark:bg-white/10 px-2.5 py-0.5 text-[11px] font-medium text-slate-800 dark:text-slate-100 hover:border-cyan-500/45 hover:bg-cyan-500/20 hover:text-cyan-950 dark:hover:text-cyan-50"
+            >
+              <Square className="h-2.5 w-2.5 fill-current" aria-hidden="true" />
+              <span>Stop</span>
+            </button>
           </motion.div>
         )}
       </AnimatePresence>
@@ -2115,6 +2644,7 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
           visualTheme={visualTheme}
           particleLayers={particleLayers}
           selectedCorridorId={selectedCorridorId}
+          hoveredCorridorId={hoveredCorridor?.corridor.id ?? null}
         />
       )}
 
@@ -2126,16 +2656,16 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
         >
           <span>{projectionMode === '3d' ? 'Drag to rotate globe' : 'Drag to pan'}</span>
           <span>·</span>
-          <span>Scroll to zoom</span>
+          <span>Scroll or double-click to zoom</span>
           <span>·</span>
-          <span>Press / search · T theme</span>
+          <span>Press / search · H focus</span>
         </div>
       )}
 
       {/* Loading overlay while 50m TopoJSON loads */}
       {!features && (
         <div className="absolute inset-0 z-20 flex items-center justify-center bg-slate-100/75 dark:bg-[#090D16]/75 backdrop-blur-sm">
-          <div className="glass-panel rounded-xl px-6 py-4 text-center">
+          <div className="liquid-glass rounded-xl px-6 py-4 text-center">
             <div className="mx-auto mb-2.5 h-5 w-5 animate-spin rounded-full border-2 border-cyan-600 dark:border-cyan-400 border-t-transparent" />
             <p className="text-sm font-medium text-slate-800 dark:text-slate-200">
               Loading 50m World Atlas geometry…
@@ -2144,18 +2674,19 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
         </div>
       )}
 
-      {/* Smart Hover Tooltip (Floating Frosted Glass with Framer Motion iOS Spring Pop) */}
+      {/* Smart Liquid-Glass Country Hover Tooltip */}
       <AnimatePresence>
-        {hovered && tooltipPos && !isDragging && (
+        {hovered && tooltipPos && !hoveredCorridor && !hoveredDisruption && (
           <motion.div
             key="country-hover-tooltip"
+            initial={{ opacity: 0, scale: 0.94 }}
+            animate={{ opacity: 1, scale: 1 }}
+            exit={{ opacity: 0, scale: 0.95 }}
+            transition={{ duration: 0.14, ease: [0.22, 1, 0.36, 1] }}
             role="tooltip"
-            variants={tooltipPopVariants}
-            initial="initial"
-            animate="animate"
-            exit="exit"
+            data-testid="country-hover-tooltip"
             style={{ left: tooltipPos.left, top: tooltipPos.top }}
-            className="pointer-events-none absolute z-40 w-[264px] rounded-xl glass-panel glow-cyan px-3.5 py-3 text-left"
+            className="pointer-events-none absolute z-40 w-[274px] rounded-2xl liquid-glass modal-luminous-shell px-3.5 py-3 text-left transition-[left,top] duration-75 ease-out"
           >
             <div className="flex items-center gap-2.5">
               <CountryFlag
@@ -2169,7 +2700,7 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
                 <div className="truncate font-display text-sm font-semibold text-slate-900 dark:text-white">
                   {hovered.country.name}
                 </div>
-                <div className="truncate text-xs text-slate-600 dark:text-slate-400">
+                <div className="truncate text-[11.5px] text-slate-600 dark:text-slate-400">
                   {hovered.country.africaSubregion ?? hovered.country.subregion}
                   <span aria-hidden="true"> · </span>
                   {hovered.country.capital}
@@ -2178,35 +2709,104 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
             </div>
 
             <div className="mt-2.5 border-t border-slate-900/10 dark:border-white/10 pt-2.5">
-              <div className="text-[11px] text-slate-600 dark:text-slate-400">
-                {activeMetricMeta.label}
+              <div className="flex items-center justify-between gap-2 text-[11px] text-slate-600 dark:text-slate-400">
+                <span>{activeMetricMeta.label}</span>
+                {hoveredMetricPoint && (
+                  <span className="font-mono text-[10.5px] tabular-nums">
+                    {hoveredMetricPoint.year}
+                  </span>
+                )}
               </div>
               <div className="mt-0.5 flex items-baseline justify-between gap-2">
                 <span className="font-mono text-base font-semibold text-slate-950 dark:text-slate-50 tabular-nums">
                   {formatMetricValue(activeMetric, hoveredMetricPoint?.value)}
                 </span>
-                {hoveredMetricPoint && (
-                  <span className="font-mono text-[11px] text-slate-600 dark:text-slate-400 tabular-nums">
-                    {hoveredMetricPoint.year}
+                {overviewByIso3[hovered.country.cca3]?.gdpGrowth?.value !== undefined && (
+                  <span
+                    className={`font-mono text-[11px] font-medium tabular-nums ${
+                      (overviewByIso3[hovered.country.cca3]?.gdpGrowth?.value ?? 0) >= 0
+                        ? 'text-emerald-600 dark:text-emerald-400'
+                        : 'text-rose-600 dark:text-rose-400'
+                    }`}
+                  >
+                    {(overviewByIso3[hovered.country.cca3]?.gdpGrowth?.value ?? 0) >= 0 ? '+' : ''}
+                    {overviewByIso3[hovered.country.cca3]?.gdpGrowth?.value.toFixed(1)}% YoY
                   </span>
                 )}
               </div>
               {hoveredMetricShare !== null && (
                 <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-slate-900/10 dark:bg-white/10">
                   <div
-                    className="h-full rounded-full bg-gradient-to-r from-cyan-500 via-sky-400 to-emerald-400 transition-[width] duration-200"
+                    className="h-full rounded-full bg-gradient-to-r from-cyan-500 to-sky-400 transition-[width] duration-150"
                     style={{ width: `${hoveredMetricShare}%` }}
                   />
                 </div>
               )}
-              <div className="mt-2 flex items-center justify-between text-[11px] text-slate-600 dark:text-slate-400">
-                <span>
+              <div className="mt-2 flex items-center justify-between gap-2 text-[11px] text-slate-600 dark:text-slate-400">
+                <span className="truncate">
                   {hoveredRegionRank
-                    ? `Rank #${hoveredRegionRank.rank} of ${hoveredRegionRank.total} in ${getRegionLabel(regionFocus)}`
+                    ? `#${hoveredRegionRank.rank} of ${hoveredRegionRank.total} · ${getRegionLabel(regionFocus)}`
                     : hovered.country.region}
                 </span>
-                <span className="font-medium text-cyan-700 dark:text-cyan-300">Inspect →</span>
+                <span className="shrink-0 font-medium text-cyan-700 dark:text-cyan-300">
+                  Fly & inspect →
+                </span>
               </div>
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* Interactive Trade / Aviation Corridor Hover Tooltip */}
+      <AnimatePresence>
+        {hoveredCorridor && !hoveredDisruption && (
+          <motion.div
+            key={`corridor-tooltip-${hoveredCorridor.corridor.id}`}
+            initial={{ opacity: 0, scale: 0.94 }}
+            animate={{ opacity: 1, scale: 1 }}
+            exit={{ opacity: 0, scale: 0.95 }}
+            transition={{ duration: 0.13, ease: [0.22, 1, 0.36, 1] }}
+            role="tooltip"
+            data-testid="corridor-hover-tooltip"
+            style={{
+              left: Math.min(size.width - 292, Math.max(12, hoveredCorridor.x + 16)),
+              top: Math.min(size.height - 160, Math.max(68, hoveredCorridor.y - 16)),
+            }}
+            className="pointer-events-none absolute z-40 w-[278px] rounded-2xl liquid-glass modal-luminous-shell px-3.5 py-3 text-left transition-[left,top] duration-75 ease-out"
+          >
+            <div className="flex items-center justify-between gap-2 text-[10.5px]">
+              <span className="inline-flex items-center gap-1.5 font-semibold uppercase tracking-wider text-slate-700 dark:text-slate-200">
+                <span
+                  aria-hidden="true"
+                  className="h-2 w-2 rounded-full"
+                  style={{ backgroundColor: hoveredCorridor.corridor.colorHex }}
+                />
+                {hoveredCorridor.corridor.kind === 'air'
+                  ? 'Air Cargo & Aviation'
+                  : hoveredCorridor.corridor.kind === 'shipping'
+                    ? 'Maritime Corridor'
+                    : hoveredCorridor.corridor.kind === 'rail'
+                      ? 'Rail & Land Freight'
+                      : 'Subsea Fiber Cable'}
+              </span>
+              <span className="font-mono font-semibold text-cyan-700 dark:text-cyan-300 tabular-nums">
+                {hoveredCorridor.corridor.annualTradeValueLabel}
+              </span>
+            </div>
+            <div className="mt-1 font-display text-sm font-semibold leading-snug text-slate-950 dark:text-white">
+              {hoveredCorridor.corridor.name}
+            </div>
+            <div className="mt-1 truncate text-[11px] text-slate-600 dark:text-slate-400">
+              {hoveredCorridor.corridor.keyHubs.slice(0, 3).join(' · ')}
+            </div>
+            <div className="mt-2 flex items-center justify-between border-t border-slate-900/10 dark:border-white/10 pt-1.5 text-[11px] text-slate-600 dark:text-slate-400">
+              <span className="inline-flex items-center gap-1 truncate">
+                <Route className="h-3 w-3 text-cyan-600 dark:text-cyan-400" aria-hidden="true" />
+                {hoveredCorridor.corridor.annualVolumeLabel}
+              </span>
+              <span className="shrink-0 font-medium text-cyan-700 dark:text-cyan-300">
+                Click to inspect
+              </span>
             </div>
           </motion.div>
         )}
@@ -2214,19 +2814,19 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
 
       {/* Live Weather Disruption Hover Tooltip */}
       <AnimatePresence>
-        {hoveredDisruption && !isDragging && (
+        {hoveredDisruption && (
           <motion.div
-            key="weather-hover-tooltip"
+            key={`disruption-tooltip-${hoveredDisruption.event.id}`}
+            initial={{ opacity: 0, scale: 0.94 }}
+            animate={{ opacity: 1, scale: 1 }}
+            exit={{ opacity: 0, scale: 0.95 }}
+            transition={{ duration: 0.13, ease: [0.22, 1, 0.36, 1] }}
             role="tooltip"
-            variants={tooltipPopVariants}
-            initial="initial"
-            animate="animate"
-            exit="exit"
             style={{
               left: Math.min(size.width - 284, Math.max(12, hoveredDisruption.x + 16)),
-              top: Math.min(size.height - 150, Math.max(12, hoveredDisruption.y - 16)),
+              top: Math.min(size.height - 150, Math.max(68, hoveredDisruption.y - 16)),
             }}
-            className="pointer-events-none absolute z-40 w-[268px] rounded-xl glass-panel glow-amber px-3.5 py-3 text-left"
+            className="pointer-events-none absolute z-40 w-[268px] rounded-2xl liquid-glass modal-luminous-shell px-3.5 py-3 text-left transition-[left,top] duration-75 ease-out"
           >
             <div className="flex items-center justify-between gap-2 text-[11px] text-slate-600 dark:text-slate-400">
               <span className="font-semibold text-slate-900 dark:text-slate-100">
@@ -2246,7 +2846,7 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
                   ? ` · ${hoveredDisruption.event.magnitudeLabel}`
                   : ''}
               </span>
-              <span className="font-medium text-amber-700 dark:text-amber-300">Inspect →</span>
+              <span className="font-medium text-cyan-700 dark:text-cyan-300">Inspect →</span>
             </div>
           </motion.div>
         )}

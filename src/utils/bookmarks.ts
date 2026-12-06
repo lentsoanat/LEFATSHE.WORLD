@@ -197,7 +197,7 @@ export function buildDefaultBookmarkName(params: {
     return `${params.selectedCountryName} · ${modeLabel}`;
   }
   const regionLabel =
-    params.regionFocus === 'africa' && params.subregion !== 'All'
+    params.regionFocus !== 'global' && params.subregion !== 'All'
       ? params.subregion
       : getRegionLabel(params.regionFocus);
   return `${regionLabel} · ${modeLabel} · ${metricLabel}`;

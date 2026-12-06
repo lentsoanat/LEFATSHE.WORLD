@@ -134,6 +134,400 @@ export function buildMetricFlowBreakdown({
     age65Plus: age65Plus?.value ?? null,
   });
 
+  // 0. NEW EXPANDED HEATMAP METRICS (GDP Growth, Inflation, Internet, Renewables, Life Exp, Urbanization)
+  if (metric === 'gdpGrowth' || metric === 'inflation') {
+    const isGrowth = metric === 'gdpGrowth';
+    const primaryPt = isGrowth
+      ? gdpGrowthPt
+      : indicators?.['FP.CPI.TOTL.ZG']?.latest ?? overview?.inflation ?? null;
+    const agrGrowth = indicators?.['NV.AGR.TOTL.KD.ZG']?.latest ?? null;
+    const indGrowth = indicators?.['NV.IND.TOTL.KD.ZG']?.latest ?? null;
+    const srvGrowth = indicators?.['NV.SRV.TOTL.KD.ZG']?.latest ?? null;
+
+    const rawIncoming: FlowStreamItem[] = [];
+    if (srvGrowth) {
+      rawIncoming.push({
+        id: 'mac-srv-g',
+        label: 'Services Sector Growth',
+        shortLabel: 'Services YoY',
+        formattedValue: formatSignedPercent(srvGrowth.value, 1),
+        sharePct: Math.max(12, Math.min(60, Math.abs(srvGrowth.value) * 7 + 14)),
+        sublabel: `real annual (${srvGrowth.year})`,
+        explanation: `Services value-added grew ${formatSignedPercent(srvGrowth.value, 1)} YoY, anchoring macroeconomic momentum.`,
+        sourceCode: `World Bank · NV.SRV.TOTL.KD.ZG (${srvGrowth.year})`,
+        color: '#06b6d4',
+        accentLight: '#0284c7',
+      });
+    }
+    if (indGrowth) {
+      rawIncoming.push({
+        id: 'mac-ind-g',
+        label: 'Industry & Construction Growth',
+        shortLabel: 'Industry YoY',
+        formattedValue: formatSignedPercent(indGrowth.value, 1),
+        sharePct: Math.max(12, Math.min(60, Math.abs(indGrowth.value) * 7 + 12)),
+        sublabel: `real annual (${indGrowth.year})`,
+        explanation: `Industrial output shifted ${formatSignedPercent(indGrowth.value, 1)} YoY across manufacturing, mining, and utilities.`,
+        sourceCode: `World Bank · NV.IND.TOTL.KD.ZG (${indGrowth.year})`,
+        color: '#8b5cf6',
+        accentLight: '#7c3aed',
+      });
+    }
+    if (agrGrowth) {
+      rawIncoming.push({
+        id: 'mac-agr-g',
+        label: 'Agriculture Output Growth',
+        shortLabel: 'Agri YoY',
+        formattedValue: formatSignedPercent(agrGrowth.value, 1),
+        sharePct: Math.max(10, Math.min(50, Math.abs(agrGrowth.value) * 7 + 10)),
+        sublabel: `real annual (${agrGrowth.year})`,
+        explanation: `Agricultural output changed ${formatSignedPercent(agrGrowth.value, 1)} YoY, directly influencing food prices and rural incomes.`,
+        sourceCode: `World Bank · NV.AGR.TOTL.KD.ZG (${agrGrowth.year})`,
+        color: '#10b981',
+        accentLight: '#059669',
+      });
+    }
+
+    const rawOutgoing: FlowStreamItem[] = [];
+    if (expPct) {
+      rawOutgoing.push({
+        id: 'mac-exp',
+        label: 'Exports Share of GDP',
+        shortLabel: 'Exports',
+        formattedValue: formatPercent(expPct.value, 1),
+        sharePct: Math.max(14, clampShare(expPct.value)),
+        sublabel: '% of GDP',
+        explanation: `Exports represent ${expPct.value.toFixed(1)}% of GDP, transmitting global demand and FX inflows.`,
+        sourceCode: `World Bank · NE.EXP.GNFS.ZS (${expPct.year})`,
+        color: '#34d399',
+        accentLight: '#059669',
+      });
+    }
+    if (impPct) {
+      rawOutgoing.push({
+        id: 'mac-imp',
+        label: 'Imports Share of GDP',
+        shortLabel: 'Imports',
+        formattedValue: formatPercent(impPct.value, 1),
+        sharePct: Math.max(14, clampShare(impPct.value)),
+        sublabel: '% of GDP',
+        explanation: `Imports represent ${impPct.value.toFixed(1)}% of GDP, influencing domestic price pass-through and supply chains.`,
+        sourceCode: `World Bank · NE.IMP.GNFS.ZS (${impPct.year})`,
+        color: '#f59e0b',
+        accentLight: '#d97706',
+      });
+    }
+    if (fdiPct) {
+      rawOutgoing.push({
+        id: 'mac-fdi',
+        label: 'Foreign Direct Investment',
+        shortLabel: 'FDI Inflows',
+        formattedValue: formatPercent(fdiPct.value, 2),
+        sharePct: Math.max(10, Math.min(45, Math.abs(fdiPct.value) * 6 + 10)),
+        sublabel: '% of GDP',
+        explanation: `Net FDI inflows stand at ${fdiPct.value.toFixed(2)}% of GDP.`,
+        sourceCode: `World Bank · BX.KLT.DINV.WD.GD.ZS (${fdiPct.year})`,
+        color: '#38bdf8',
+        accentLight: '#0284c7',
+      });
+    }
+
+    return {
+      metric,
+      title: isGrowth
+        ? `Real GDP Growth Dynamics · ${country.name}`
+        : `Inflation & Price Stability · ${country.name}`,
+      subtitle: isGrowth
+        ? 'Sectoral expansion rates flowing into trade openness and investment momentum'
+        : 'Consumer price inflation alongside sectoral output and external trade exposure',
+      centerLabel: isGrowth ? 'Real GDP Growth' : 'Inflation (CPI)',
+      centerValue: isGrowth
+        ? formatSignedPercent(primaryPt?.value, 1)
+        : formatPercent(primaryPt?.value, 1),
+      centerYear: primaryPt?.year ?? null,
+      centerSource: isGrowth ? 'World Bank · NY.GDP.MKTP.KD.ZG' : 'World Bank / IMF · FP.CPI.TOTL.ZG',
+      leftColumnTitle: 'Sectoral Output Drivers',
+      rightColumnTitle: 'External & Capital Channels',
+      incomingStreams: normalizeSharesForVisual(rawIncoming),
+      outgoingStreams: normalizeSharesForVisual(rawOutgoing),
+      drivers: [
+        {
+          label: 'Nominal GDP',
+          value: formatCompactCurrency(gdpPt?.value),
+          source: gdpPt ? `WB ${gdpPt.year}` : 'WB',
+        },
+        {
+          label: 'Real GDP Growth',
+          value: formatSignedPercent(gdpGrowthPt?.value, 1),
+          source: gdpGrowthPt ? `WB ${gdpGrowthPt.year}` : 'WB',
+        },
+        {
+          label: 'Inflation (CPI)',
+          value: formatPercent((inflationPt ?? overview?.inflation)?.value, 1),
+          source: (inflationPt ?? overview?.inflation)
+            ? `WB ${(inflationPt ?? overview?.inflation)!.year}`
+            : 'WB',
+        },
+        {
+          label: 'Tax Revenue',
+          value: formatPercent(taxRevPct?.value, 1),
+          source: taxRevPct ? `WB ${taxRevPct.year}` : 'WB',
+        },
+      ],
+      takeaway: primaryPt
+        ? isGrowth
+          ? `${country.name} recorded ${formatSignedPercent(primaryPt.value, 1)} real GDP growth in ${primaryPt.year}.`
+          : `${country.name} experienced ${formatPercent(primaryPt.value, 1)} annual consumer price inflation in ${primaryPt.year}.`
+        : `${isGrowth ? 'GDP growth' : 'Inflation'} data is currently unavailable for ${country.name}.`,
+      hasFlowData: rawIncoming.length > 0 || rawOutgoing.length > 0,
+      recommendedTab: 'macro',
+    };
+  }
+
+  if (metric === 'internetUsers' || metric === 'renewableEnergy') {
+    const isInternet = metric === 'internetUsers';
+    const netPt = indicators?.['IT.NET.USER.ZS']?.latest ?? overview?.internetUsers ?? null;
+    const renPt = indicators?.['EG.FEC.RNEW.ZS']?.latest ?? overview?.renewableEnergy ?? null;
+    const elecPt = indicators?.['EG.ELC.ACCS.ZS']?.latest ?? null;
+    const mobilePt = indicators?.['IT.CEL.SETS.P2']?.latest ?? null;
+    const primaryPt = isInternet ? netPt : renPt;
+
+    const rawIncoming: FlowStreamItem[] = [];
+    if (elecPt) {
+      rawIncoming.push({
+        id: 'infra-elec',
+        label: 'Electricity Access',
+        shortLabel: 'Power Grid',
+        formattedValue: formatPercent(elecPt.value, 1),
+        sharePct: Math.max(15, clampShare(elecPt.value)),
+        sublabel: '% of population',
+        explanation: `${elecPt.value.toFixed(1)}% of residents have access to electricity, foundational for both digital connectivity and clean energy transition.`,
+        sourceCode: `World Bank · EG.ELC.ACCS.ZS (${elecPt.year})`,
+        color: '#f59e0b',
+        accentLight: '#d97706',
+      });
+    }
+    if (netPt) {
+      rawIncoming.push({
+        id: 'infra-net',
+        label: 'Internet Adoption',
+        shortLabel: 'Internet Users',
+        formattedValue: formatPercent(netPt.value, 1),
+        sharePct: Math.max(15, clampShare(netPt.value)),
+        sublabel: '% of population online',
+        explanation: `${netPt.value.toFixed(1)}% of individuals actively use the internet across fixed and mobile broadband.`,
+        sourceCode: `ITU / WB · IT.NET.USER.ZS (${netPt.year})`,
+        color: '#06b6d4',
+        accentLight: '#0284c7',
+      });
+    }
+    if (renPt) {
+      rawIncoming.push({
+        id: 'infra-ren',
+        label: 'Renewable Energy Share',
+        shortLabel: 'Renewables',
+        formattedValue: formatPercent(renPt.value, 1),
+        sharePct: Math.max(14, clampShare(renPt.value)),
+        sublabel: '% of final energy',
+        explanation: `Renewables supply ${renPt.value.toFixed(1)}% of total final energy consumption.`,
+        sourceCode: `IEA / IRENA · EG.FEC.RNEW.ZS (${renPt.year})`,
+        color: '#10b981',
+        accentLight: '#059669',
+      });
+    }
+
+    const rawOutgoing: FlowStreamItem[] = [];
+    if (mobilePt) {
+      rawOutgoing.push({
+        id: 'infra-mob',
+        label: 'Mobile Cellular Density',
+        shortLabel: 'Mobile / 100',
+        formattedValue: `${mobilePt.value.toFixed(0)} / 100`,
+        sharePct: Math.max(18, Math.min(85, mobilePt.value * 0.65)),
+        sublabel: 'subscriptions per 100 people',
+        explanation: `${mobilePt.value.toFixed(1)} mobile cellular subscriptions per 100 residents power digital commerce and inclusion.`,
+        sourceCode: `ITU / WB · IT.CEL.SETS.P2 (${mobilePt.year})`,
+        color: '#38bdf8',
+        accentLight: '#0284c7',
+      });
+    }
+    if (urbanPt ?? overview?.urbanPopulation) {
+      const up = urbanPt ?? overview?.urbanPopulation!;
+      rawOutgoing.push({
+        id: 'infra-urb',
+        label: 'Urban Infrastructure Density',
+        shortLabel: 'Urban Share',
+        formattedValue: formatPercent(up.value, 1),
+        sharePct: Math.max(15, clampShare(up.value)),
+        sublabel: '% urban residents',
+        explanation: `${up.value.toFixed(1)}% urban population concentrates grid, fiber, and commercial infrastructure demand.`,
+        sourceCode: `UN / WB · SP.URB.TOTL.IN.ZS (${up.year})`,
+        color: '#8b5cf6',
+        accentLight: '#7c3aed',
+      });
+    }
+
+    return {
+      metric,
+      title: isInternet
+        ? `Digital Connectivity & Broadband · ${country.name}`
+        : `Clean Energy & Grid Transition · ${country.name}`,
+      subtitle: isInternet
+        ? 'Grid access and mobile adoption driving national internet penetration'
+        : 'Electricity access and renewable energy mix across final energy consumption',
+      centerLabel: isInternet ? 'Internet Adoption' : 'Renewable Energy',
+      centerValue: formatPercent(primaryPt?.value, 1),
+      centerYear: primaryPt?.year ?? null,
+      centerSource: isInternet ? 'ITU / WB · IT.NET.USER.ZS' : 'IEA / IRENA / WB · EG.FEC.RNEW.ZS',
+      leftColumnTitle: 'Core Infrastructure Pillars',
+      rightColumnTitle: 'Adoption & Spatial Reach',
+      incomingStreams: normalizeSharesForVisual(rawIncoming),
+      outgoingStreams: normalizeSharesForVisual(rawOutgoing),
+      drivers: [
+        {
+          label: 'Internet Users',
+          value: formatPercent(netPt?.value, 1),
+          source: netPt ? `ITU ${netPt.year}` : 'ITU',
+        },
+        {
+          label: 'Renewable Share',
+          value: formatPercent(renPt?.value, 1),
+          source: renPt ? `WB ${renPt.year}` : 'WB',
+        },
+        {
+          label: 'Electricity Access',
+          value: formatPercent(elecPt?.value, 1),
+          source: elecPt ? `WB ${elecPt.year}` : 'WB',
+        },
+        {
+          label: 'Mobile / 100',
+          value: mobilePt ? `${mobilePt.value.toFixed(0)}` : DATA_NA_LABEL,
+          source: mobilePt ? `ITU ${mobilePt.year}` : 'ITU',
+        },
+      ],
+      takeaway: primaryPt
+        ? isInternet
+          ? `${primaryPt.value.toFixed(1)}% of ${country.name}'s population uses the internet (${primaryPt.year}).`
+          : `Renewable sources account for ${primaryPt.value.toFixed(1)}% of ${country.name}'s final energy consumption (${primaryPt.year}).`
+        : `${isInternet ? 'Internet adoption' : 'Renewable energy'} metrics are currently unavailable for ${country.name}.`,
+      hasFlowData: rawIncoming.length > 0 || rawOutgoing.length > 0,
+      recommendedTab: 'macro',
+    };
+  }
+
+  if (metric === 'lifeExpectancy' || metric === 'urbanPopulation') {
+    const isLife = metric === 'lifeExpectancy';
+    const lePt = lifeExpPt ?? overview?.lifeExpectancy ?? null;
+    const urbPt = urbanPt ?? overview?.urbanPopulation ?? null;
+    const primaryPt = isLife ? lePt : urbPt;
+
+    const rawIncoming: FlowStreamItem[] = [];
+    if (urbPt) {
+      rawIncoming.push({
+        id: 'soc-urb',
+        label: 'Urban Population Share',
+        shortLabel: 'Urban',
+        formattedValue: formatPercent(urbPt.value, 1),
+        sharePct: Math.max(12, clampShare(urbPt.value)),
+        sublabel: '% living in cities',
+        explanation: `${urbPt.value.toFixed(1)}% of ${country.name}'s residents live in urban areas.`,
+        sourceCode: `UN / WB · SP.URB.TOTL.IN.ZS (${urbPt.year})`,
+        color: '#06b6d4',
+        accentLight: '#0284c7',
+      });
+      const ruralVal = Math.max(0, 100 - urbPt.value);
+      rawIncoming.push({
+        id: 'soc-rur',
+        label: 'Rural Population Share',
+        shortLabel: 'Rural',
+        formattedValue: formatPercent(ruralVal, 1),
+        sharePct: Math.max(10, clampShare(ruralVal)),
+        sublabel: '% living in rural areas',
+        explanation: `${ruralVal.toFixed(1)}% of residents live in rural communities.`,
+        sourceCode: `Derived · SP.URB.TOTL.IN.ZS (${urbPt.year})`,
+        color: '#10b981',
+        accentLight: '#059669',
+      });
+    }
+
+    const rawOutgoing: FlowStreamItem[] = [];
+    if (lePt) {
+      rawOutgoing.push({
+        id: 'soc-le',
+        label: 'Life Expectancy at Birth',
+        shortLabel: 'Life Exp.',
+        formattedValue: formatYears(lePt.value),
+        sharePct: Math.max(25, Math.min(90, lePt.value)),
+        sublabel: `years (${lePt.year})`,
+        explanation: `Average life expectancy at birth is ${formatYears(lePt.value)}, summarizing public health and living conditions.`,
+        sourceCode: `WHO / WB · SP.DYN.LE00.IN (${lePt.year})`,
+        color: '#34d399',
+        accentLight: '#059669',
+      });
+    }
+    if (literacyPt) {
+      rawOutgoing.push({
+        id: 'soc-lit',
+        label: 'Adult Literacy Rate',
+        shortLabel: 'Literacy',
+        formattedValue: formatPercent(literacyPt.value, 1),
+        sharePct: Math.max(15, clampShare(literacyPt.value)),
+        sublabel: '% adults literate',
+        explanation: `${literacyPt.value.toFixed(1)}% adult literacy reflects foundational human development.`,
+        sourceCode: `UNESCO / WB · SE.ADT.LITR.ZS (${literacyPt.year})`,
+        color: '#38bdf8',
+        accentLight: '#0284c7',
+      });
+    }
+
+    return {
+      metric,
+      title: isLife
+        ? `Longevity & Public Health · ${country.name}`
+        : `Urbanization & Settlement Profile · ${country.name}`,
+      subtitle: isLife
+        ? 'Settlement structure and human development indicators shaping national life expectancy'
+        : 'Urban-rural distribution linked to longevity, literacy, and demographic scale',
+      centerLabel: isLife ? 'Life Expectancy' : 'Urbanization',
+      centerValue: isLife ? formatYears(primaryPt?.value) : formatPercent(primaryPt?.value, 1),
+      centerYear: primaryPt?.year ?? null,
+      centerSource: isLife ? 'WHO / WB · SP.DYN.LE00.IN' : 'UN / WB · SP.URB.TOTL.IN.ZS',
+      leftColumnTitle: 'Urban & Rural Balance',
+      rightColumnTitle: 'Human Development Outcomes',
+      incomingStreams: normalizeSharesForVisual(rawIncoming),
+      outgoingStreams: normalizeSharesForVisual(rawOutgoing),
+      drivers: [
+        {
+          label: 'Life Expectancy',
+          value: formatYears(lePt?.value),
+          source: lePt ? `WHO/WB ${lePt.year}` : 'WB',
+        },
+        {
+          label: 'Urban Share',
+          value: formatPercent(urbPt?.value, 1),
+          source: urbPt ? `UN/WB ${urbPt.year}` : 'WB',
+        },
+        {
+          label: 'Population Growth',
+          value: formatPercent(popGrowthPt?.value, 2),
+          source: popGrowthPt ? `WB ${popGrowthPt.year}` : 'WB',
+        },
+        {
+          label: 'Fertility Rate',
+          value: fertilityPt ? `${fertilityPt.value.toFixed(2)}` : DATA_NA_LABEL,
+          source: fertilityPt ? `WB ${fertilityPt.year}` : 'WB',
+        },
+      ],
+      takeaway: primaryPt
+        ? isLife
+          ? `Life expectancy at birth in ${country.name} stands at ${formatYears(primaryPt.value)} (${primaryPt.year}).`
+          : `${primaryPt.value.toFixed(1)}% of ${country.name}'s population resides in urban centers (${primaryPt.year}).`
+        : `${isLife ? 'Life expectancy' : 'Urbanization'} data is currently unavailable for ${country.name}.`,
+      hasFlowData: rawIncoming.length > 0 || rawOutgoing.length > 0,
+      recommendedTab: 'demographics',
+    };
+  }
+
   // 1. NOMINAL GDP CONTRIBUTOR FLOW
   if (metric === 'gdp') {
     const gdpVal = gdpPt?.value ?? null;

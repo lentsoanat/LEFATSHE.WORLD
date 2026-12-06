@@ -16,7 +16,12 @@ import {
   Sparkles,
   Wind,
 } from 'lucide-react';
+import { motion } from 'motion/react';
 import { ALL_WORLD_BANK_INDICATORS } from '../data/africaConstants';
+import {
+  METRIC_CARD_LAYOUT_TRANSITION,
+  getTabMetricSlotIds,
+} from '../utils/drawerMetricLayout';
 import type {
   CountryBriefing,
   CountryDossierData,
@@ -341,55 +346,93 @@ export function CountryDossierTab({
               )}
             </div>
 
-            <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-              <div className="rounded-lg border border-slate-900/10 dark:border-white/10 bg-slate-50 dark:bg-white/[0.03] px-2.5 py-2">
-                <div className="text-[10px] text-slate-500 dark:text-slate-400">Current Temp</div>
-                <div className="mt-0.5 font-mono text-sm font-bold text-slate-950 dark:text-white tabular-nums">
+            {(() => {
+              const dossierSlots = getTabMetricSlotIds('dossier');
+              return (
+            <motion.div
+              layout
+              transition={METRIC_CARD_LAYOUT_TRANSITION}
+              data-testid="dossier-metric-grid"
+              className="grid grid-cols-2 gap-2 sm:grid-cols-4"
+            >
+              <motion.div
+                layout
+                layoutId={dossierSlots[0]}
+                transition={METRIC_CARD_LAYOUT_TRANSITION}
+                style={{ borderRadius: 8 }}
+                data-metric-layout-card="true"
+                className="rounded-lg border border-slate-900/10 dark:border-white/10 bg-slate-50 dark:bg-white/[0.03] px-2.5 py-2"
+              >
+                <motion.div layout="position" className="text-[10px] text-slate-500 dark:text-slate-400">Current Temp</motion.div>
+                <motion.div layout="position" className="mt-0.5 font-mono text-sm font-bold text-slate-950 dark:text-white tabular-nums">
                   {liveWeather.temperatureC.toFixed(1)}°C
-                </div>
-                <div className="text-[10px] text-slate-500 truncate">
+                </motion.div>
+                <motion.div layout="position" className="text-[10px] text-slate-500 truncate">
                   {describeWmoWeatherCode(liveWeather.weatherCode)}
-                </div>
-              </div>
-              <div className="rounded-lg border border-slate-900/10 dark:border-white/10 bg-slate-50 dark:bg-white/[0.03] px-2.5 py-2">
-                <div className="flex items-center gap-1 text-[10px] text-slate-500 dark:text-slate-400">
+                </motion.div>
+              </motion.div>
+              <motion.div
+                layout
+                layoutId={dossierSlots[1]}
+                transition={METRIC_CARD_LAYOUT_TRANSITION}
+                style={{ borderRadius: 8 }}
+                data-metric-layout-card="true"
+                className="rounded-lg border border-slate-900/10 dark:border-white/10 bg-slate-50 dark:bg-white/[0.03] px-2.5 py-2"
+              >
+                <motion.div layout="position" className="flex items-center gap-1 text-[10px] text-slate-500 dark:text-slate-400">
                   <Wind className="h-3 w-3" aria-hidden="true" />
                   <span>Wind / Gusts</span>
-                </div>
-                <div className="mt-0.5 font-mono text-sm font-bold text-slate-950 dark:text-white tabular-nums">
+                </motion.div>
+                <motion.div layout="position" className="mt-0.5 font-mono text-sm font-bold text-slate-950 dark:text-white tabular-nums">
                   {liveWeather.windKmh != null ? `${Math.round(liveWeather.windKmh)}` : '—'}
                   {liveWeather.windGustsKmh != null
                     ? ` / ${Math.round(liveWeather.windGustsKmh)}`
                     : ''}{' '}
                   <span className="text-[10px] font-normal">km/h</span>
-                </div>
-                <div className="text-[10px] text-slate-500">10m surface</div>
-              </div>
-              <div className="rounded-lg border border-slate-900/10 dark:border-white/10 bg-slate-50 dark:bg-white/[0.03] px-2.5 py-2">
-                <div className="flex items-center gap-1 text-[10px] text-slate-500 dark:text-slate-400">
+                </motion.div>
+                <motion.div layout="position" className="text-[10px] text-slate-500">10m surface</motion.div>
+              </motion.div>
+              <motion.div
+                layout
+                layoutId={dossierSlots[2]}
+                transition={METRIC_CARD_LAYOUT_TRANSITION}
+                style={{ borderRadius: 8 }}
+                data-metric-layout-card="true"
+                className="rounded-lg border border-slate-900/10 dark:border-white/10 bg-slate-50 dark:bg-white/[0.03] px-2.5 py-2"
+              >
+                <motion.div layout="position" className="flex items-center gap-1 text-[10px] text-slate-500 dark:text-slate-400">
                   <Droplets className="h-3 w-3" aria-hidden="true" />
                   <span>Humidity / Precip</span>
-                </div>
-                <div className="mt-0.5 font-mono text-sm font-bold text-slate-950 dark:text-white tabular-nums">
+                </motion.div>
+                <motion.div layout="position" className="mt-0.5 font-mono text-sm font-bold text-slate-950 dark:text-white tabular-nums">
                   {liveWeather.humidityPct != null ? `${Math.round(liveWeather.humidityPct)}%` : '—'}
-                </div>
-                <div className="text-[10px] font-mono text-slate-500 tabular-nums">
+                </motion.div>
+                <motion.div layout="position" className="text-[10px] font-mono text-slate-500 tabular-nums">
                   {liveWeather.precipitationMm != null
                     ? `${liveWeather.precipitationMm.toFixed(1)} mm`
                     : '0.0 mm'}
-                </div>
-              </div>
-              <div className="rounded-lg border border-slate-900/10 dark:border-white/10 bg-slate-50 dark:bg-white/[0.03] px-2.5 py-2">
-                <div className="text-[10px] text-slate-500 dark:text-slate-400">Pressure</div>
-                <div className="mt-0.5 font-mono text-sm font-bold text-slate-950 dark:text-white tabular-nums">
+                </motion.div>
+              </motion.div>
+              <motion.div
+                layout
+                layoutId={dossierSlots[3]}
+                transition={METRIC_CARD_LAYOUT_TRANSITION}
+                style={{ borderRadius: 8 }}
+                data-metric-layout-card="true"
+                className="rounded-lg border border-slate-900/10 dark:border-white/10 bg-slate-50 dark:bg-white/[0.03] px-2.5 py-2"
+              >
+                <motion.div layout="position" className="text-[10px] text-slate-500 dark:text-slate-400">Pressure</motion.div>
+                <motion.div layout="position" className="mt-0.5 font-mono text-sm font-bold text-slate-950 dark:text-white tabular-nums">
                   {liveWeather.surfacePressureHpa != null
                     ? `${Math.round(liveWeather.surfacePressureHpa)}`
                     : '—'}{' '}
                   <span className="text-[10px] font-normal">hPa</span>
-                </div>
-                <div className="text-[10px] text-slate-500">Sea-level equiv.</div>
-              </div>
-            </div>
+                </motion.div>
+                <motion.div layout="position" className="text-[10px] text-slate-500">Sea-level equiv.</motion.div>
+              </motion.div>
+            </motion.div>
+              );
+            })()}
 
             {/* 3-Day Forecast Outlook */}
             {liveWeather.forecastDays && liveWeather.forecastDays.length > 0 && (

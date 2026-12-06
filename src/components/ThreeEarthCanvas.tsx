@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type MutableRefObject } from 'react';
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
-import type { FeatureCollection, Geometry } from 'geojson';
+import type { Feature, FeatureCollection, Geometry } from 'geojson';
 import type {
   MapParticleLayers,
   OceanTurmoilEvent,
@@ -17,6 +17,7 @@ import {
 } from '../data/globalFlows';
 import { d3RotationToGlobeEuler, geoToSphereCartesian } from '../utils/atlasMath';
 import { createCoastalSdfTexture } from '../utils/coastalDistanceField';
+import { buildExtrudedCountryGeometryData } from '../utils/countryExtrusion3D';
 import { interpolateGreatCircleWaypoints } from '../utils/intelligenceUtils';
 import { OCEAN_TURMOIL_META } from '../utils/oceanTurmoil';
 import { WEATHER_CATEGORY_META } from '../utils/weatherDisruptions';
@@ -37,6 +38,8 @@ interface ThreeEarthCanvasProps {
   rotation3d: [number, number, number];
   zoom3d: number;
   selectedCoords: [number, number] | null;
+  selectedFeature?: Feature<Geometry, WorldFeatureProperties> | null;
+  selectedFillColor?: string | null;
   globeAutoSpin: boolean;
   particleLayers: MapParticleLayers;
   showOceanWaves: boolean;
@@ -268,6 +271,8 @@ export function ThreeEarthCanvas({
   rotation3d,
   zoom3d,
   selectedCoords,
+  selectedFeature = null,
+  selectedFillColor = null,
   globeAutoSpin,
   particleLayers,
   showOceanWaves,
@@ -292,6 +297,8 @@ export function ThreeEarthCanvas({
     rotation3d,
     zoom3d,
     selectedCoords,
+    selectedFeature,
+    selectedFillColor,
     globeAutoSpin,
     particleLayers,
     showOceanWaves,
@@ -308,6 +315,8 @@ export function ThreeEarthCanvas({
     rotation3d,
     zoom3d,
     selectedCoords,
+    selectedFeature,
+    selectedFillColor,
     globeAutoSpin,
     particleLayers,
     showOceanWaves,
@@ -325,6 +334,9 @@ export function ThreeEarthCanvas({
   const syncTurmoilRef = useRef<((events: OceanTurmoilEvent[]) => void) | null>(null);
   const syncCoastSdfRef = useRef<
     ((features: FeatureCollection<Geometry, WorldFeatureProperties> | null) => void) | null
+  >(null);
+  const syncSelectedCountryRef = useRef<
+    ((feature: Feature<Geometry, WorldFeatureProperties> | null, fillHex: string | null) => void) | null
   >(null);
   const didMountRef = useRef(false);
   const onFallbackRef = useRef(onWebglFallback);
@@ -764,50 +776,201 @@ export function ThreeEarthCanvas({
     const atmoMesh = new THREE.Mesh(atmoGeo, atmoMat);
     globeRoot.add(atmoMesh);
 
-    // 4. Composite 3-part 3D Surface Beacon for Selected Country
-    const beaconGroup = new THREE.Group();
-    beaconGroup.visible = false;
-    const beaconCoreGeo = new THREE.SphereGeometry(0.015, 14, 10);
-    const beaconCoreMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
-    const beaconCore = new THREE.Mesh(beaconCoreGeo, beaconCoreMat);
-    beaconGroup.add(beaconCore);
+    // 4. 3D Extruded Country Pop-Out Relief + Luminous Pulsing Border Glow (Replaces Center Pulsing Dot)
+    const selectedCountryGroup = new THREE.Group();
+    selectedCountryGroup.visible = false;
+    globeBody.add(selectedCountryGroup);
 
-    const beaconSpireGeo = new THREE.CylinderGeometry(0.0022, 0.006, 0.082, 10);
-    const beaconSpireMat = new THREE.MeshBasicMaterial({
-      color: 0x38bdf8,
-      transparent: true,
-      opacity: 0.88,
-    });
-    const beaconSpire = new THREE.Mesh(beaconSpireGeo, beaconSpireMat);
-    beaconSpire.position.y = 0.042;
-    beaconGroup.add(beaconSpire);
+    const extrudedDisposables: Array<{ dispose: () => void }> = [];
+    const extrudedBorderLineMats: THREE.LineBasicMaterial[] = [];
+    const extrudedHaloMats: THREE.MeshBasicMaterial[] = [];
+    let extrudedCapMat: THREE.MeshStandardMaterial | null = null;
+    let extrudedWallMat: THREE.MeshStandardMaterial | null = null;
+    let extrudeAnimProgress = 0;
 
-    const beaconRingGeo = new THREE.RingGeometry(0.022, 0.032, 28);
-    const beaconRingMat = new THREE.MeshBasicMaterial({
-      color: 0x7dd3fc,
-      transparent: true,
-      opacity: 0.8,
-      side: THREE.DoubleSide,
-      depthWrite: false,
-    });
-    const beaconRing = new THREE.Mesh(beaconRingGeo, beaconRingMat);
-    beaconRing.rotation.x = -Math.PI / 2;
-    beaconRing.position.y = 0.006;
-    beaconGroup.add(beaconRing);
+    const clearExtrudedCountry3D = () => {
+      while (selectedCountryGroup.children.length > 0) {
+        selectedCountryGroup.remove(selectedCountryGroup.children[0]);
+      }
+      extrudedBorderLineMats.length = 0;
+      extrudedHaloMats.length = 0;
+      extrudedCapMat = null;
+      extrudedWallMat = null;
+      extrudedDisposables.forEach((d) => d.dispose());
+      extrudedDisposables.length = 0;
+      selectedCountryGroup.visible = false;
+    };
 
-    const beaconRing2Mat = new THREE.MeshBasicMaterial({
-      color: 0x34d399,
-      transparent: true,
-      opacity: 0.72,
-      side: THREE.DoubleSide,
-      depthWrite: false,
-    });
-    const beaconRing2 = new THREE.Mesh(beaconRingGeo, beaconRing2Mat);
-    beaconRing2.rotation.x = -Math.PI / 2;
-    beaconRing2.position.y = 0.008;
-    beaconGroup.add(beaconRing2);
+    const rebuildExtrudedCountry3D = (
+      feature: Feature<Geometry, WorldFeatureProperties> | null,
+      fillHex: string | null
+    ) => {
+      clearExtrudedCountry3D();
+      if (!feature) return;
 
-    globeBody.add(beaconGroup);
+      const geomData = buildExtrudedCountryGeometryData(feature, {
+        baseRadius: 1.0015,
+        topRadius: 1.068,
+        borderRadiusOffset: 0.0032,
+        maxEdgeChord: isSoftwareGl ? 0.14 : 0.088,
+      });
+      if (!geomData) return;
+
+      const baseColor = new THREE.Color(fillHex || '#0891B2');
+      // Keep the authentic choropleth hue vibrant on the elevated 3D top face
+      const capColor = baseColor.clone().lerp(new THREE.Color('#FFFFFF'), 0.10);
+      const wallColor = baseColor.clone().lerp(new THREE.Color('#0284C7'), 0.52);
+
+      // 4A. Curved Extruded Top Cap Surface
+      const capGeo = new THREE.BufferGeometry();
+      capGeo.setAttribute('position', new THREE.BufferAttribute(geomData.capPositions, 3));
+      capGeo.setAttribute('normal', new THREE.BufferAttribute(geomData.capNormals, 3));
+      capGeo.setIndex(new THREE.BufferAttribute(geomData.capIndices, 1));
+
+      const capMat = new THREE.MeshStandardMaterial({
+        color: capColor,
+        emissive: baseColor,
+        emissiveIntensity: 0.44,
+        roughness: 0.30,
+        metalness: 0.10,
+        side: THREE.DoubleSide,
+      });
+      const capMesh = new THREE.Mesh(capGeo, capMat);
+      capMesh.renderOrder = 14;
+      selectedCountryGroup.add(capMesh);
+      extrudedCapMat = capMat;
+      extrudedDisposables.push(capGeo, capMat);
+
+      // 4B. Vertical 3D Cliff Side Walls connecting Earth crust to elevated country top
+      const wallGeo = new THREE.BufferGeometry();
+      wallGeo.setAttribute('position', new THREE.BufferAttribute(geomData.wallPositions, 3));
+      wallGeo.setAttribute('normal', new THREE.BufferAttribute(geomData.wallNormals, 3));
+      wallGeo.setIndex(new THREE.BufferAttribute(geomData.wallIndices, 1));
+
+      const wallMat = new THREE.MeshStandardMaterial({
+        color: wallColor,
+        emissive: new THREE.Color('#22D3EE'),
+        emissiveIntensity: 0.62,
+        roughness: 0.24,
+        metalness: 0.28,
+        side: THREE.DoubleSide,
+      });
+      const wallMesh = new THREE.Mesh(wallGeo, wallMat);
+      wallMesh.renderOrder = 13;
+      selectedCountryGroup.add(wallMesh);
+      extrudedWallMat = wallMat;
+      extrudedDisposables.push(wallGeo, wallMat);
+
+      // 4C. Luminous Pulsing Glowing Border Ribbon + Crisp Inner Perimeter Rim
+      const borderMat = new THREE.LineBasicMaterial({
+        color: 0xe0f2fe,
+        transparent: true,
+        opacity: 0.96,
+        depthWrite: false,
+      });
+      extrudedBorderLineMats.push(borderMat);
+      extrudedDisposables.push(borderMat);
+
+      const haloOuterMat = new THREE.MeshBasicMaterial({
+        color: 0x38bdf8,
+        transparent: true,
+        opacity: 0.62,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+      });
+      extrudedHaloMats.push(haloOuterMat);
+      extrudedDisposables.push(haloOuterMat);
+
+      const glowSkirtMat = new THREE.MeshBasicMaterial({
+        color: 0x22d3ee,
+        transparent: true,
+        opacity: 0.34,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+      });
+      extrudedHaloMats.push(glowSkirtMat);
+      extrudedDisposables.push(glowSkirtMat);
+
+      for (const ringArr of geomData.borderRings) {
+        const ringGeo = new THREE.BufferGeometry();
+        ringGeo.setAttribute('position', new THREE.BufferAttribute(ringArr, 3));
+        const borderLine = new THREE.Line(ringGeo, borderMat);
+        borderLine.renderOrder = 16;
+        selectedCountryGroup.add(borderLine);
+        extrudedDisposables.push(ringGeo);
+
+        // Build vertical glowing luminous ribbon skirt right along the lifted rim
+        const vertCount = ringArr.length / 3;
+        if (vertCount >= 4) {
+          const ribbonPos = new Float32Array(vertCount * 2 * 3);
+          const ribbonIdx: number[] = [];
+          const innerScale = 0.992;
+          const outerScale = 1.011;
+          for (let i = 0; i < vertCount; i++) {
+            const x = ringArr[i * 3];
+            const y = ringArr[i * 3 + 1];
+            const z = ringArr[i * 3 + 2];
+            ribbonPos[i * 6] = x * innerScale;
+            ribbonPos[i * 6 + 1] = y * innerScale;
+            ribbonPos[i * 6 + 2] = z * innerScale;
+            ribbonPos[i * 6 + 3] = x * outerScale;
+            ribbonPos[i * 6 + 4] = y * outerScale;
+            ribbonPos[i * 6 + 5] = z * outerScale;
+            if (i < vertCount - 1) {
+              const a = i * 2;
+              const b = a + 1;
+              const c = a + 2;
+              const d = a + 3;
+              ribbonIdx.push(a, b, c, b, d, c);
+            }
+          }
+          const ribbonGeo = new THREE.BufferGeometry();
+          ribbonGeo.setAttribute('position', new THREE.BufferAttribute(ribbonPos, 3));
+          ribbonGeo.setIndex(ribbonIdx);
+          const ribbonMesh = new THREE.Mesh(ribbonGeo, haloOuterMat);
+          ribbonMesh.renderOrder = 15;
+          selectedCountryGroup.add(ribbonMesh);
+          extrudedDisposables.push(ribbonGeo);
+
+          // Base ground aura ring hugging Earth's surface around the extruded country
+          const basePos = new Float32Array(vertCount * 2 * 3);
+          const baseScaleA = 1.003 / 1.0608;
+          const baseScaleB = 1.024 / 1.0608;
+          for (let i = 0; i < vertCount; i++) {
+            const x = ringArr[i * 3];
+            const y = ringArr[i * 3 + 1];
+            const z = ringArr[i * 3 + 2];
+            basePos[i * 6] = x * baseScaleA;
+            basePos[i * 6 + 1] = y * baseScaleA;
+            basePos[i * 6 + 2] = z * baseScaleA;
+            basePos[i * 6 + 3] = x * baseScaleB;
+            basePos[i * 6 + 4] = y * baseScaleB;
+            basePos[i * 6 + 5] = z * baseScaleB;
+          }
+          const baseGeo = new THREE.BufferGeometry();
+          baseGeo.setAttribute('position', new THREE.BufferAttribute(basePos, 3));
+          baseGeo.setIndex(ribbonIdx);
+          const baseMesh = new THREE.Mesh(baseGeo, glowSkirtMat);
+          baseMesh.renderOrder = 12;
+          selectedCountryGroup.add(baseMesh);
+          extrudedDisposables.push(baseGeo);
+        }
+      }
+
+      extrudeAnimProgress = prefersReducedMotion || isSoftwareGl ? 1 : 0.02;
+      selectedCountryGroup.scale.setScalar(0.95 + extrudeAnimProgress * 0.05);
+      selectedCountryGroup.visible = true;
+    };
+
+    syncSelectedCountryRef.current = rebuildExtrudedCountry3D;
+    if (stateRef.current.selectedFeature) {
+      rebuildExtrudedCountry3D(
+        stateRef.current.selectedFeature,
+        stateRef.current.selectedFillColor ?? null
+      );
+    }
 
     // 5. Live 3D Weather Disruptions & Cyclone Tracks Group
     const weatherGroup3D = new THREE.Group();
@@ -1212,7 +1375,6 @@ export function ThreeEarthCanvas({
     let frameId = 0;
     let renderBusy = false;
     let renderDirty = false;
-    let pulsePhase = 0;
     let lastTick = performance.now();
 
     function afterDraw(cb: () => void) {
@@ -1268,28 +1430,29 @@ export function ThreeEarthCanvas({
         stars.rotation.x = euler.x * 0.06;
       }
 
-      // Position 3D surface beacon at selected country's (lon, lat)
-      if (s.selectedCoords) {
-        const [lonDeg, latDeg] = s.selectedCoords;
-        const p = geoToSphereCartesian(lonDeg, latDeg, 1.018);
-        _beaconPos.set(p.x, p.y, p.z);
-        _beaconDir.copy(_beaconPos).normalize();
-        _beaconQuat.setFromUnitVectors(_beaconUp, _beaconDir);
+      // Animate 3D extruded country pop-out relief & pulsing luminous border glow
+      if (selectedCountryGroup.visible) {
+        if (!prefersReducedMotion && !isSoftwareGl) {
+          extrudeAnimProgress = THREE.MathUtils.damp(extrudeAnimProgress, 1, 7.2, dt);
+          const breathe = Math.sin(elapsedSec * 2.55) * 0.5 + 0.5;
+          const liftScale = 0.946 + extrudeAnimProgress * 0.054 + breathe * 0.0055 * extrudeAnimProgress;
+          selectedCountryGroup.scale.setScalar(liftScale);
 
-        beaconGroup.visible = true;
-        beaconGroup.position.copy(_beaconPos);
-        beaconGroup.quaternion.copy(_beaconQuat);
-
-        pulsePhase = (pulsePhase + dt * 1.45) % 1;
-        const ringScale = 0.9 + pulsePhase * 1.85;
-        beaconRing.scale.setScalar(ringScale);
-        beaconRingMat.opacity = (1 - pulsePhase) * 0.85;
-
-        const phase2 = (pulsePhase + 0.5) % 1;
-        beaconRing2.scale.setScalar(0.9 + phase2 * 1.85);
-        beaconRing2Mat.opacity = (1 - phase2) * 0.72;
-      } else {
-        beaconGroup.visible = false;
+          if (extrudedCapMat) {
+            extrudedCapMat.emissiveIntensity = 0.22 + breathe * 0.16;
+          }
+          if (extrudedWallMat) {
+            extrudedWallMat.emissiveIntensity = 0.30 + breathe * 0.26;
+          }
+          for (let i = 0; i < extrudedBorderLineMats.length; i++) {
+            extrudedBorderLineMats[i].opacity = 0.78 + breathe * 0.22;
+          }
+          for (let i = 0; i < extrudedHaloMats.length; i++) {
+            extrudedHaloMats[i].opacity = i === 0 ? 0.36 + breathe * 0.44 : 0.2 + breathe * 0.26;
+          }
+        } else {
+          selectedCountryGroup.scale.setScalar(1.0);
+        }
       }
 
       // Subtle living breath on the atmospheric Fresnel rim glow
@@ -1351,7 +1514,7 @@ export function ThreeEarthCanvas({
             !hidden &&
             (stateRef.current.showOceanWaves ||
               stateRef.current.showWeatherDisruptions ||
-              Boolean(stateRef.current.selectedCoords) ||
+              Boolean(stateRef.current.selectedFeature) ||
               (stateRef.current.visualTheme === 'photoreal' && stateRef.current.showAtmosphereClouds) ||
               stateRef.current.globeAutoSpin ||
               stateRef.current.particleLayers.shippingLanes ||
@@ -1403,6 +1566,7 @@ export function ThreeEarthCanvas({
       renderer.domElement.removeEventListener('webglcontextrestored', onContextRestored);
 
       clearWeather3D();
+      clearExtrudedCountry3D();
       earthGeo.dispose();
       earthMat.dispose();
       cloudGeo.dispose();
@@ -1412,13 +1576,6 @@ export function ThreeEarthCanvas({
       starGeo.dispose();
       starMat.dispose();
       starSprite.dispose();
-      beaconCoreGeo.dispose();
-      beaconCoreMat.dispose();
-      beaconSpireGeo.dispose();
-      beaconSpireMat.dispose();
-      beaconRingGeo.dispose();
-      beaconRingMat.dispose();
-      beaconRing2Mat.dispose();
       darkTex.dispose();
       lightTex.dispose();
       cloudTex.dispose();
@@ -1441,6 +1598,7 @@ export function ThreeEarthCanvas({
       syncDisruptionsRef.current = null;
       syncTurmoilRef.current = null;
       syncCoastSdfRef.current = null;
+      syncSelectedCountryRef.current = null;
       if (captureRefHolder.current) {
         captureRefHolder.current.current = null;
       }
@@ -1483,6 +1641,13 @@ export function ThreeEarthCanvas({
     requestRenderRef.current?.();
   }, [weatherDisruptions]);
 
+  // Sync selected country 3D extruded relief & glowing perimeter border
+  useEffect(() => {
+    if (!didMountRef.current) return;
+    syncSelectedCountryRef.current?.(selectedFeature, selectedFillColor);
+    requestRenderRef.current?.();
+  }, [selectedFeature, selectedFillColor]);
+
   // Sync camera / rotation / zoom / selection / layers
   useEffect(() => {
     if (!didMountRef.current) {
@@ -1494,6 +1659,8 @@ export function ThreeEarthCanvas({
     rotation3d,
     zoom3d,
     selectedCoords,
+    selectedFeature,
+    selectedFillColor,
     globeAutoSpin,
     showOceanWaves,
     showAtmosphereClouds,
@@ -1510,6 +1677,7 @@ export function ThreeEarthCanvas({
       aria-hidden="true"
       data-testid="photoreal-earth-layer"
       data-status={status}
+      data-selected-extruded={selectedFeature ? 'on' : 'off'}
       data-waves={showOceanWaves ? 'on' : 'off'}
       data-turmoil-count={oceanTurmoil.length}
       data-disruptions={showWeatherDisruptions ? 'on' : 'off'}

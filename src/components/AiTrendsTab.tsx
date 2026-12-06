@@ -20,7 +20,12 @@ import {
   TrendingDown,
   TrendingUp,
 } from 'lucide-react';
+import { motion } from 'motion/react';
 import { AI_READINESS_BASELINES } from '../data/globalFlows';
+import {
+  METRIC_CARD_LAYOUT_TRANSITION,
+  getTabMetricSlotIds,
+} from '../utils/drawerMetricLayout';
 import type {
   CountryAiIntelligence,
   CountryMetadata,
@@ -159,66 +164,104 @@ export function AiTrendsTab({
           </div>
         )}
 
-        {/* 4 Core AI KPIs */}
-        <div className="mt-3.5 grid grid-cols-2 gap-2.5">
-          <div className="rounded-xl border border-slate-900/10 dark:border-white/10 bg-slate-50/70 dark:bg-slate-900/55 p-3">
-            <div className="text-[11px] font-medium text-slate-600 dark:text-slate-400">
+        {/* 4 Core AI KPIs (Layout-animated) */}
+        {(() => {
+          const aiSlots = getTabMetricSlotIds('ai-trends');
+          return (
+        <motion.div
+          layout
+          transition={METRIC_CARD_LAYOUT_TRANSITION}
+          data-testid="ai-trends-metric-grid"
+          className="mt-3.5 grid grid-cols-2 gap-2.5"
+        >
+          <motion.div
+            layout
+            layoutId={aiSlots[0]}
+            transition={METRIC_CARD_LAYOUT_TRANSITION}
+            style={{ borderRadius: 12 }}
+            data-metric-layout-card="true"
+            className="rounded-xl border border-slate-900/10 dark:border-white/10 bg-slate-50/70 dark:bg-slate-900/55 p-3"
+          >
+            <motion.div layout="position" className="text-[11px] font-medium text-slate-600 dark:text-slate-400">
               Population AI Adoption
-            </div>
-            <div className="mt-1 font-mono text-xl font-semibold text-slate-950 dark:text-white tabular-nums">
+            </motion.div>
+            <motion.div layout="position" className="mt-1 font-mono text-xl font-semibold text-slate-950 dark:text-white tabular-nums">
               {popPct !== null ? `${popPct.toFixed(1)}%` : 'Data not available'}
-            </div>
-            <div className="mt-0.5 text-[10.5px] text-slate-500 dark:text-slate-400">
+            </motion.div>
+            <motion.div layout="position" className="mt-0.5 text-[10.5px] text-slate-500 dark:text-slate-400">
               Enterprise: {entPct !== null ? `${entPct.toFixed(1)}%` : 'Data not available'}
-            </div>
-          </div>
+            </motion.div>
+          </motion.div>
 
-          <div className="rounded-xl border border-slate-900/10 dark:border-white/10 bg-slate-50/70 dark:bg-slate-900/55 p-3">
-            <div className="text-[11px] font-medium text-slate-600 dark:text-slate-400">
+          <motion.div
+            layout
+            layoutId={aiSlots[1]}
+            transition={METRIC_CARD_LAYOUT_TRANSITION}
+            style={{ borderRadius: 12 }}
+            data-metric-layout-card="true"
+            className="rounded-xl border border-slate-900/10 dark:border-white/10 bg-slate-50/70 dark:bg-slate-900/55 p-3"
+          >
+            <motion.div layout="position" className="text-[11px] font-medium text-slate-600 dark:text-slate-400">
               AI Readiness Index
-            </div>
-            <div className="mt-1 font-mono text-xl font-semibold text-cyan-800 dark:text-cyan-300 tabular-nums">
+            </motion.div>
+            <motion.div layout="position" className="mt-1 font-mono text-xl font-semibold text-cyan-800 dark:text-cyan-300 tabular-nums">
               {readiness !== null ? `${readiness.toFixed(1)}` : 'Data not available'}
               {readiness !== null && (
                 <span className="ml-1 text-xs font-normal text-slate-500 dark:text-slate-400">/ 100</span>
               )}
-            </div>
-            <div className="mt-0.5 text-[10.5px] text-slate-500 dark:text-slate-400">
+            </motion.div>
+            <motion.div layout="position" className="mt-0.5 text-[10.5px] text-slate-500 dark:text-slate-400">
               Infra score: {infraScore !== null ? `${infraScore.toFixed(1)}/100` : 'Data not available'}
-            </div>
-          </div>
+            </motion.div>
+          </motion.div>
 
-          <div className="rounded-xl border border-slate-900/10 dark:border-white/10 bg-slate-50/70 dark:bg-slate-900/55 p-3">
-            <div className="text-[11px] font-medium text-slate-600 dark:text-slate-400">
+          <motion.div
+            layout
+            layoutId={aiSlots[2]}
+            transition={METRIC_CARD_LAYOUT_TRANSITION}
+            style={{ borderRadius: 12 }}
+            data-metric-layout-card="true"
+            className="rounded-xl border border-slate-900/10 dark:border-white/10 bg-slate-50/70 dark:bg-slate-900/55 p-3"
+          >
+            <motion.div layout="position" className="text-[11px] font-medium text-slate-600 dark:text-slate-400">
               Active Usage Growth (YoY)
-            </div>
-            <div className="mt-1 flex items-baseline gap-1.5 font-mono text-lg font-semibold text-emerald-700 dark:text-emerald-300 tabular-nums">
+            </motion.div>
+            <motion.div layout="position" className="mt-1 flex items-baseline gap-1.5 font-mono text-lg font-semibold text-emerald-700 dark:text-emerald-300 tabular-nums">
               {yoyPct !== null ? `+${yoyPct.toFixed(1)}%` : 'N/A'}
               {momPct !== null && (
                 <span className="text-[11px] font-normal text-slate-500 dark:text-slate-400">
                   (+{momPct.toFixed(1)}% MoM)
                 </span>
               )}
-            </div>
-            <div className="mt-0.5 text-[10.5px] text-slate-500 dark:text-slate-400">
+            </motion.div>
+            <motion.div layout="position" className="mt-0.5 text-[10.5px] text-slate-500 dark:text-slate-400">
               Year: {aiIntel?.dataYear || baseline?.year || '2025'}
-            </div>
-          </div>
+            </motion.div>
+          </motion.div>
 
-          <div className="rounded-xl border border-slate-900/10 dark:border-white/10 bg-slate-50/70 dark:bg-slate-900/55 p-3">
-            <div className="text-[11px] font-medium text-slate-600 dark:text-slate-400">
+          <motion.div
+            layout
+            layoutId={aiSlots[3]}
+            transition={METRIC_CARD_LAYOUT_TRANSITION}
+            style={{ borderRadius: 12 }}
+            data-metric-layout-card="true"
+            className="rounded-xl border border-slate-900/10 dark:border-white/10 bg-slate-50/70 dark:bg-slate-900/55 p-3"
+          >
+            <motion.div layout="position" className="text-[11px] font-medium text-slate-600 dark:text-slate-400">
               Top AI Hubs
-            </div>
-            <div className="mt-1 text-xs font-medium text-slate-900 dark:text-slate-100 line-clamp-2">
+            </motion.div>
+            <motion.div layout="position" className="mt-1 text-xs font-medium text-slate-900 dark:text-slate-100 line-clamp-2">
               {aiIntel?.regionalHubs && aiIntel.regionalHubs.length > 0
                 ? aiIntel.regionalHubs.join(' · ')
                 : country.capital || country.subregion}
-            </div>
-            <div className="mt-0.5 text-[10.5px] text-slate-500 dark:text-slate-400">
+            </motion.div>
+            <motion.div layout="position" className="mt-0.5 text-[10.5px] text-slate-500 dark:text-slate-400">
               {country.africaSubregion ?? country.subregion}
-            </div>
-          </div>
-        </div>
+            </motion.div>
+          </motion.div>
+        </motion.div>
+          );
+        })()}
 
         {/* Category Mix Stacked Bar (Consumer / Enterprise / Developer) */}
         <div className="mt-4">

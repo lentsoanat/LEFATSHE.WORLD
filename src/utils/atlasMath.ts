@@ -1,6 +1,6 @@
-import { CHOROPLETH_PALETTE, NO_DATA_FILL } from '../data/africaConstants';
+import { CHOROPLETH_PALETTE, NO_DATA_FILL } from '../data/africaConstants.ts';
+import { getCountryCanonicalSubregion } from '../data/continents.ts';
 import type {
-  AfricaSubregion,
   ChoroplethMetricKey,
   ContinentalLaborBenchmarks,
   CountryMetadata,
@@ -9,7 +9,8 @@ import type {
   IndicatorPoint,
   RegionFocus,
   RegionalSummary,
-} from '../types/atlas';
+  SubregionFilter,
+} from '../types/atlas.ts';
 
 export const DATA_NA_LABEL = 'Data not available';
 
@@ -94,12 +95,20 @@ export function formatMetricValue(
       return formatCompactCurrency(value);
     case 'gdpPerCapita':
       return `$${Math.round(value).toLocaleString('en-US')}`;
+    case 'gdpGrowth':
+      return formatSignedPercent(value, 1);
     case 'population':
       return formatCompactNumber(value);
+    case 'lifeExpectancy':
+      return formatYears(value);
     case 'aiReadiness':
       return `${value.toFixed(1)} / 100`;
+    case 'inflation':
     case 'unemployment':
     case 'youthShare':
+    case 'internetUsers':
+    case 'renewableEnergy':
+    case 'urbanPopulation':
       return formatPercent(value, 1);
   }
 }
@@ -116,12 +125,24 @@ export function getOverviewMetricPoint(
       return metrics.population;
     case 'gdpPerCapita':
       return metrics.gdpPerCapita;
+    case 'gdpGrowth':
+      return metrics.gdpGrowth;
+    case 'inflation':
+      return metrics.inflation ?? null;
     case 'aiReadiness':
       return metrics.aiReadiness ?? null;
     case 'unemployment':
       return metrics.unemployment;
     case 'youthShare':
       return metrics.youthShare;
+    case 'internetUsers':
+      return metrics.internetUsers ?? null;
+    case 'renewableEnergy':
+      return metrics.renewableEnergy ?? null;
+    case 'lifeExpectancy':
+      return metrics.lifeExpectancy ?? null;
+    case 'urbanPopulation':
+      return metrics.urbanPopulation ?? null;
   }
 }
 
@@ -191,13 +212,15 @@ export function getChoroplethColor(
 }
 
 /**
- * Matches a country against the active continent or global scope.
- * Handles REST Countries / world-countries region + Americas subregion split cleanly.
+ * Matches a country against the active continent or global scope,
+ * including canonical subregion filtering across every continent.
  */
 export function matchesRegionFocus(
-  country: Pick<CountryMetadata, 'isSovereignAfrica' | 'africaSubregion' | 'region' | 'subregion'>,
+  country: Pick<CountryMetadata, 'isSovereignAfrica' | 'africaSubregion' | 'region' | 'subregion'> & {
+    cca3?: string;
+  },
   regionFocus: RegionFocus,
-  subregion: AfricaSubregion = 'All'
+  subregion: SubregionFilter = 'All'
 ): boolean {
   if (regionFocus === 'global') return true;
   if (regionFocus === 'africa') {
@@ -209,26 +232,46 @@ export function matchesRegionFocus(
   const reg = (country.region || '').toLowerCase();
   const sub = (country.subregion || '').toLowerCase();
 
+  let inContinent = false;
   switch (regionFocus) {
     case 'europe':
-      return reg === 'europe';
+      inContinent = reg === 'europe';
+      break;
     case 'asia':
-      return reg === 'asia';
+      inContinent = reg === 'asia';
+      break;
     case 'oceania':
-      return reg === 'oceania';
+      inContinent = reg === 'oceania';
+      break;
     case 'south-america':
-      return reg === 'americas' && sub.includes('south america');
+      inContinent = reg === 'americas' && sub.includes('south america');
+      break;
     case 'north-america':
-      return (
+      inContinent =
         reg === 'americas' &&
         (sub.includes('north america') ||
           sub.includes('northern america') ||
           sub.includes('central america') ||
-          sub.includes('caribbean'))
-      );
+          sub.includes('caribbean'));
+      break;
     default:
-      return true;
+      inContinent = true;
   }
+
+  if (!inContinent) return false;
+  if (!subregion || subregion === 'All') return true;
+
+  const canonicalSub = getCountryCanonicalSubregion(
+    {
+      cca3: country.cca3 ?? '',
+      isSovereignAfrica: country.isSovereignAfrica,
+      africaSubregion: country.africaSubregion,
+      region: country.region,
+      subregion: country.subregion,
+    },
+    regionFocus
+  );
+  return canonicalSub === subregion;
 }
 
 export function computeRegionRank(
@@ -269,7 +312,7 @@ export function computeRegionalSummary(
   countries: CountryMetadata[],
   overviewByIso3: Record<string, CountryOverviewMetrics>,
   regionFocus: RegionFocus,
-  subregion: AfricaSubregion
+  subregion: SubregionFilter
 ): RegionalSummary {
   const scoped = countries.filter((c) => matchesRegionFocus(c, regionFocus, subregion));
 
@@ -420,18 +463,20 @@ export function filterCountries(
   countries: CountryMetadata[],
   query: string,
   regionFocus: RegionFocus,
-  subregion: AfricaSubregion
+  subregion: SubregionFilter
 ): CountryMetadata[] {
   const q = query.trim().toLowerCase();
   return countries
     .filter((c) => {
       if (!matchesRegionFocus(c, regionFocus, subregion)) return false;
       if (!q) return true;
+      const canonicalSub = getCountryCanonicalSubregion(c, regionFocus) ?? '';
       return (
         c.name.toLowerCase().includes(q) ||
         c.officialName.toLowerCase().includes(q) ||
         c.capital.toLowerCase().includes(q) ||
         (c.africaSubregion?.toLowerCase().includes(q) ?? false) ||
+        canonicalSub.toLowerCase().includes(q) ||
         c.subregion.toLowerCase().includes(q) ||
         c.cca3.toLowerCase() === q
       );
@@ -455,7 +500,7 @@ export function getTopRankedCountries(
   overviewByIso3: Record<string, CountryOverviewMetrics>,
   metric: ChoroplethMetricKey,
   regionFocus: RegionFocus,
-  subregion: AfricaSubregion,
+  subregion: SubregionFilter,
   limit?: number
 ): RankedCountryEntry[] {
   const entries: Array<{ country: CountryMetadata; value: number; year: number }> = [];
@@ -776,7 +821,7 @@ export function d3RotationToGlobeEuler(
 export function pickNextDiscoveryCountry(
   countries: CountryMetadata[],
   regionFocus: RegionFocus,
-  subregion: AfricaSubregion,
+  subregion: SubregionFilter,
   excludeIso3: string | null,
   randomUnit = Math.random()
 ): CountryMetadata | null {

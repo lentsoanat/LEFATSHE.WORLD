@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AnimatePresence, MotionConfig, motion } from 'motion/react';
 import type { FeatureCollection, Geometry } from 'geojson';
+import { Eye } from 'lucide-react';
+import { AnimatePresence, MotionConfig, motion } from 'motion/react';
 import { CHOROPLETH_METRICS } from './data/africaConstants';
-import { popoverZoomVariants } from './utils/motionPresets';
 import {
   clearLiveDataCache,
   fetchCountriesMetadata,
@@ -23,7 +23,6 @@ import {
   type WorldFeatureProperties,
 } from './services/dataService';
 import type {
-  AfricaSubregion,
   AtlasBookmark,
   ChoroplethMetricKey,
   CountryAiIntelligence,
@@ -40,6 +39,7 @@ import type {
   CountryTrendsSentiment,
   DrawerTab,
   EncyclopediaSourceId,
+  FlowCorridor,
   GlobalWeatherDisruptionsPayload,
   IndustrySectorId,
   MapParticleLayers,
@@ -48,11 +48,13 @@ import type {
   ProjectionMode,
   RegionFocus,
   SectorWorkforceProfile,
+  SubregionFilter,
   TimeHorizon,
   UniversalSearchSuggestion,
   ViewVisibilityConfig,
   VisualTheme,
   WeatherDisruptionEvent,
+  YouTubeNewsContext,
 } from './types/atlas';
 import {
   computeChoroplethScale,
@@ -80,6 +82,7 @@ import {
 import { AtlasMap, type AtlasMapHandle } from './components/AtlasMap';
 import { TopBar } from './components/TopBar';
 import { MapControlsHud } from './components/MapControlsHud';
+import { MapLegend } from './components/MapLegend';
 import { TradeChannelInspector } from './components/TradeChannelInspector';
 import { ContinentalSummaryBar } from './components/ContinentalSummaryBar';
 import { CountryDrawer } from './components/CountryDrawer';
@@ -89,13 +92,20 @@ import { WeatherDisruptionsPanel } from './components/WeatherDisruptionsPanel';
 import { InAppResearchWindow } from './components/InAppResearchWindow';
 import { MetricFlowPopup } from './components/MetricFlowPopup';
 import { CountryLiveFeedBar } from './components/CountryLiveFeedBar';
+import {
+  YouTubeMiniPlayer,
+  type YouTubePlayerDisplayMode,
+} from './components/YouTubeMiniPlayer';
+import { getRegionLabel } from './data/continents';
+import { getActiveCorridors } from './utils/corridorAnalytics';
 import { buildMergedCountryLiveFeed } from './utils/officialSources';
 import { findNearbyDisruptions } from './utils/weatherDisruptions';
+import { popoverZoomVariants } from './utils/motionPresets';
+import { resolveCountrySelectionPresentation } from './utils/drawerMetricLayout';
 
 const THEME_STORAGE_KEY = 'terrapulse_visual_theme_v1';
 const REDUCED_TRANSPARENCY_KEY = 'terrapulse_reduced_transparency_v1';
-const AUTO_FLOW_POPUP_KEY = 'lefatshe_auto_flow_popup_v1';
-const VIEW_VISIBILITY_KEY = 'lefatshe_view_visibility_v1';
+const VIEW_VISIBILITY_KEY = 'lefatshe_view_visibility_v2';
 const THEME_CYCLE: VisualTheme[] = ['dark', 'light', 'photoreal'];
 
 const DEFAULT_VIEW_VISIBILITY: ViewVisibilityConfig = {
@@ -109,9 +119,9 @@ const DEFAULT_VIEW_VISIBILITY: ViewVisibilityConfig = {
   layersPanel: true,
   rightControls: true,
   bottomDock: true,
-  countryLiveFeed: true,
+  countryLiveFeed: false,
   tradeInspector: true,
-  mapHints: true,
+  mapHints: false,
 };
 
 function readInitialTheme(): VisualTheme {
@@ -131,16 +141,6 @@ function readInitialReducedTransparency(): boolean {
     return localStorage.getItem(REDUCED_TRANSPARENCY_KEY) === 'true';
   } catch {
     return false;
-  }
-}
-
-function readInitialAutoFlowPopup(): boolean {
-  try {
-    const saved = localStorage.getItem(AUTO_FLOW_POPUP_KEY);
-    if (saved === 'false') return false;
-    return true;
-  } catch {
-    return true;
   }
 }
 
@@ -241,11 +241,12 @@ export default function App() {
   );
   const [photorealOverlayOpacity, setPhotorealOverlayOpacity] = useState(0.28);
   const [globeAutoSpin, setGlobeAutoSpin] = useState(false);
+  const [cinematicFlyover, setCinematicFlyover] = useState(false);
 
   const [regionFocus, setRegionFocus] = useState<RegionFocus>(
     initialDeepLink.region ?? 'africa'
   );
-  const [subregion, setSubregion] = useState<AfricaSubregion>('All');
+  const [subregion, setSubregion] = useState<SubregionFilter>('All');
   const [projectionMode, setProjectionMode] = useState<ProjectionMode>(
     initialDeepLink.projection ?? '2d'
   );
@@ -260,10 +261,12 @@ export default function App() {
   });
   const [selectedCorridorId, setSelectedCorridorId] = useState<string | null>(null);
 
-  // Unified View Visibility, Shoreward Topo Waves, 24–48h Ocean Turmoil & Weather Disruptions state
+  // Unified View Visibility, Focus Mode, Map Legend, Topo Waves & Weather Disruptions state
   const [viewVisibility, setViewVisibility] = useState<ViewVisibilityConfig>(
     readInitialViewVisibility
   );
+  const [focusMode, setFocusMode] = useState(false);
+  const [legendVisible, setLegendVisible] = useState(true);
   const showOceanWaves = viewVisibility.oceanContours;
   const showWeatherDisruptions = viewVisibility.hazards;
 
@@ -296,7 +299,6 @@ export default function App() {
 
   const [selectedIso3, setSelectedIso3] = useState<string | null>(null);
   const [drawerOpen, setDrawerOpen] = useState(false);
-  const [autoFlowPopup, setAutoFlowPopup] = useState<boolean>(readInitialAutoFlowPopup);
   const [flowPopup, setFlowPopup] = useState<{
     open: boolean;
     metric: ChoroplethMetricKey;
@@ -316,6 +318,11 @@ export default function App() {
   >([null, null, null]);
   const [compareOpen, setCompareOpen] = useState(false);
   const [sourcesOpen, setSourcesOpen] = useState(false);
+
+  // Draggable, minimizable, fullscreenable YouTube area news & local channels mini player
+  const [youtubeOpen, setYoutubeOpen] = useState(false);
+  const [youtubeMode, setYoutubeMode] = useState<YouTubePlayerDisplayMode>('floating');
+  const [youtubeContext, setYoutubeContext] = useState<YouTubeNewsContext | null>(null);
 
   const [isInitialLoading, setIsInitialLoading] = useState(true);
   const [isRefreshing, setIsRefreshing] = useState(false);
@@ -349,14 +356,6 @@ export default function App() {
       // Ignore storage write errors
     }
   }, [reducedTransparency]);
-
-  useEffect(() => {
-    try {
-      localStorage.setItem(AUTO_FLOW_POPUP_KEY, autoFlowPopup ? 'true' : 'false');
-    } catch {
-      // Ignore storage write errors
-    }
-  }, [autoFlowPopup]);
 
   useEffect(() => {
     try {
@@ -462,7 +461,7 @@ export default function App() {
     };
   }, [loadBaseData, loadWeatherDisruptions, loadOceanTurmoil, initialDeepLink.region]);
 
-  // Global keyboard shortcuts: G (2D/3D projection), T (Cycle Dark / Light / Photorealism)
+  // Global keyboard shortcuts: G (2D/3D projection), T (Cycle Dark / Light / Photorealism), C (Cinematic Fly-Over)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.metaKey || e.ctrlKey || e.altKey) return;
@@ -478,31 +477,36 @@ export default function App() {
           const idx = THEME_CYCLE.indexOf(prev);
           return THEME_CYCLE[(idx + 1) % THEME_CYCLE.length];
         });
+      } else if (e.key === 'c' || e.key === 'C') {
+        setCinematicFlyover((prev) => {
+          const next = !prev;
+          if (next) setGlobeAutoSpin(false);
+          return next;
+        });
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, []);
 
-  // Switch between any of the 6 continents or Global View, ensuring full world metadata is loaded
+  // Switch between any of the 6 continents or Global View, resetting subregion and ensuring global metadata is loaded
   const handleChangeRegion = useCallback(
     async (nextRegion: RegionFocus) => {
       setRegionFocus(nextRegion);
-      if (nextRegion !== 'africa') {
-        setSubregion('All');
-        if (!hasLoadedGlobalMeta) {
-          setIsRefreshing(true);
-          try {
-            const res = await fetchCountriesMetadata('all', false);
-            setCountries(res.countries);
-            setHasLoadedGlobalMeta(true);
-          } catch (err) {
-            setLoadError(
-              err instanceof Error ? err.message : 'Failed to load global country metadata.'
-            );
-          } finally {
-            setIsRefreshing(false);
-          }
+      setSubregion('All');
+      setFlowPopup((prev) => (prev.open ? { ...prev, open: false } : prev));
+      if (nextRegion !== 'africa' && !hasLoadedGlobalMeta) {
+        setIsRefreshing(true);
+        try {
+          const res = await fetchCountriesMetadata('all', false);
+          setCountries(res.countries);
+          setHasLoadedGlobalMeta(true);
+        } catch (err) {
+          setLoadError(
+            err instanceof Error ? err.message : 'Failed to load global country metadata.'
+          );
+        } finally {
+          setIsRefreshing(false);
         }
       }
     },
@@ -517,34 +521,10 @@ export default function App() {
     setViewVisibility((prev) => ({ ...prev, [key]: !prev[key] }));
   }, []);
 
-  const handleSetAllVisibility = useCallback((visible: boolean) => {
-    setViewVisibility({
-      oceanContours: visible,
-      hazards: visible,
-      heatmap: visible,
-      countryBorders: visible,
-      graticule: visible,
-      smallNationPins: visible,
-      atmosphereClouds: visible,
-      layersPanel: visible,
-      rightControls: visible,
-      bottomDock: visible,
-      countryLiveFeed: visible,
-      tradeInspector: visible,
-      mapHints: visible,
-    });
-  }, []);
-
-  const handleCleanMapView = useCallback(() => {
-    setViewVisibility((prev) => ({
-      ...prev,
-      layersPanel: false,
-      rightControls: false,
-      bottomDock: false,
-      countryLiveFeed: false,
-      tradeInspector: false,
-      mapHints: false,
-    }));
+  const handleResetDefaultLayout = useCallback(() => {
+    setViewVisibility({ ...DEFAULT_VIEW_VISIBILITY });
+    setLegendVisible(true);
+    setFocusMode(false);
     setWeatherPanelOpen(false);
   }, []);
 
@@ -793,25 +773,132 @@ export default function App() {
     [liveFeedByIso3, loadingLiveFeedIso3]
   );
 
+  const buildCountryYouTubeContext = useCallback((country: CountryMetadata): YouTubeNewsContext => {
+    const upper = country.cca3.toUpperCase();
+    const sub = country.africaSubregion ?? country.subregion;
+    return {
+      id: `country:${upper}`,
+      areaName: country.name,
+      subtitle: `${country.capital} · ${sub}`,
+      kind: 'country',
+      iso3: upper,
+      region: sub,
+    };
+  }, []);
+
+  const openYouTubeForContext = useCallback(
+    (ctx: YouTubeNewsContext, preferredMode: YouTubePlayerDisplayMode = 'floating') => {
+      setYoutubeContext(ctx);
+      setYoutubeMode(preferredMode);
+      setYoutubeOpen(true);
+    },
+    []
+  );
+
+  const openYouTubeForCorridor = useCallback(
+    (corridor: FlowCorridor, preferredMode: YouTubePlayerDisplayMode = 'floating') => {
+      const hubsPreview = corridor.keyHubs.slice(0, 3).join(' ');
+      openYouTubeForContext(
+        {
+          id: `corridor:${corridor.id}`,
+          areaName: corridor.name,
+          subtitle: corridor.subtitle,
+          kind: 'corridor',
+          region: corridor.keyHubs[0],
+          queryOverride: `${corridor.name} ${hubsPreview} trade news`,
+        },
+        preferredMode
+      );
+    },
+    [openYouTubeForContext]
+  );
+
+  const openYouTubeForDisruption = useCallback(
+    (event: WeatherDisruptionEvent, preferredMode: YouTubePlayerDisplayMode = 'floating') => {
+      const areaLabel = event.countryHint?.trim() || event.title;
+      openYouTubeForContext(
+        {
+          id: `disruption:${event.id}`,
+          areaName: areaLabel,
+          subtitle: event.title,
+          kind: 'disruption',
+          region: event.countryHint ?? undefined,
+          queryOverride: `${event.title} ${event.category} news update`,
+        },
+        preferredMode
+      );
+    },
+    [openYouTubeForContext]
+  );
+
+  const openYouTubeForTurmoil = useCallback(
+    (event: OceanTurmoilEvent, preferredMode: YouTubePlayerDisplayMode = 'floating') => {
+      openYouTubeForContext(
+        {
+          id: `turmoil:${event.id}`,
+          areaName: event.region || event.title,
+          subtitle: event.headline,
+          kind: 'turmoil',
+          region: event.region,
+          queryOverride: `${event.region} ${event.title} ocean storm news`,
+        },
+        preferredMode
+      );
+    },
+    [openYouTubeForContext]
+  );
+
+  const allCorridorsById = useMemo(() => {
+    const all = getActiveCorridors({
+      shippingLanes: true,
+      airRoutes: true,
+      railCorridors: true,
+      internetCables: true,
+    });
+    const map: Record<string, FlowCorridor> = {};
+    for (const c of all) map[c.id] = c;
+    return map;
+  }, []);
+
+  const handleSelectCorridor = useCallback(
+    (corridorId: string | null) => {
+      setSelectedCorridorId(corridorId);
+      if (corridorId && allCorridorsById[corridorId]) {
+        const corridor = allCorridorsById[corridorId];
+        setYoutubeContext({
+          id: `corridor:${corridor.id}`,
+          areaName: corridor.name,
+          subtitle: corridor.subtitle,
+          kind: 'corridor',
+          region: corridor.keyHubs[0],
+          queryOverride: `${corridor.name} ${corridor.keyHubs.slice(0, 2).join(' ')} trade news`,
+        });
+      }
+    },
+    [allCorridorsById]
+  );
+
   const openCountryWithTarget = useCallback(
     (
       country: CountryMetadata,
       targetTab: DrawerTab,
-      targetSector?: IndustrySectorId,
-      presentation: 'drawer' | 'flow' = 'drawer'
+      targetSector?: IndustrySectorId
     ) => {
       const upper = country.cca3.toUpperCase();
+      const presentation = resolveCountrySelectionPresentation();
       setSelectedIso3(country.cca3);
       setActiveDrawerTab(targetTab);
       if (targetSector) {
         setActiveSectorId(targetSector);
       }
-      if (presentation === 'flow') {
-        setDrawerOpen(false);
-        setFlowPopup({ open: true, metric: activeMetric });
-      } else {
+      const nextYtCtx = buildCountryYouTubeContext(country);
+      setYoutubeContext(nextYtCtx);
+      setYoutubeOpen(true);
+      if (presentation === 'drawer') {
         setFlowPopup((prev) => ({ ...prev, open: false }));
         setDrawerOpen(true);
+        // Side-by-side experience: floating YouTube news player on the left alongside CountryDrawer on the right
+        setYoutubeMode((prev) => (prev === 'fullscreen' ? 'fullscreen' : 'floating'));
       }
       if (!matchesRegionFocus(country, regionFocus, 'All')) {
         void handleChangeRegion('global');
@@ -842,9 +929,9 @@ export default function App() {
       }
     },
     [
-      activeMetric,
       regionFocus,
       trendsHorizon,
+      buildCountryYouTubeContext,
       handleChangeRegion,
       ensureCountryIndicators,
       ensureCountryDossier,
@@ -865,66 +952,66 @@ export default function App() {
 
   const handleOpenMetricFlow = useCallback((metric: ChoroplethMetricKey) => {
     setFlowPopup({ open: true, metric });
+    setYoutubeMode((prev) => (prev === 'floating' ? 'minimized' : prev));
   }, []);
 
-  const handleLocateDisruption = useCallback((event: WeatherDisruptionEvent) => {
-    const [lon, lat] = event.coordinates;
-    setSelectedDisruptionId(event.id);
-    setSelectedTurmoilId(null);
-    setViewVisibility((prev) => (prev.hazards ? prev : { ...prev, hazards: true }));
-    setFocusCoords((prev) => ({
-      lon,
-      lat,
-      label: event.title,
-      seq: (prev?.seq ?? 0) + 1,
-    }));
-  }, []);
+  const handleLocateDisruption = useCallback(
+    (event: WeatherDisruptionEvent) => {
+      const [lon, lat] = event.coordinates;
+      setSelectedDisruptionId(event.id);
+      setSelectedTurmoilId(null);
+      setViewVisibility((prev) => (prev.hazards ? prev : { ...prev, hazards: true }));
+      setFocusCoords((prev) => ({
+        lon,
+        lat,
+        label: event.title,
+        seq: (prev?.seq ?? 0) + 1,
+      }));
+      openYouTubeForDisruption(event, 'floating');
+    },
+    [openYouTubeForDisruption]
+  );
 
-  const handleLocateTurmoil = useCallback((event: OceanTurmoilEvent) => {
-    const [lon, lat] = event.coordinates;
-    setSelectedTurmoilId(event.id);
-    setSelectedDisruptionId(null);
-    setViewVisibility((prev) => (prev.oceanContours ? prev : { ...prev, oceanContours: true }));
-    setFocusCoords((prev) => ({
-      lon,
-      lat,
-      label: event.title,
-      seq: (prev?.seq ?? 0) + 1,
-    }));
-  }, []);
+  const handleLocateTurmoil = useCallback(
+    (event: OceanTurmoilEvent) => {
+      const [lon, lat] = event.coordinates;
+      setSelectedTurmoilId(event.id);
+      setSelectedDisruptionId(null);
+      setViewVisibility((prev) => (prev.oceanContours ? prev : { ...prev, oceanContours: true }));
+      setFocusCoords((prev) => ({
+        lon,
+        lat,
+        label: event.title,
+        seq: (prev?.seq ?? 0) + 1,
+      }));
+      openYouTubeForTurmoil(event, 'floating');
+    },
+    [openYouTubeForTurmoil]
+  );
 
   const handleSelectCountry = useCallback(
     (country: CountryMetadata) => {
-      openCountryWithTarget(
-        country,
-        'overview',
-        'all',
-        autoFlowPopup ? 'flow' : 'drawer'
-      );
+      openCountryWithTarget(country, 'overview', 'all');
     },
-    [openCountryWithTarget, autoFlowPopup]
+    [openCountryWithTarget]
   );
 
   const handleSelectCountryInDrawer = useCallback(
     (country: CountryMetadata) => {
-      openCountryWithTarget(country, 'overview', 'all', 'drawer');
+      openCountryWithTarget(country, 'overview', 'all');
     },
     [openCountryWithTarget]
   );
 
   const handleSelectUniversalSuggestion = useCallback(
     (suggestion: UniversalSearchSuggestion) => {
-      const hasDeepTarget =
-        (suggestion.targetTab && suggestion.targetTab !== 'overview') ||
-        Boolean(suggestion.targetSector && suggestion.targetSector !== 'all');
       openCountryWithTarget(
         suggestion.country,
         suggestion.targetTab ?? 'overview',
-        suggestion.targetSector ?? 'all',
-        hasDeepTarget || !autoFlowPopup ? 'drawer' : 'flow'
+        suggestion.targetSector ?? 'all'
       );
     },
-    [openCountryWithTarget, autoFlowPopup]
+    [openCountryWithTarget]
   );
 
   // Hydrate deep-linked country once country metadata arrives
@@ -1022,8 +1109,7 @@ export default function App() {
       openCountryWithTarget(
         selectedCountry,
         item.targetTab,
-        item.targetSectorId ?? 'all',
-        'drawer'
+        item.targetSectorId ?? 'all'
       );
     },
     [selectedCountry, openCountryWithTarget]
@@ -1082,9 +1168,9 @@ export default function App() {
     particleLayers,
   ]);
 
-  // Press R outside inputs to fly smoothly to a random nation in scope
+  // Global shortcuts: R for random nation, H to toggle Focus Mode (Hide UI), Esc to exit Focus Mode
   useEffect(() => {
-    const onRandomKey = (e: KeyboardEvent) => {
+    const onShortcutKey = (e: KeyboardEvent) => {
       if (e.metaKey || e.ctrlKey || e.altKey) return;
       const target = e.target as HTMLElement | null;
       const tag = target?.tagName?.toLowerCase();
@@ -1093,11 +1179,40 @@ export default function App() {
       }
       if (e.key === 'r' || e.key === 'R') {
         handleExploreRandom();
+      } else if (e.key === 'h' || e.key === 'H') {
+        setFocusMode((v) => !v);
+      } else if ((e.key === '+' || e.key === '=') && !drawerOpen && !flowPopup.open && !compareOpen && !sourcesOpen) {
+        e.preventDefault();
+        setZoomCommand((c) => ({ seq: c.seq + 1, type: 'in' }));
+      } else if (e.key === '-' && !drawerOpen && !flowPopup.open && !compareOpen && !sourcesOpen) {
+        e.preventDefault();
+        setZoomCommand((c) => ({ seq: c.seq + 1, type: 'out' }));
+      } else if (e.key === '0' && !drawerOpen && !flowPopup.open && !compareOpen && !sourcesOpen) {
+        e.preventDefault();
+        setZoomCommand((c) => ({ seq: c.seq + 1, type: 'reset' }));
+      } else if (
+        e.key === 'Escape' &&
+        focusMode &&
+        !drawerOpen &&
+        !flowPopup.open &&
+        !compareOpen &&
+        !sourcesOpen &&
+        !researchWindow.open
+      ) {
+        setFocusMode(false);
       }
     };
-    window.addEventListener('keydown', onRandomKey);
-    return () => window.removeEventListener('keydown', onRandomKey);
-  }, [handleExploreRandom]);
+    window.addEventListener('keydown', onShortcutKey);
+    return () => window.removeEventListener('keydown', onShortcutKey);
+  }, [
+    handleExploreRandom,
+    focusMode,
+    drawerOpen,
+    flowPopup.open,
+    compareOpen,
+    sourcesOpen,
+    researchWindow.open,
+  ]);
 
   // Manual Refresh Live Data
   const handleRefreshLive = useCallback(async () => {
@@ -1317,8 +1432,7 @@ export default function App() {
       openCountryWithTarget(
         rankedCountries[nextIdx].country,
         activeDrawerTab,
-        activeSectorId,
-        drawerOpen ? 'drawer' : 'flow'
+        activeSectorId
       );
     },
     [
@@ -1327,7 +1441,6 @@ export default function App() {
       openCountryWithTarget,
       activeDrawerTab,
       activeSectorId,
-      drawerOpen,
     ]
   );
 
@@ -1498,6 +1611,7 @@ export default function App() {
       setViewVisibility({ ...bookmark.layers.viewVisibility });
 
       setGlobeAutoSpin(bookmark.camera.globeAutoSpin);
+      setCinematicFlyover(false);
       void handleChangeRegion(bookmark.camera.regionFocus);
       setSubregion(bookmark.camera.subregion);
       setProjectionMode(bookmark.camera.projectionMode);
@@ -1565,235 +1679,309 @@ export default function App() {
 
   return (
     <MotionConfig reducedMotion="user">
-    <div
-      data-projection={projectionMode}
-      className="relative h-screen w-screen overflow-hidden bg-[#DBE7F4] dark:bg-[#070B14] text-slate-900 dark:text-slate-100"
-    >
-      {/* Top Floating Liquid Glass Navigation, View Visibility Menu, Theme Switcher & Universal Search */}
-      <TopBar
-        regionFocus={regionFocus}
-        subregion={subregion}
-        visualTheme={visualTheme}
-        reducedTransparency={reducedTransparency}
-        viewVisibility={viewVisibility}
-        particleLayers={particleLayers}
-        weatherPanelOpen={weatherPanelOpen}
-        autoFlowPopup={autoFlowPopup}
-        oceanTurmoilCount={oceanTurmoilPayload?.events.length ?? 0}
-        weatherDisruptionsCount={weatherDisruptionsPayload?.events.length ?? 0}
-        countries={countries}
-        overviewByIso3={overviewByIso3}
-        compareCount={activeCompareIso3s.length}
-        lastUpdatedTs={lastUpdatedTs}
-        isRefreshing={isRefreshing}
-        onChangeRegion={(r) => void handleChangeRegion(r)}
-        onChangeVisualTheme={setVisualTheme}
-        onToggleReducedTransparency={() => setReducedTransparency((v) => !v)}
-        onToggleViewVisibility={handleToggleViewVisibility}
-        onToggleParticleLayer={handleToggleParticleLayer}
-        onToggleWeatherPanel={() => setWeatherPanelOpen((v) => !v)}
-        onToggleAutoFlowPopup={() => setAutoFlowPopup((v) => !v)}
-        onSetAllVisibility={handleSetAllVisibility}
-        onCleanMapView={handleCleanMapView}
-        onSelectCountry={handleSelectCountry}
-        onSelectSuggestion={handleSelectUniversalSuggestion}
-        onOpenCompare={() => setCompareOpen(true)}
-        onRefreshLive={() => void handleRefreshLive()}
-        onOpenSources={() => setSourcesOpen(true)}
-      />
+      <div
+        data-projection={projectionMode}
+        className="relative h-screen w-screen overflow-hidden bg-[#DBE7F4] dark:bg-[#070B14] text-slate-900 dark:text-slate-100"
+      >
+        {/* Top Floating Liquid Glass Navigation, Unified Region Switcher, Focus Mode & Display Settings */}
+        <AnimatePresence>
+          {!focusMode && (
+            <TopBar
+              key="atlas-topbar"
+              regionFocus={regionFocus}
+              subregion={subregion}
+              visualTheme={visualTheme}
+              reducedTransparency={reducedTransparency}
+              viewVisibility={viewVisibility}
+              weatherPanelOpen={weatherPanelOpen}
+              focusMode={focusMode}
+              legendVisible={legendVisible}
+              countries={countries}
+              overviewByIso3={overviewByIso3}
+              compareCount={activeCompareIso3s.length}
+              lastUpdatedTs={lastUpdatedTs}
+              isRefreshing={isRefreshing}
+              onChangeRegion={(r) => void handleChangeRegion(r)}
+              onChangeVisualTheme={setVisualTheme}
+              onToggleReducedTransparency={() => setReducedTransparency((v) => !v)}
+              onToggleViewVisibility={handleToggleViewVisibility}
+              onToggleWeatherPanel={() => setWeatherPanelOpen((v) => !v)}
+              onToggleFocusMode={() => setFocusMode((v) => !v)}
+              onToggleLegendVisible={() => setLegendVisible((v) => !v)}
+              onResetDefaultLayout={handleResetDefaultLayout}
+              onSelectCountry={handleSelectCountry}
+              onSelectSuggestion={handleSelectUniversalSuggestion}
+              onOpenCompare={() => setCompareOpen(true)}
+              onRefreshLive={() => void handleRefreshLive()}
+              onOpenSources={() => setSourcesOpen(true)}
+            />
+          )}
+        </AnimatePresence>
 
-      {/* Non-blocking Live API Error Banner */}
-      <AnimatePresence>
+        {/* Whisper-quiet Show Controls Pill in Focus Mode */}
+        <AnimatePresence>
+          {focusMode && (
+            <motion.button
+              key="exit-focus-mode-pill"
+              variants={popoverZoomVariants}
+              initial="hidden"
+              animate="visible"
+              exit="exit"
+              type="button"
+              data-testid="exit-focus-mode"
+              onClick={() => setFocusMode(false)}
+              title="Restore map controls (Press H or Esc)"
+              className="fixed right-4 top-4 z-40 glass-interactive flex items-center gap-2 rounded-full liquid-glass modal-luminous-shell px-4 py-2 text-xs font-semibold text-slate-900 dark:text-white hover:border-cyan-500/45"
+            >
+              <Eye className="h-3.5 w-3.5 text-cyan-600 dark:text-cyan-400" aria-hidden="true" />
+              <span>Show Controls</span>
+            </motion.button>
+          )}
+        </AnimatePresence>
+
+        {/* Non-blocking Live API Error Banner */}
         {loadError && (
           <div
-            key="load-error-wrap"
-            className="pointer-events-none fixed inset-x-0 top-[4.5rem] z-30 flex justify-center px-3"
+            role="alert"
+            className="fixed left-1/2 top-[4.5rem] z-30 -translate-x-1/2 rounded-xl border border-amber-500/40 bg-amber-50/95 dark:bg-amber-950/90 px-4 py-2 text-xs text-amber-900 dark:text-amber-100 shadow-lg backdrop-blur-md"
           >
-            <motion.div
-              role="alert"
-              variants={popoverZoomVariants}
-              initial="initial"
-              animate="animate"
-              exit="exit"
-              className="pointer-events-auto rounded-xl border border-amber-500/45 bg-amber-50/95 dark:bg-amber-950/92 px-4 py-2 text-xs text-amber-900 dark:text-amber-100 shadow-lg backdrop-blur-md glow-amber"
+            <span>{loadError}</span>
+            <button
+              type="button"
+              onClick={() => void handleRefreshLive()}
+              className="ml-3 font-semibold underline hover:text-amber-950 dark:hover:text-white"
             >
-              <span>{loadError}</span>
-              <button
-                type="button"
-                onClick={() => void handleRefreshLive()}
-                className="ml-3 font-semibold underline hover:text-amber-950 dark:hover:text-white"
-              >
-                Retry
-              </button>
-            </motion.div>
+              Retry
+            </button>
           </div>
         )}
-      </AnimatePresence>
 
-      {/* Full-Viewport Interactive Cartographic Canvas with Shoreward Topo Waves, 24-48h Ocean Turmoil & Particle Flows */}
-      <main className="h-full w-full">
-        <AtlasMap
-          ref={atlasMapRef}
-          features={worldFeatures}
-          countriesByCcn3={countriesByCcn3}
-          countriesByIso3={countriesByIso3}
-          overviewByIso3={overviewByIso3}
-          regionFocus={regionFocus}
-          subregion={subregion}
-          projectionMode={projectionMode}
-          visualTheme={visualTheme}
-          photorealOverlayOpacity={photorealOverlayOpacity}
-          globeAutoSpin={globeAutoSpin}
-          particleLayers={particleLayers}
-          showOceanWaves={showOceanWaves}
-          showWeatherDisruptions={showWeatherDisruptions}
-          weatherDisruptions={weatherDisruptionsPayload?.events ?? []}
-          oceanTurmoil={oceanTurmoilPayload?.events ?? []}
-          viewVisibility={viewVisibility}
-          selectedDisruptionId={selectedDisruptionId}
-          focusCoords={focusCoords}
-          selectedCorridorId={selectedCorridorId}
-          activeMetric={activeMetric}
-          choroplethScale={choroplethScale}
-          selectedIso3={selectedIso3}
-          compareIso3s={activeCompareIso3s}
-          zoomCommand={zoomCommand}
-          onStopAutoSpin={() => setGlobeAutoSpin(false)}
-          onSelectCountry={handleSelectCountry}
-          onSelectCorridor={setSelectedCorridorId}
-          onSelectDisruption={(ev) => {
-            handleLocateDisruption(ev);
-            setWeatherPanelOpen(true);
-          }}
-        />
-      </main>
-
-      {/* Left Layers/Particles/Weather/Subregion/Leaders & Right Projection/Flows/Zoom HUD */}
-      <MapControlsHud
-        regionFocus={regionFocus}
-        subregion={subregion}
-        visualTheme={visualTheme}
-        photorealOverlayOpacity={photorealOverlayOpacity}
-        globeAutoSpin={globeAutoSpin}
-        particleLayers={particleLayers}
-        viewVisibility={viewVisibility}
-        showOceanWaves={showOceanWaves}
-        showWeatherDisruptions={showWeatherDisruptions}
-        oceanTurmoilCount={oceanTurmoilPayload?.events.length ?? 0}
-        weatherDisruptionsCount={weatherDisruptionsPayload?.events.length ?? 0}
-        weatherPanelOpen={weatherPanelOpen}
-        autoFlowPopup={autoFlowPopup}
-        activeMetric={activeMetric}
-        choroplethScale={choroplethScale}
-        projectionMode={projectionMode}
-        topRanked={rankedCountries}
-        selectedIso3={selectedIso3}
-        selectedCountryName={selectedIso3 ? countriesByIso3[selectedIso3]?.name ?? null : null}
-        bookmarks={bookmarks}
-        activeBookmarkId={activeBookmarkId}
-        isCapturingBookmark={isCapturingBookmark}
-        bookmarkNotice={bookmarkNotice}
-        onSaveBookmark={handleSaveBookmark}
-        onRestoreBookmark={handleRestoreBookmark}
-        onRenameBookmark={handleRenameBookmark}
-        onUpdateBookmarkSnapshot={handleUpdateBookmarkSnapshot}
-        onDeleteBookmark={handleDeleteBookmark}
-        onClearAllBookmarks={handleClearAllBookmarks}
-        onChangeMetric={setActiveMetric}
-        onChangeSubregion={setSubregion}
-        onChangeProjection={setProjectionMode}
-        onChangePhotorealOverlayOpacity={setPhotorealOverlayOpacity}
-        onToggleGlobeAutoSpin={() => setGlobeAutoSpin((v) => !v)}
-        onToggleParticleLayer={handleToggleParticleLayer}
-        onToggleViewVisibility={handleToggleViewVisibility}
-        onToggleOceanWaves={() => handleToggleViewVisibility('oceanContours')}
-        onToggleWeatherDisruptions={() => handleToggleViewVisibility('hazards')}
-        onToggleWeatherPanel={() => setWeatherPanelOpen((v) => !v)}
-        onToggleAutoFlowPopup={() => setAutoFlowPopup((v) => !v)}
-        onSelectCountry={handleSelectCountry}
-        onZoomIn={() => setZoomCommand((c) => ({ seq: c.seq + 1, type: 'in' }))}
-        onZoomOut={() => setZoomCommand((c) => ({ seq: c.seq + 1, type: 'out' }))}
-        onResetView={() => setZoomCommand((c) => ({ seq: c.seq + 1, type: 'reset' }))}
-      />
-
-      {/* Live 24-48h Ocean Turmoil & Global Weather Hazards Watch */}
-      <WeatherDisruptionsPanel
-        open={weatherPanelOpen && !drawerOpen && !flowPopup.open}
-        payload={weatherDisruptionsPayload}
-        oceanTurmoil={oceanTurmoilPayload}
-        loading={loadingWeatherDisruptions}
-        loadingTurmoil={loadingOceanTurmoil}
-        selectedDisruptionId={selectedDisruptionId}
-        selectedTurmoilId={selectedTurmoilId}
-        showHazardsOnMap={showWeatherDisruptions}
-        showOceanContoursOnMap={showOceanWaves}
-        onSelectEvent={handleLocateDisruption}
-        onSelectTurmoil={handleLocateTurmoil}
-        onToggleHazardsOnMap={() => handleToggleViewVisibility('hazards')}
-        onToggleOceanContoursOnMap={() => handleToggleViewVisibility('oceanContours')}
-        onRefresh={() => {
-          void loadWeatherDisruptions(true);
-          void loadOceanTurmoil(true);
-        }}
-        onClose={() => setWeatherPanelOpen(false)}
-      />
-
-      {/* Interactive Trade Channel Commodity & Annual Value Inspector */}
-      <TradeChannelInspector
-        particleLayers={particleLayers}
-        selectedCorridorId={selectedCorridorId}
-        hiddenByDrawer={!viewVisibility.tradeInspector || drawerOpen || flowPopup.open}
-        onSelectCorridor={setSelectedCorridorId}
-        onDisableAllFlows={handleDisableAllFlows}
-      />
-
-      {/* Bottom Floating Continental Summary & Discovery Dock */}
-      <AnimatePresence>
-        {viewVisibility.bottomDock && (
-          <ContinentalSummaryBar
-            key="continental-summary-bar"
-            summary={regionalSummary}
+        {/* Full-Viewport Interactive Cartographic Canvas with Smooth Damped Zoom/Inertia */}
+        <main className="h-full w-full">
+          <AtlasMap
+            ref={atlasMapRef}
+            features={worldFeatures}
+            countriesByCcn3={countriesByCcn3}
+            countriesByIso3={countriesByIso3}
+            overviewByIso3={overviewByIso3}
             regionFocus={regionFocus}
             subregion={subregion}
+            projectionMode={projectionMode}
+            visualTheme={visualTheme}
+            photorealOverlayOpacity={photorealOverlayOpacity}
+            globeAutoSpin={globeAutoSpin}
+            cinematicFlyover={cinematicFlyover}
+            particleLayers={particleLayers}
+            showOceanWaves={showOceanWaves}
+            showWeatherDisruptions={showWeatherDisruptions}
+            weatherDisruptions={weatherDisruptionsPayload?.events ?? []}
+            oceanTurmoil={oceanTurmoilPayload?.events ?? []}
+            viewVisibility={viewVisibility}
+            selectedDisruptionId={selectedDisruptionId}
+            focusCoords={focusCoords}
+            selectedCorridorId={selectedCorridorId}
             activeMetric={activeMetric}
-            activeMetricLabel={activeMetricMeta.shortLabel}
-            topRanked={rankedCountries}
-            isLoading={isInitialLoading}
-            liveFeedVisible={viewVisibility.countryLiveFeed}
+            choroplethScale={choroplethScale}
+            selectedIso3={selectedIso3}
+            compareIso3s={activeCompareIso3s}
+            zoomCommand={zoomCommand}
+            onStopAutoSpin={() => setGlobeAutoSpin(false)}
+            onStopCinematicFlyover={() => setCinematicFlyover(false)}
             onSelectCountry={handleSelectCountry}
-            onSelectFastestGrowing={handleSelectByIso3}
-            onExploreRandom={handleExploreRandom}
+            onSelectCorridor={handleSelectCorridor}
+            onSelectDisruption={(ev) => {
+              handleLocateDisruption(ev);
+              setWeatherPanelOpen(true);
+            }}
           />
-        )}
-      </AnimatePresence>
+        </main>
 
-      {/* Toggleable Bottom Country Live Feed Ticker */}
-      <AnimatePresence>
-        {viewVisibility.countryLiveFeed && (
-          <CountryLiveFeedBar
-            key="country-live-feed-bar"
-            country={selectedCountry}
-            items={mergedCountryLiveFeed}
-            loading={Boolean(
-              selectedIso3 &&
-                (loadingLiveFeedIso3[selectedIso3] || loadingOfficialStatsIso3[selectedIso3])
-            )}
-            onSelectFeedItem={handleSelectLiveFeedItem}
-            onOpenCountryOverview={() => {
-              if (selectedCountry) {
-                openCountryWithTarget(selectedCountry, 'overview', 'all', 'drawer');
+        {/* Left Tuckable 3-Tab Map Studio & Right Spatial Navigation Stack */}
+        {!focusMode && (
+          <MapControlsHud
+            key="atlas-controls-hud"
+              regionFocus={regionFocus}
+              subregion={subregion}
+              visualTheme={visualTheme}
+              photorealOverlayOpacity={photorealOverlayOpacity}
+              globeAutoSpin={globeAutoSpin}
+              cinematicFlyover={cinematicFlyover}
+              particleLayers={particleLayers}
+              viewVisibility={viewVisibility}
+              showOceanWaves={showOceanWaves}
+              showWeatherDisruptions={showWeatherDisruptions}
+              oceanTurmoilCount={oceanTurmoilPayload?.events.length ?? 0}
+              weatherDisruptionsCount={weatherDisruptionsPayload?.events.length ?? 0}
+              weatherPanelOpen={weatherPanelOpen}
+              activeMetric={activeMetric}
+              projectionMode={projectionMode}
+              selectedCountryName={selectedIso3 ? countriesByIso3[selectedIso3]?.name ?? null : null}
+              bookmarks={bookmarks}
+              activeBookmarkId={activeBookmarkId}
+              isCapturingBookmark={isCapturingBookmark}
+              bookmarkNotice={bookmarkNotice}
+              onSaveBookmark={handleSaveBookmark}
+              onRestoreBookmark={handleRestoreBookmark}
+              onRenameBookmark={handleRenameBookmark}
+              onUpdateBookmarkSnapshot={handleUpdateBookmarkSnapshot}
+              onDeleteBookmark={handleDeleteBookmark}
+              onClearAllBookmarks={handleClearAllBookmarks}
+              onChangeMetric={setActiveMetric}
+              onChangeSubregion={setSubregion}
+              onChangeProjection={setProjectionMode}
+              onChangePhotorealOverlayOpacity={setPhotorealOverlayOpacity}
+              onToggleGlobeAutoSpin={() =>
+                setGlobeAutoSpin((v) => {
+                  const next = !v;
+                  if (next) setCinematicFlyover(false);
+                  return next;
+                })
               }
-            }}
-            onRefresh={() => {
-              if (selectedCountry) {
-                void ensureCountryLiveFeed(selectedCountry, true);
-                void ensureCountryOfficialStats(selectedCountry, true);
+              onToggleCinematicFlyover={() =>
+                setCinematicFlyover((v) => {
+                  const next = !v;
+                  if (next) setGlobeAutoSpin(false);
+                  return next;
+                })
               }
-            }}
-            onHideFeed={() => handleToggleViewVisibility('countryLiveFeed')}
+              onToggleParticleLayer={handleToggleParticleLayer}
+              onToggleViewVisibility={handleToggleViewVisibility}
+              onToggleOceanWaves={() => handleToggleViewVisibility('oceanContours')}
+              onToggleWeatherDisruptions={() => handleToggleViewVisibility('hazards')}
+              onToggleWeatherPanel={() => setWeatherPanelOpen((v) => !v)}
+              onZoomIn={() => setZoomCommand((c) => ({ seq: c.seq + 1, type: 'in' }))}
+              onZoomOut={() => setZoomCommand((c) => ({ seq: c.seq + 1, type: 'out' }))}
+              onResetView={() => setZoomCommand((c) => ({ seq: c.seq + 1, type: 'reset' }))}
           />
         )}
-      </AnimatePresence>
+
+        {/* Collapsible Liquid-Glass Map Legend (Choropleth Color Scale & Map Symbols) */}
+        {!focusMode && legendVisible && (
+          <MapLegend
+            key="atlas-map-legend"
+            activeMetric={activeMetric}
+            choroplethScale={choroplethScale}
+            visualTheme={visualTheme}
+            photorealOverlayOpacity={photorealOverlayOpacity}
+            particleLayers={particleLayers}
+            viewVisibility={viewVisibility}
+            oceanTurmoilCount={oceanTurmoilPayload?.events.length ?? 0}
+            weatherDisruptionsCount={weatherDisruptionsPayload?.events.length ?? 0}
+            bottomDockVisible={viewVisibility.bottomDock}
+            liveFeedVisible={viewVisibility.countryLiveFeed}
+            onToggleParticleLayer={handleToggleParticleLayer}
+          />
+        )}
+
+        {/* Live 24-48h Ocean Turmoil & Global Weather Hazards Watch */}
+        <WeatherDisruptionsPanel
+          open={!focusMode && weatherPanelOpen && !drawerOpen && !flowPopup.open}
+          payload={weatherDisruptionsPayload}
+          oceanTurmoil={oceanTurmoilPayload}
+          loading={loadingWeatherDisruptions}
+          loadingTurmoil={loadingOceanTurmoil}
+          selectedDisruptionId={selectedDisruptionId}
+          selectedTurmoilId={selectedTurmoilId}
+          showHazardsOnMap={showWeatherDisruptions}
+          showOceanContoursOnMap={showOceanWaves}
+          onSelectEvent={handleLocateDisruption}
+          onSelectTurmoil={handleLocateTurmoil}
+          onWatchDisruptionNews={(ev) => openYouTubeForDisruption(ev, 'floating')}
+          onWatchTurmoilNews={(ev) => openYouTubeForTurmoil(ev, 'floating')}
+          onToggleHazardsOnMap={() => handleToggleViewVisibility('hazards')}
+          onToggleOceanContoursOnMap={() => handleToggleViewVisibility('oceanContours')}
+          onRefresh={() => {
+            void loadWeatherDisruptions(true);
+            void loadOceanTurmoil(true);
+          }}
+          onClose={() => setWeatherPanelOpen(false)}
+        />
+
+        {/* Interactive Trade Channel Commodity & Annual Value Inspector */}
+        {viewVisibility.tradeInspector && (
+          <TradeChannelInspector
+            particleLayers={particleLayers}
+            selectedCorridorId={selectedCorridorId}
+            hiddenByDrawer={focusMode || drawerOpen || flowPopup.open || weatherPanelOpen}
+            onSelectCorridor={handleSelectCorridor}
+            onWatchCorridorNews={(corridor) => openYouTubeForCorridor(corridor, 'floating')}
+            onDisableAllFlows={handleDisableAllFlows}
+          />
+        )}
+
+        {/* Tuckable Bottom Floating Continental Summary & Discovery Dock */}
+        <AnimatePresence>
+          {!focusMode && viewVisibility.bottomDock && (
+            <ContinentalSummaryBar
+              key="atlas-summary-dock"
+              summary={regionalSummary}
+              regionFocus={regionFocus}
+              subregion={subregion}
+              activeMetric={activeMetric}
+              activeMetricLabel={activeMetricMeta.shortLabel}
+              topRanked={rankedCountries}
+              isLoading={isInitialLoading}
+              liveFeedVisible={viewVisibility.countryLiveFeed}
+              onToggleLiveFeed={() => handleToggleViewVisibility('countryLiveFeed')}
+              youtubePlayerOpen={youtubeOpen}
+              onToggleYouTubePlayer={() => {
+                if (youtubeOpen) {
+                  setYoutubeOpen(false);
+                  return;
+                }
+                if (selectedCountry) {
+                  openYouTubeForContext(buildCountryYouTubeContext(selectedCountry), 'floating');
+                  return;
+                }
+                const scopeName =
+                  regionFocus !== 'global' && subregion !== 'All'
+                    ? subregion
+                    : getRegionLabel(regionFocus);
+                openYouTubeForContext(
+                  {
+                    id: `region:${regionFocus}:${subregion}`,
+                    areaName: scopeName,
+                    subtitle: 'Regional Live Broadcast & News Feed',
+                    kind: 'region',
+                    region: scopeName,
+                  },
+                  'floating'
+                );
+              }}
+              onSelectCountry={handleSelectCountry}
+              onSelectFastestGrowing={handleSelectByIso3}
+              onExploreRandom={handleExploreRandom}
+            />
+          )}
+        </AnimatePresence>
+
+        {/* Toggleable Bottom Country Live Feed Ticker */}
+        <AnimatePresence>
+          {!focusMode && viewVisibility.countryLiveFeed && (
+            <CountryLiveFeedBar
+              key="atlas-live-feed"
+              country={selectedCountry}
+              items={mergedCountryLiveFeed}
+              loading={Boolean(
+                selectedIso3 &&
+                  (loadingLiveFeedIso3[selectedIso3] || loadingOfficialStatsIso3[selectedIso3])
+              )}
+              onSelectFeedItem={handleSelectLiveFeedItem}
+              onOpenCountryOverview={() => {
+                if (selectedCountry) {
+                  openCountryWithTarget(selectedCountry, 'overview', 'all');
+                }
+              }}
+              onRefresh={() => {
+                if (selectedCountry) {
+                  void ensureCountryLiveFeed(selectedCountry, true);
+                  void ensureCountryOfficialStats(selectedCountry, true);
+                }
+              }}
+              onHideFeed={() => handleToggleViewVisibility('countryLiveFeed')}
+            />
+          )}
+        </AnimatePresence>
 
       {/* Responsive Slide-Over Country Deep-Dive Drawer */}
       <CountryDrawer
@@ -1803,6 +1991,7 @@ export default function App() {
         overviewByIso3={overviewByIso3}
         regionFocus={regionFocus}
         visualTheme={visualTheme}
+        activeMetric={activeMetric}
         activeTab={activeDrawerTab}
         onChangeTab={setActiveDrawerTab}
         selectedSector={activeSectorId}
@@ -1849,6 +2038,10 @@ export default function App() {
         onCopyShareLink={handleCopyShareLink}
         onOpenResearchWindow={handleOpenResearchWindow}
         onOpenMetricFlow={handleOpenMetricFlow}
+        youtubePlayerOpen={youtubeOpen && youtubeMode !== 'minimized'}
+        onOpenYouTubeNews={(c) => {
+          openYouTubeForContext(buildCountryYouTubeContext(c), 'floating');
+        }}
         onLocateDisruption={(ev) => {
           setDrawerOpen(false);
           setFlowPopup((prev) => ({ ...prev, open: false }));
@@ -1889,19 +2082,33 @@ export default function App() {
         isLoadingIndicators={Boolean(selectedIso3 && loadingIndicatorsIso3[selectedIso3])}
         aiIntel={selectedIso3 ? aiIntelByIso3[selectedIso3] ?? null : null}
         workforceProfiles={workforceByKey}
-        autoPopupOnClick={autoFlowPopup}
         onChangeMetric={(m) => setFlowPopup((prev) => ({ ...prev, metric: m }))}
-        onToggleAutoPopup={() => setAutoFlowPopup((v) => !v)}
         onOpenDrawerTab={(tab) => {
           setFlowPopup((prev) => ({ ...prev, open: false }));
           setActiveDrawerTab(tab);
           setDrawerOpen(true);
+          if (youtubeOpen && youtubeMode === 'minimized') {
+            setYoutubeMode('floating');
+          }
         }}
         onOpenResearchWindow={(c, src) => {
           setFlowPopup((prev) => ({ ...prev, open: false }));
           handleOpenResearchWindow(c, src);
         }}
+        onOpenYouTubeNews={(c) => {
+          setFlowPopup((prev) => ({ ...prev, open: false }));
+          openYouTubeForContext(buildCountryYouTubeContext(c), 'floating');
+        }}
         onClose={() => setFlowPopup((prev) => ({ ...prev, open: false }))}
+      />
+
+      {/* Draggable, Minimizable, Fullscreenable YouTube Area News & Local Channels Mini Player */}
+      <YouTubeMiniPlayer
+        open={!focusMode && youtubeOpen}
+        mode={youtubeMode}
+        context={youtubeContext}
+        onChangeMode={setYoutubeMode}
+        onClose={() => setYoutubeOpen(false)}
       />
 
       {/* In-App Floating Grokipedia & Wikipedia Historical Deep-Dive Window */}
@@ -1935,9 +2142,9 @@ export default function App() {
         onClose={() => setCompareOpen(false)}
       />
 
-      {/* Data Sources & Methodology Modal */}
-      <SourcesModal isOpen={sourcesOpen} onClose={() => setSourcesOpen(false)} />
-    </div>
+        {/* Data Sources & Methodology Modal */}
+        <SourcesModal isOpen={sourcesOpen} onClose={() => setSourcesOpen(false)} />
+      </div>
     </MotionConfig>
   );
 }

@@ -1,6 +1,5 @@
 import { CONTINENT_BY_ID, isContinentId } from '../data/continents';
 import type {
-  AfricaSubregion,
   AiReadinessBaseline,
   ChoroplethMetricKey,
   CountryMetadata,
@@ -10,6 +9,7 @@ import type {
   ProjectionMode,
   RegionFocus,
   SectorWorkforceProfile,
+  SubregionFilter,
   TimeHorizon,
   UniversalSearchSuggestion,
 } from '../types/atlas';
@@ -127,7 +127,7 @@ export function parseUniversalSearchQuery(
   rawQuery: string,
   countries: CountryMetadata[],
   regionFocus: RegionFocus,
-  subregion: AfricaSubregion
+  subregion: SubregionFilter
 ): UniversalSearchSuggestion[] {
   const q = rawQuery.trim().toLowerCase();
   if (!q) return [];
@@ -318,9 +318,15 @@ const VALID_METRICS = new Set<ChoroplethMetricKey>([
   'gdp',
   'population',
   'gdpPerCapita',
+  'gdpGrowth',
+  'inflation',
   'unemployment',
   'youthShare',
   'aiReadiness',
+  'internetUsers',
+  'renewableEnergy',
+  'lifeExpectancy',
+  'urbanPopulation',
 ]);
 
 /**

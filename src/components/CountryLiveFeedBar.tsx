@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
-import { motion } from 'motion/react';
 import { Pause, Play, Radio, RefreshCw, X } from 'lucide-react';
+import { motion } from 'motion/react';
 import type {
   CountryLiveFeedItem,
   CountryMetadata,
@@ -76,26 +76,17 @@ export function CountryLiveFeedBar({
 
   return (
     <motion.section
+      variants={dockSlideUpVariants}
+      initial="hidden"
+      animate="visible"
+      exit="exit"
       aria-label="Country live intelligence feed"
       data-testid="country-live-feed-bar"
-      variants={dockSlideUpVariants}
-      initial="initial"
-      animate="animate"
-      exit="exit"
-      className="fixed inset-x-0 bottom-0 z-30 flex h-10 items-center border-t border-cyan-500/20 dark:border-cyan-400/18 bg-white/92 dark:bg-[#080E1B]/95 backdrop-blur-md shadow-[0_-6px_26px_-10px_rgba(6,182,212,0.22)]"
+      className="fixed inset-x-0 bottom-0 z-30 flex h-10 items-center border-t border-slate-900/12 dark:border-white/12 bg-white/92 dark:bg-[#080E1B]/95 backdrop-blur-md shadow-[0_-6px_24px_-12px_rgba(15,23,42,0.28)]"
     >
       {/* Left Anchor: Active Country or Prompt */}
       <div className="flex h-full shrink-0 items-center gap-2 border-r border-slate-900/10 dark:border-white/10 px-3 sm:px-4">
-        <span className="relative flex h-4 w-4 shrink-0 items-center justify-center">
-          {country && !paused && (
-            <span
-              aria-hidden="true"
-              className="absolute inset-0 rounded-full bg-cyan-400/35 animate-ping"
-              style={{ animationDuration: '2.4s' }}
-            />
-          )}
-          <Radio className="relative h-3.5 w-3.5 text-cyan-600 dark:text-cyan-400" aria-hidden="true" />
-        </span>
+        <Radio className="h-3.5 w-3.5 shrink-0 text-cyan-600 dark:text-cyan-400" aria-hidden="true" />
         {country ? (
           <button
             type="button"

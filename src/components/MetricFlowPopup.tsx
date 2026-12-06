@@ -1,5 +1,4 @@
 import { useEffect, useMemo, useState } from 'react';
-import { AnimatePresence, motion } from 'motion/react';
 import {
   ArrowRight,
   BarChart3,
@@ -7,10 +6,11 @@ import {
   GitBranch,
   History,
   Layers,
-  SlidersHorizontal,
   TrendingUp,
+  Tv,
   X,
 } from 'lucide-react';
+import { AnimatePresence, motion } from 'motion/react';
 import { CHOROPLETH_METRICS } from '../data/africaConstants';
 import type {
   ChoroplethMetricKey,
@@ -27,12 +27,7 @@ import {
   buildMetricFlowBreakdown,
   type FlowStreamItem,
 } from '../utils/metricFlowBreakdown';
-import {
-  IOS_SNAPPY_SPRING,
-  TACTILE_TAP,
-  modalBackdropVariants,
-  modalZoomVariants,
-} from '../utils/motionPresets';
+import { modalBackdropVariants, modalZoomVariants } from '../utils/motionPresets';
 import { CountryFlag } from './CountryFlag';
 
 interface MetricFlowPopupProps {
@@ -45,11 +40,10 @@ interface MetricFlowPopupProps {
   isLoadingIndicators: boolean;
   aiIntel: CountryAiIntelligence | null;
   workforceProfiles: Record<string, SectorWorkforceProfile>;
-  autoPopupOnClick: boolean;
   onChangeMetric: (metric: ChoroplethMetricKey) => void;
-  onToggleAutoPopup: () => void;
   onOpenDrawerTab: (tab: DrawerTab) => void;
   onOpenResearchWindow: (country: CountryMetadata, source: EncyclopediaSourceId) => void;
+  onOpenYouTubeNews?: (country: CountryMetadata) => void;
   onClose: () => void;
 }
 
@@ -134,11 +128,10 @@ export function MetricFlowPopup({
   isLoadingIndicators,
   aiIntel,
   workforceProfiles,
-  autoPopupOnClick,
   onChangeMetric,
-  onToggleAutoPopup,
   onOpenDrawerTab,
   onOpenResearchWindow,
+  onOpenYouTubeNews,
   onClose,
 }: MetricFlowPopupProps) {
   const [activeStreamId, setActiveStreamId] = useState<string | null>(null);
@@ -201,119 +194,106 @@ export function MetricFlowPopup({
     typeof window !== 'undefined' &&
     window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
 
-  const isVisible = Boolean(open && country && flow);
-
   return (
     <AnimatePresence>
-      {isVisible && country && flow && (
+      {open && country && flow && (
         <motion.div
           key="metric-flow-backdrop"
+          variants={modalBackdropVariants}
+          initial="hidden"
+          animate="visible"
+          exit="exit"
           role="dialog"
           aria-modal="true"
           aria-label={`${country.name} visual metric breakdown flow`}
           data-testid="metric-flow-popup"
-          variants={modalBackdropVariants}
-          initial="initial"
-          animate="animate"
-          exit="exit"
-          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/55 dark:bg-[#030712]/72 p-3 backdrop-blur-[4px] sm:p-5"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/55 dark:bg-[#030712]/72 p-3 backdrop-blur-[5px] sm:p-5"
           onClick={(e) => {
             if (e.target === e.currentTarget) onClose();
           }}
         >
           <motion.div
             variants={modalZoomVariants}
-            initial="initial"
-            animate="animate"
+            initial="hidden"
+            animate="visible"
             exit="exit"
-            className="relative flex max-h-[92vh] w-full max-w-[980px] flex-col overflow-hidden rounded-2xl liquid-glass modal-luminous-shell border border-cyan-500/30 shadow-2xl"
+            className="relative flex max-h-[92vh] w-full max-w-[980px] flex-col overflow-hidden rounded-2xl liquid-glass modal-luminous-shell border border-cyan-500/25 shadow-2xl"
           >
-            {/* Top Floating Header */}
-            <div className="shrink-0 flex flex-wrap items-center justify-between gap-3 border-b border-slate-900/10 dark:border-white/10 px-4 py-3.5 sm:px-5">
-              <div className="flex items-center gap-3 min-w-0">
-                <CountryFlag
-                  svgUrl={country.flagSvg}
-                  pngUrl={country.flagPng}
-                  alt={country.flagAlt}
-                  iso2={country.cca2}
-                  size="md"
+        {/* Top Floating Header */}
+        <div className="shrink-0 flex flex-wrap items-center justify-between gap-3 border-b border-slate-900/10 dark:border-white/10 px-4 py-3.5 sm:px-5">
+          <div className="flex items-center gap-3 min-w-0">
+            <CountryFlag
+              svgUrl={country.flagSvg}
+              pngUrl={country.flagPng}
+              alt={country.flagAlt}
+              iso2={country.cca2}
+              size="md"
+            />
+            <div className="min-w-0">
+              <div className="flex items-center gap-2">
+                <GitBranch
+                  className="h-3.5 w-3.5 text-cyan-600 dark:text-cyan-400 shrink-0"
+                  aria-hidden="true"
                 />
-                <div className="min-w-0">
-                  <div className="flex items-center gap-2">
-                    <span className="flex h-5 w-5 items-center justify-center rounded-md bg-cyan-500/15 border border-cyan-500/30 glow-cyan shrink-0">
-                      <GitBranch
-                        className="h-3.5 w-3.5 text-cyan-600 dark:text-cyan-400"
-                        aria-hidden="true"
-                      />
-                    </span>
-                    <h2 className="truncate font-display text-sm sm:text-base font-bold text-slate-950 dark:text-white">
-                      {flow.title}
-                    </h2>
-                  </div>
-                  <p className="mt-0.5 truncate text-[11.5px] text-slate-600 dark:text-slate-400">
-                    {flow.subtitle}
-                  </p>
-                </div>
+                <h2 className="truncate font-display text-sm sm:text-base font-bold text-slate-950 dark:text-white">
+                  {flow.title}
+                </h2>
               </div>
-
-              <div className="flex items-center gap-2 shrink-0">
-                <motion.button
-                  type="button"
-                  whileTap={TACTILE_TAP}
-                  data-testid="flow-open-full-drawer-btn"
-                  onClick={() => onOpenDrawerTab(flow.recommendedTab)}
-                  className="glass-interactive glow-cyan inline-flex items-center gap-1.5 rounded-lg border border-cyan-600/40 dark:border-cyan-400/40 bg-cyan-600/15 dark:bg-cyan-500/20 px-3 py-1.5 text-xs font-semibold text-cyan-950 dark:text-cyan-50 hover:bg-cyan-600/25 dark:hover:bg-cyan-500/30 whitespace-nowrap"
-                >
-                  <span>Full Country Profile</span>
-                  <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
-                </motion.button>
-
-                <motion.button
-                  type="button"
-                  whileTap={TACTILE_TAP}
-                  onClick={onClose}
-                  aria-label="Close metric breakdown flow popup"
-                  data-testid="close-metric-flow-btn"
-                  className="glass-interactive flex h-8 w-8 items-center justify-center rounded-lg border border-slate-900/12 dark:border-white/12 bg-white/75 dark:bg-white/[0.06] text-slate-600 dark:text-slate-300 hover:bg-slate-900/10 dark:hover:bg-white/15 hover:text-slate-950 dark:hover:text-white"
-                >
-                  <X className="h-4 w-4" />
-                </motion.button>
-              </div>
+              <p className="mt-0.5 truncate text-[11.5px] text-slate-600 dark:text-slate-400">
+                {flow.subtitle}
+              </p>
             </div>
+          </div>
 
-            {/* Metric Flow Switcher Tabs (Liquid Glass strip) */}
-            <div
-              role="tablist"
-              aria-label="Switch headline metric breakdown"
-              className="shrink-0 flex items-center gap-1.5 overflow-x-auto border-b border-slate-900/10 dark:border-white/10 px-4 py-2 sm:px-5 atlas-scroll"
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              data-testid="flow-open-full-drawer-btn"
+              onClick={() => onOpenDrawerTab(flow.recommendedTab)}
+              className="glass-interactive inline-flex items-center gap-1.5 rounded-lg border border-cyan-600/40 dark:border-cyan-400/40 bg-cyan-600/15 dark:bg-cyan-500/20 px-3 py-1.5 text-xs font-semibold text-cyan-950 dark:text-cyan-50 hover:bg-cyan-600/25 dark:hover:bg-cyan-500/30 whitespace-nowrap"
             >
-              {CHOROPLETH_METRICS.map((m) => {
-                const active = m.key === metric;
-                return (
-                  <button
-                    key={m.key}
-                    type="button"
-                    role="tab"
-                    aria-selected={active}
-                    data-testid={`flow-metric-tab-${m.key}`}
-                    onClick={() => onChangeMetric(m.key)}
-                    className={`relative glass-interactive rounded-lg px-2.5 py-1 text-xs font-medium whitespace-nowrap shrink-0 transition-colors ${
-                      active
-                        ? 'text-cyan-950 dark:text-cyan-50'
-                        : 'text-slate-600 dark:text-slate-400 hover:bg-slate-900/[0.06] dark:hover:bg-white/[0.06] hover:text-slate-950 dark:hover:text-white'
-                    }`}
-                  >
-                    {active && (
-                      <motion.span
-                        layoutId="metric-flow-tab"
-                        transition={IOS_SNAPPY_SPRING}
-                        className="absolute inset-0 rounded-lg bg-cyan-600/18 dark:bg-cyan-500/24 border border-cyan-600/40 dark:border-cyan-400/45 glow-cyan"
-                      />
-                    )}
-                    <span className="relative z-10">{m.shortLabel}</span>
-                  </button>
-                );
-              })}
+              <span>Full Country Profile</span>
+              <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+            </button>
+
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Close metric breakdown flow popup"
+              data-testid="close-metric-flow-btn"
+              className="glass-interactive flex h-8 w-8 items-center justify-center rounded-lg border border-slate-900/12 dark:border-white/12 bg-white/75 dark:bg-white/[0.06] text-slate-600 dark:text-slate-300 hover:bg-slate-900/10 dark:hover:bg-white/15 hover:text-slate-950 dark:hover:text-white"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+        </div>
+
+        {/* Metric Flow Switcher Tabs (Liquid Glass strip) */}
+        <div
+          role="tablist"
+          aria-label="Switch headline metric breakdown"
+          className="shrink-0 flex items-center gap-1.5 overflow-x-auto border-b border-slate-900/10 dark:border-white/10 px-4 py-2 sm:px-5 atlas-scroll"
+        >
+          {CHOROPLETH_METRICS.map((m) => {
+            const active = m.key === metric;
+            return (
+              <button
+                key={m.key}
+                type="button"
+                role="tab"
+                aria-selected={active}
+                data-testid={`flow-metric-tab-${m.key}`}
+                onClick={() => onChangeMetric(m.key)}
+                className={`glass-interactive rounded-lg px-2.5 py-1 text-xs font-medium whitespace-nowrap shrink-0 ${
+                  active
+                    ? 'bg-cyan-600/18 dark:bg-cyan-500/22 text-cyan-950 dark:text-cyan-50 border border-cyan-600/40 dark:border-cyan-400/40'
+                    : 'text-slate-600 dark:text-slate-400 hover:bg-slate-900/[0.06] dark:hover:bg-white/[0.06] hover:text-slate-950 dark:hover:text-white border border-transparent'
+                }`}
+              >
+                {m.shortLabel}
+              </button>
+            );
+          })}
         </div>
 
         {/* Crisp High-Contrast Content Body (Preserving Data Legibility) */}
@@ -779,31 +759,25 @@ export function MetricFlowPopup({
               <History className="h-3.5 w-3.5 text-amber-600 dark:text-amber-400" aria-hidden="true" />
               <span>In-App History</span>
             </button>
+            {onOpenYouTubeNews && (
+              <button
+                type="button"
+                data-testid="flow-watch-youtube-btn"
+                onClick={() => onOpenYouTubeNews(country)}
+                className="glass-interactive inline-flex items-center gap-1.5 rounded-lg border border-rose-500/35 bg-rose-50/85 dark:bg-rose-500/12 px-2.5 py-1.5 text-xs font-medium text-rose-950 dark:text-rose-100 hover:border-rose-500/60"
+              >
+                <Tv className="h-3.5 w-3.5 text-rose-600 dark:text-rose-400" aria-hidden="true" />
+                <span>Live News Video</span>
+              </button>
+            )}
           </div>
         </div>
 
-        {/* Footer Setting Bar */}
+        {/* Footer Provenance Bar */}
         <div className="shrink-0 flex flex-wrap items-center justify-between gap-2 border-t border-slate-900/10 dark:border-white/10 px-4 py-2.5 sm:px-5 text-[11px]">
-          <button
-            type="button"
-            role="switch"
-            aria-checked={autoPopupOnClick}
-            data-testid="popup-auto-open-toggle"
-            onClick={onToggleAutoPopup}
-            className="inline-flex items-center gap-2 text-slate-700 dark:text-slate-300 hover:text-slate-950 dark:hover:text-white"
-          >
-            <SlidersHorizontal className="h-3.5 w-3.5 text-cyan-600 dark:text-cyan-400" aria-hidden="true" />
-            <span>Auto-show breakdown flow on country click:</span>
-            <span
-              className={`rounded-md px-1.5 py-0.5 font-mono text-[10px] font-semibold ${
-                autoPopupOnClick
-                  ? 'bg-cyan-600/18 dark:bg-cyan-500/25 text-cyan-900 dark:text-cyan-100'
-                  : 'bg-slate-200 dark:bg-white/10 text-slate-600 dark:text-slate-400'
-              }`}
-            >
-              {autoPopupOnClick ? 'ON' : 'OFF'}
-            </span>
-          </button>
+          <span className="text-slate-600 dark:text-slate-400">
+            Interactive metric flow breakdown · Hover any stream to inspect drivers
+          </span>
 
           <div className="flex items-center gap-1.5 text-slate-500 dark:text-slate-400">
             <BarChart3 className="h-3.5 w-3.5" aria-hidden="true" />

@@ -273,7 +273,7 @@ async function fetchWorldBankBatchIndicator(
 export async function fetchOverviewMetricsBatch(
   forceRefresh = false
 ): Promise<{ metricsByIso3: Record<string, CountryOverviewMetrics>; timestamp: number }> {
-  const cacheKey = 'wb_overview_batch_v2';
+  const cacheKey = 'wb_overview_batch_v3';
   if (!forceRefresh) {
     const cached = readCache<Record<string, CountryOverviewMetrics>>(cacheKey);
     if (cached) {
@@ -309,11 +309,16 @@ export async function fetchOverviewMetricsBatch(
       population: byCode['SP.POP.TOTL']?.[iso3] ?? null,
       gdpPerCapita: byCode['NY.GDP.PCAP.CD']?.[iso3] ?? null,
       gdpGrowth: byCode['NY.GDP.MKTP.KD.ZG']?.[iso3] ?? null,
+      inflation: byCode['FP.CPI.TOTL.ZG']?.[iso3] ?? null,
       unemployment: byCode['SL.UEM.TOTL.ZS']?.[iso3] ?? null,
       youthUnemployment: byCode['SL.UEM.1524.ZS']?.[iso3] ?? null,
       laborParticipation: byCode['SL.TLF.CACT.ZS']?.[iso3] ?? null,
       youthShare: byCode['SP.POP.0014.TO.ZS']?.[iso3] ?? null,
       aiReadiness: aiBase ? { year: aiBase.year, value: aiBase.readinessIndex } : null,
+      internetUsers: byCode['IT.NET.USER.ZS']?.[iso3] ?? null,
+      renewableEnergy: byCode['EG.FEC.RNEW.ZS']?.[iso3] ?? null,
+      lifeExpectancy: byCode['SP.DYN.LE00.IN']?.[iso3] ?? null,
+      urbanPopulation: byCode['SP.URB.TOTL.IN.ZS']?.[iso3] ?? null,
     };
   }
 
@@ -325,7 +330,7 @@ async function fetchSingleCountryIndicator(
   iso3: string,
   code: WorldBankIndicatorCode
 ): Promise<IndicatorSeries> {
-  const url = `${WORLD_BANK_BASE}/country/${encodeURIComponent(iso3)}/indicator/${code}?format=json&mrv=10`;
+  const url = `${WORLD_BANK_BASE}/country/${encodeURIComponent(iso3)}/indicator/${code}?format=json&mrv=15`;
   const res = await fetch(url);
   if (!res.ok) {
     return { code, latest: null, history: [] };
@@ -356,7 +361,7 @@ async function fetchCountryIndicatorChunk(
   codes: WorldBankIndicatorCode[]
 ): Promise<Partial<CountryFullIndicators>> {
   const joined = codes.join(';');
-  const url = `${WORLD_BANK_BASE}/country/${encodeURIComponent(iso3)}/indicator/${joined}?source=2&format=json&mrv=10&per_page=250`;
+  const url = `${WORLD_BANK_BASE}/country/${encodeURIComponent(iso3)}/indicator/${joined}?source=2&format=json&mrv=15&per_page=380`;
   const res = await fetch(url);
   if (!res.ok) {
     throw new Error(`World Bank chunk error (${res.status})`);
@@ -790,5 +795,32 @@ export async function fetchCountryLiveFeed(
   }
   return data as CountryLiveFeedPayload;
 }
+
+export async function fetchYouTubeAreaNews(
+  ctx: import('../types/atlas').YouTubeNewsContext,
+  options?: { channelId?: string; forceRefresh?: boolean; signal?: AbortSignal }
+): Promise<import('../types/atlas').YouTubeNewsPayload> {
+  const params = new URLSearchParams({
+    area: ctx.areaName,
+    kind: ctx.kind,
+  });
+  if (ctx.iso3) params.set('iso3', ctx.iso3.toUpperCase());
+  if (ctx.region) params.set('region', ctx.region);
+  if (ctx.queryOverride) params.set('q', ctx.queryOverride);
+  if (options?.channelId) params.set('channelId', options.channelId);
+  if (options?.forceRefresh) params.set('refresh', '1');
+
+  const res = await fetch(`/api/youtube/news?${params.toString()}`, {
+    signal: options?.signal,
+  });
+  const data = (await res.json().catch(() => ({}))) as Partial<
+    import('../types/atlas').YouTubeNewsPayload
+  > & { error?: string };
+  if (!res.ok) {
+    throw new Error(data.error || `YouTube area news error (${res.status})`);
+  }
+  return data as import('../types/atlas').YouTubeNewsPayload;
+}
+
 
 
