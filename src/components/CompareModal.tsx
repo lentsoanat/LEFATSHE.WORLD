@@ -28,6 +28,7 @@ import {
   formatPercent,
 } from '../utils/atlasMath';
 import { modalBackdropVariants, modalZoomVariants } from '../utils/motionPresets';
+import { PanelErrorBoundary } from './PanelErrorBoundary';
 import { CountryFlag } from './CountryFlag';
 
 interface CompareModalProps {
@@ -385,6 +386,7 @@ export function CompareModal({
   ];
 
   return (
+    <PanelErrorBoundary title="Compare" resetKey={String(isOpen)}>
     <AnimatePresence>
       {isOpen && (
         <motion.div
@@ -1099,5 +1101,6 @@ export function CompareModal({
         </motion.div>
       )}
     </AnimatePresence>
+    </PanelErrorBoundary>
   );
 }

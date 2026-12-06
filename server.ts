@@ -5,6 +5,14 @@ import { fileURLToPath } from 'node:url';
 import { GoogleGenAI, ThinkingLevel } from '@google/genai';
 import { loadWorldBankOverviewFromUpstream } from './src/services/dataService.ts';
 import {
+  buildCountryBriefing,
+  buildPublicAiIntelligence,
+  buildPublicPulse,
+  buildSectorBriefing,
+  buildWorkforceProfile,
+  fetchEmploymentAnchors,
+} from './src/server/publicIntel.ts';
+import {
   countDisruptionsByCategory,
   deduplicateDisruptions,
   normalizeEonetEvents,
@@ -34,6 +42,7 @@ import {
   isValidYouTubeChannelId,
   parseYouTubeChannelRss,
   parseYouTubeInitialDataVideos,
+  titleMatchesNewsArea,
 } from './src/utils/youtubeNews.ts';
 import type {
   CountryLiveFeedItem,
@@ -50,6 +59,7 @@ import {
   AI_POST_PATHS,
   aiPostRateLimiter,
   clientIpFromHeaders,
+  publicCacheHeaders,
   publicCacheSeconds,
 } from './src/server/httpPolicy.ts';
 
@@ -406,7 +416,7 @@ const briefingCache = new Map<
   string,
   { content: string; sources: Array<{ title: string; uri: string }>; generatedAt: string; ts: number }
 >();
-const BRIEFING_CACHE_TTL = 1000 * 60 * 60;
+const BRIEFING_CACHE_TTL = 1000 * 60 * 10;
 
 const countriesCache = new Map<string, { data: unknown[]; ts: number }>();
 const COUNTRIES_CACHE_TTL = 1000 * 60 * 60 * 12;
@@ -1002,10 +1012,10 @@ export async function createExpressApp(options?: { withFrontend?: boolean }) {
         const originalJson = res.json.bind(res);
         res.json = (body) => {
           if (res.statusCode < 400) {
-            res.set(
-              'Cache-Control',
-              `public, max-age=30, s-maxage=${seconds}, stale-while-revalidate=120`
-            );
+            const headers = publicCacheHeaders(seconds);
+            for (const [name, value] of Object.entries(headers)) {
+              res.setHeader(name, value);
+            }
           }
           return originalJson(body);
         };
@@ -1042,6 +1052,59 @@ export async function createExpressApp(options?: { withFrontend?: boolean }) {
       console.error('[LEFATSHE.WORLD /api/overview-metrics error]', err);
       res.status(502).json({ error: message });
     }
+  });
+
+  let publicPulseCache: { data: unknown; ts: number } | null = null;
+  app.get('/api/public-pulse', async (_req, res) => {
+    try {
+      if (publicPulseCache && Date.now() - publicPulseCache.ts < 10 * 60 * 1000) {
+        res.json(publicPulseCache.data);
+        return;
+      }
+      const data = await buildPublicPulse();
+      publicPulseCache = { data, ts: Date.now() };
+      res.json(data);
+    } catch (err) {
+      console.error('[LEFATSHE.WORLD /api/public-pulse error]', err);
+      res.status(502).json({ error: 'Unable to load the public snapshot.' });
+    }
+  });
+
+  app.get('/api/og', (req, res) => {
+    const country = String(req.query.country || 'Africa').replace(/[<>&"]/g, '').slice(0, 40);
+    const metric = String(req.query.metric || 'GDP').replace(/[<>&"]/g, '').slice(0, 40);
+    const region = String(req.query.region || 'africa').replace(/[<>&"]/g, '').slice(0, 24);
+    const svg = `<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="630" viewBox="0 0 1200 630">
+  <rect width="1200" height="630" fill="#070B14"/>
+  <circle cx="920" cy="300" r="180" fill="#0891b2"/>
+  <circle cx="860" cy="250" r="70" fill="#a5f3fc" opacity="0.85"/>
+  <text x="72" y="250" fill="#67e8f9" font-family="sans-serif" font-size="28">LEFATSHE.WORLD</text>
+  <text x="72" y="340" fill="#f8fafc" font-family="sans-serif" font-size="64">${country}</text>
+  <text x="72" y="410" fill="#cbd5e1" font-family="sans-serif" font-size="32">${metric} · ${region}</text>
+</svg>`;
+    res.setHeader('Content-Type', 'image/svg+xml; charset=utf-8');
+    res.setHeader('Cache-Control', 'public, max-age=300, s-maxage=86400');
+    res.send(svg);
+  });
+
+  app.get('/api/preview', (req, res) => {
+    const country = String(req.query.country || 'the atlas').replace(/[<>&"]/g, '').slice(0, 60);
+    const metric = String(req.query.metric || 'GDP').replace(/[<>&"]/g, '').slice(0, 40);
+    const title = `${country} · ${metric} — LEFATSHE.WORLD`;
+    const description = `Open this ${metric} view of ${country} on the Africa-first public atlas.`;
+    const image = `/api/og?country=${encodeURIComponent(country)}&metric=${encodeURIComponent(metric)}`;
+    res.setHeader('Content-Type', 'text/html; charset=utf-8');
+    res.setHeader('Cache-Control', 'public, max-age=60');
+    res.send(`<!doctype html><html><head>
+<meta charset="utf-8"/>
+<title>${title}</title>
+<meta name="description" content="${description}"/>
+<meta property="og:title" content="${title}"/>
+<meta property="og:description" content="${description}"/>
+<meta property="og:image" content="${image}"/>
+<meta name="twitter:card" content="summary_large_image"/>
+</head><body><p><a href="/atlas${req.url?.includes('?') ? req.url.slice(req.url.indexOf('?')) : ''}">Open the atlas</a></p></body></html>`);
   });
 
   app.get('/api/health', (_req, res) => {
@@ -1328,74 +1391,16 @@ export async function createExpressApp(options?: { withFrontend?: boolean }) {
         return;
       }
 
-      const ai = getGeminiClient();
-      if (!ai) {
-        res.status(503).json({
-          error:
-            'Live 2026 Briefing is unavailable because GEMINI_API_KEY is not configured in the server environment.',
-        });
-        return;
-      }
-
-      const prompt = [
-        `Prepare a concise, factual 2026 economic and geopolitical intelligence briefing for ${countryName} (${iso3}, subregion: ${subregion || 'N/A'}, capital: ${capital || 'N/A'}).`,
-        `Latest World Bank baseline context: Nominal GDP ${gdpDisplay || 'N/A'}, Population ${populationDisplay || 'N/A'}, Annual GDP Growth ${gdpGrowthDisplay || 'N/A'}.`,
-        `Use Google Search to retrieve verified 2025–2026 developments and structure the brief cleanly into four short Markdown sections with clear headings:`,
-        `### 2026 Economic Outlook`,
-        `Summarize IMF, World Bank, AfDB, or central bank 2026 GDP growth forecasts, inflation/currency trajectory, and fiscal priorities.`,
-        `### Major Growth Industries`,
-        `Highlight 3–4 leading sectors driving expansion right now (e.g., energy, mining, fintech, agriculture, tourism, logistics, manufacturing).`,
-        `### Key Exports & Trade Corridors`,
-        `Identify top export commodities/services and primary trading partners or regional trade initiatives (such as AfCFTA or major corridors).`,
-        `### Demographic & Labor Dynamics`,
-        `Note current urbanization, youth employment initiatives, or workforce shifts shaping 2026.`,
-        `Keep the tone objective, analytical, and editorial (approx. 260–340 words total). Do not invent figures; state clearly if projections vary.`,
-      ].join('\n\n');
-
-      const response = await generateGeminiGroundedContent(ai, {
-        contents: prompt,
-        systemInstruction:
-          'You are a senior macroeconomic and geopolitical research analyst writing concise, factual country intelligence briefs backed by current web sources. Never fabricate statistics.',
+      const published = await buildCountryBriefing({ iso3, countryName, subregion, capital });
+      briefingCache.set(iso3, {
+        content: published.content,
+        sources: published.sources,
+        generatedAt: published.generatedAt,
+        ts: Date.now(),
       });
+      res.json(published);
+      return;
 
-      const content = response.text?.trim() ?? '';
-      if (!content) {
-        res.status(502).json({ error: 'Received an empty briefing response from Gemini.' });
-        return;
-      }
-
-      const rawChunks = (response.candidates?.[0]?.groundingMetadata?.groundingChunks ??
-        []) as GroundingWebChunk[];
-
-      const seenUris = new Set<string>();
-      const sources: Array<{ title: string; uri: string }> = [];
-      for (const chunk of rawChunks) {
-        const uri = chunk.web?.uri?.trim();
-        if (!uri || !isSafeHttpUrl(uri) || seenUris.has(uri)) continue;
-        seenUris.add(uri);
-        const fallbackTitle = (() => {
-          try {
-            return new URL(uri).hostname.replace(/^www\./, '');
-          } catch {
-            return uri;
-          }
-        })();
-        sources.push({
-          title: chunk.web?.title?.trim() || fallbackTitle,
-          uri,
-        });
-      }
-
-      const generatedAt = new Date().toISOString();
-      briefingCache.set(iso3, { content, sources, generatedAt, ts: Date.now() });
-
-      res.json({
-        iso3,
-        countryName,
-        content,
-        sources,
-        generatedAt,
-      });
     } catch (err) {
       const rawMessage =
         err instanceof Error ? err.message : 'Unable to generate live 2026 intelligence brief.';
@@ -1564,81 +1569,26 @@ export async function createExpressApp(options?: { withFrontend?: boolean }) {
         return;
       }
 
-      const ai = getGeminiClient();
-      if (!ai) {
-        res.status(503).json({
-          error:
-            'Live industry intelligence is unavailable because GEMINI_API_KEY is not configured in the server environment.',
-        });
-        return;
-      }
-
-      const prompt = [
-        `Prepare an up-to-date 2025–2026 industry deep-dive for ${countryName} (${iso3}, ${subregion || 'Global'}) covering: ${sectorDef.label}.`,
-        worldBankContext ? `Latest official World Bank baseline indicators: ${worldBankContext}.` : '',
-        sectorDef.focusInstructions,
-        `Use Google Search to retrieve the latest verified 2025–2026 performance data, official statistics, company announcements, and market trends. Structure your analysis into four crisp Markdown sections:`,
-        `### Current Performance & Latest Data (2025–2026)`,
-        `### Key Players, Projects & Capacity`,
-        `### Policy Catalysts & Structural Tailwinds`,
-        `### Key Headwinds & Outlook`,
-        `Keep the tone analytical, data-driven, and concise (approx. 300–400 words). Never invent or estimate statistics; if official sub-sector numbers are scarce for ${countryName}, explicitly note that and report the closest verified developments.`,
-      ]
-        .filter(Boolean)
-        .join('\n\n');
-
-      const response = await generateGeminiGroundedContent(ai, {
-        contents: prompt,
-        systemInstruction:
-          'You are a senior industrial and macroeconomic research analyst producing factual country sector deep-dives grounded in current web sources. Never fabricate figures.',
-      });
-
-      const content = response.text?.trim() ?? '';
-      if (!content) {
-        res.status(502).json({ error: 'Received an empty sector report response from Gemini.' });
-        return;
-      }
-
-      const rawChunks = (response.candidates?.[0]?.groundingMetadata?.groundingChunks ??
-        []) as GroundingWebChunk[];
-
-      const seenUris = new Set<string>();
-      const sources: Array<{ title: string; uri: string }> = [];
-      for (const chunk of rawChunks) {
-        const uri = chunk.web?.uri?.trim();
-        if (!uri || !isSafeHttpUrl(uri) || seenUris.has(uri)) continue;
-        seenUris.add(uri);
-        const fallbackTitle = (() => {
-          try {
-            return new URL(uri).hostname.replace(/^www\./, '');
-          } catch {
-            return uri;
-          }
-        })();
-        sources.push({
-          title: chunk.web?.title?.trim() || fallbackTitle,
-          uri,
-        });
-      }
-
-      const generatedAt = new Date().toISOString();
-      sectorCache.set(cacheKey, {
+      const publishedSector = await buildSectorBriefing({
+        iso3,
+        countryName,
         sectorLabel: sectorDef.label,
-        content,
-        sources,
-        generatedAt,
-        ts: Date.now(),
+        sectorId,
+        worldBankContext,
       });
-
-      res.json({
+      const sectorPayload = {
         iso3,
         countryName,
         sectorId,
         sectorLabel: sectorDef.label,
-        content,
-        sources,
-        generatedAt,
-      });
+        content: publishedSector.content,
+        sources: publishedSector.sources,
+        generatedAt: publishedSector.generatedAt,
+      };
+      sectorCache.set(cacheKey, { ...sectorPayload, ts: Date.now() });
+      res.json(sectorPayload);
+      return;
+
     } catch (err) {
       const rawMessage =
         err instanceof Error ? err.message : 'Unable to generate live industry deep-dive.';
@@ -1710,116 +1660,17 @@ export async function createExpressApp(options?: { withFrontend?: boolean }) {
       }
 
       const base = body.baseline && typeof body.baseline === 'object' ? body.baseline : null;
-      const ai = getGeminiClient();
-
-      if (!ai) {
-        // Return grounded baseline cleanly if GEMINI_API_KEY is absent
-        const fallback = {
-          iso3,
-          countryName,
-          populationPenetrationPct: base?.populationAdoptionPct ?? null,
-          enterprisePenetrationPct: base?.enterpriseAdoptionPct ?? null,
-          activeUsageMomPct: base ? Number((base.yoyGrowthPct ? base.yoyGrowthPct / 12 : 3.2).toFixed(1)) : null,
-          activeUsageYoyPct: base?.yoyGrowthPct ?? null,
-          readinessIndex: base?.readinessIndex ?? null,
-          infrastructureScore: base ? Number(Math.max(10, Math.min(98, base.readinessIndex! - 3.5)).toFixed(1)) : null,
-          categoryMix: { consumerPct: 54, enterprisePct: 30, developerPct: 16 },
-          regionalHubs: [subregion || 'National Capital'],
-          topUseCases: ['Consumer productivity & search', 'Fintech & customer support automation', 'Education & language tools'],
-          policyHighlights: 'National digital transformation and AI governance frameworks under active implementation.',
-          takeaway: `${countryName} tracks at ${base?.readinessIndex?.toFixed(1) ?? 'N/A'}/100 on the Oxford Insights AI Readiness benchmark.`,
-          dataYear: String(base?.year ?? 2025),
-          sources: [
-            { title: 'Oxford Insights Government AI Readiness Index', uri: 'https://oxfordinsights.com/ai-readiness/ai-readiness-index/' },
-          ],
-          generatedAt: new Date().toISOString(),
-        };
-        res.json(fallback);
-        return;
-      }
-
-      const prompt = [
-        `Research the latest 2025–2026 AI usage, AI penetration, and AI readiness landscape for ${countryName} (${iso3}, ${subregion || 'Global'}).`,
-        base
-          ? `Baseline reference (${base.source || 'Oxford Insights / ITU'}, ${base.year || 2025}): AI Readiness Index ${base.readinessIndex}/100, Population Adoption ~${base.populationAdoptionPct}%, Enterprise Adoption ~${base.enterpriseAdoptionPct}%, YoY Growth ~${base.yoyGrowthPct}%.`
-          : '',
-        typeof body.internetPct === 'number' ? `World Bank internet adoption: ${body.internetPct.toFixed(1)}% of population.` : '',
-        `Use Google Search to verify latest 2025–2026 AI adoption surveys, Microsoft/Oxford Insights/UNESCO/Stanford AI Index reports, national AI strategies, data center investments, and developer ecosystem growth in ${countryName}.`,
-        `Return ONLY a single valid JSON object (no surrounding prose) matching this exact schema:`,
-        `{`,
-        `  "populationPenetrationPct": number | null,`,
-        `  "enterprisePenetrationPct": number | null,`,
-        `  "activeUsageMomPct": number | null,`,
-        `  "activeUsageYoyPct": number | null,`,
-        `  "readinessIndex": number | null,`,
-        `  "infrastructureScore": number | null,`,
-        `  "categoryMix": { "consumerPct": number, "enterprisePct": number, "developerPct": number },`,
-        `  "regionalHubs": string[],`,
-        `  "topUseCases": string[],`,
-        `  "policyHighlights": string,`,
-        `  "takeaway": string,`,
-        `  "dataYear": string`,
-        `}`,
-        `Ensure categoryMix sums to 100. Keep takeaway to 1 crisp plain-language sentence. Keep regionalHubs (2–4 cities/hubs) and topUseCases (3–4 concise items) factual.`,
-      ]
-        .filter(Boolean)
-        .join('\n');
-
-      const response = await generateGeminiGroundedContent(ai, {
-        contents: prompt,
-        systemInstruction:
-          'You are a global AI adoption and digital economy research analyst. Return strictly valid JSON grounded in verified 2025–2026 reports.',
-      });
-
-      const parsed = extractJsonObject<Record<string, unknown>>(response.text ?? '') ?? {};
-      const mix = (parsed.categoryMix as Record<string, unknown> | undefined) ?? {};
-      const cPct = clampNumber(mix.consumerPct, 5, 90) ?? 55;
-      const ePct = clampNumber(mix.enterprisePct, 5, 90) ?? 30;
-      const dPct = clampNumber(mix.developerPct, 2, 80) ?? Math.max(5, 100 - cPct - ePct);
-      const mixSum = cPct + ePct + dPct || 100;
-
-      const payload = {
+      const publishedAi = await buildPublicAiIntelligence({
         iso3,
         countryName,
-        populationPenetrationPct:
-          clampNumber(parsed.populationPenetrationPct, 0, 100) ?? base?.populationAdoptionPct ?? null,
-        enterprisePenetrationPct:
-          clampNumber(parsed.enterprisePenetrationPct, 0, 100) ?? base?.enterpriseAdoptionPct ?? null,
-        activeUsageMomPct: clampNumber(parsed.activeUsageMomPct, -50, 100) ?? (base?.yoyGrowthPct ? Number((base.yoyGrowthPct / 12).toFixed(1)) : null),
-        activeUsageYoyPct: clampNumber(parsed.activeUsageYoyPct, -50, 400) ?? base?.yoyGrowthPct ?? null,
-        readinessIndex: clampNumber(parsed.readinessIndex, 0, 100) ?? base?.readinessIndex ?? null,
-        infrastructureScore:
-          clampNumber(parsed.infrastructureScore, 0, 100) ??
-          (base?.readinessIndex ? Number(Math.max(8, base.readinessIndex - 3).toFixed(1)) : null),
-        categoryMix: {
-          consumerPct: Math.round((cPct / mixSum) * 100),
-          enterprisePct: Math.round((ePct / mixSum) * 100),
-          developerPct: Math.max(
-            0,
-            100 - Math.round((cPct / mixSum) * 100) - Math.round((ePct / mixSum) * 100)
-          ),
-        },
-        regionalHubs: Array.isArray(parsed.regionalHubs)
-          ? parsed.regionalHubs.filter((s): s is string => typeof s === 'string').slice(0, 5)
-          : [],
-        topUseCases: Array.isArray(parsed.topUseCases)
-          ? parsed.topUseCases.filter((s): s is string => typeof s === 'string').slice(0, 5)
-          : [],
-        policyHighlights:
-          typeof parsed.policyHighlights === 'string' && parsed.policyHighlights.trim()
-            ? parsed.policyHighlights.trim()
-            : 'Active national digital economy and AI readiness initiatives.',
-        takeaway:
-          typeof parsed.takeaway === 'string' && parsed.takeaway.trim()
-            ? parsed.takeaway.trim()
-            : `${countryName} shows expanding consumer and enterprise AI adoption anchored by digital infrastructure investments.`,
-        dataYear: typeof parsed.dataYear === 'string' && parsed.dataYear.trim() ? parsed.dataYear.trim() : '2025–2026',
-        sources: extractGroundingSources(response),
-        generatedAt: new Date().toISOString(),
-      };
+        subregion,
+        internetPct: typeof body.internetPct === 'number' ? body.internetPct : null,
+        baseline: base,
+      });
+      aiIntelCache.set(iso3, { data: publishedAi, ts: Date.now() });
+      res.json(publishedAi);
+      return;
 
-      aiIntelCache.set(iso3, { data: payload, ts: Date.now() });
-      res.json(payload);
     } catch (err) {
       const quotaHit = isGeminiQuotaError(err);
       if (quotaHit) {
@@ -1889,7 +1740,7 @@ export async function createExpressApp(options?: { withFrontend?: boolean }) {
   });
 
   const trendsCache = new Map<string, { data: unknown; ts: number }>();
-  const TRENDS_TTL = 1000 * 60 * 45; // 45 minutes
+  const TRENDS_TTL = 1000 * 60 * 15;
   const ALLOWED_HORIZONS = new Set(['24h', '7d', '30d', '1y', '5y']);
 
   app.post('/api/trends-sentiment', async (req, res) => {
@@ -1937,212 +1788,10 @@ export async function createExpressApp(options?: { withFrontend?: boolean }) {
         filteredNews,
       });
 
-      const ai = getGeminiClient();
-      if (!ai) {
-        trendsCache.set(cacheKey, { data: fallbackPayload, ts: Date.now() });
-        res.json(fallbackPayload);
-        return;
-      }
+      trendsCache.set(cacheKey, { data: fallbackPayload, ts: Date.now() });
+      res.json(fallbackPayload);
+      return;
 
-      const horizonSpec: Record<string, string> = {
-        '24h': 'last 24 hours with 6 four-hour points ("00:00", "04:00", "08:00", "12:00", "16:00", "20:00")',
-        '7d': 'last 7 days with 7 daily points',
-        '30d': 'last 30 days with 6 five-day / weekly points',
-        '1y': 'last 12 months with 6 bi-monthly points',
-        '5y': 'last 5 years with 5 annual points ("2022", "2023", "2024", "2025", "2026")',
-      };
-
-      const newsContextBlock =
-        filteredNews.length > 0
-          ? `LIVE TECH, AI, INDUSTRY & BUSINESS HEADLINES (${countryName}) captured right now:\n${filteredNews
-              .slice(0, 10)
-              .map(
-                (item, i) =>
-                  `${i + 1}. "${item.title}" (source: ${item.sourceName}${item.link ? `, url: ${item.link}` : ''})`
-              )
-              .join('\n')}`
-          : `Use Google Search to identify current technology, AI, startup, industrial, energy, and commercial investment opportunities in ${countryName} (${subregion || 'Global'}).`;
-
-      const prompt = [
-        `Analyze live TECHNOLOGY, AI, INDUSTRY, STARTUP, and BUSINESS OPPORTUNITY trends and market sentiment for ${countryName} (${iso3}) across the "${horizon}" horizon (${horizonSpec[horizon]}).`,
-        `STRICT EDITORIAL RULE: Include ONLY Technology, AI & Automation, Startups & Fintech, Industry & Energy, Digital Infrastructure, and Business/Investment Opportunities. COMPLETELY EXCLUDE celebrity gossip, sports matches, entertainment/movies, crime, or tabloid news.`,
-        newsContextBlock,
-        `Return ONLY a single valid JSON object matching this exact schema:`,
-        `{`,
-        `  "overallSentiment": "positive" | "neutral" | "negative",`,
-        `  "netSentimentScore": number (-100 to 100),`,
-        `  "takeaway": string (1 crisp plain-language sentence summarizing key tech/AI/industry investment momentum and business mood),`,
-        `  "topics": [`,
-        `    {`,
-        `      "title": string (concise tech, AI, industry, or business opportunity headline),`,
-        `      "trafficLabel": string (e.g. "High Investor Interest", "Rising +140%", "Major Deal"),`,
-        `      "category": "AI & Automation" | "Tech & Startups" | "Industry & Energy" | "Business & Investment" | "Digital Infrastructure",`,
-        `      "sentiment": "positive" | "neutral" | "negative",`,
-        `      "sentimentScore": number (-100 to 100),`,
-        `      "summary": string (1 crisp factual sentence explaining the commercial opportunity, tech shift, or industry impact),`,
-        `      "relatedQueries": string[] (2-3 related tech/business queries),`,
-        `      "sourceUrl": string | null,`,
-        `      "publishedAt": string | null`,
-        `    }`,
-        `  ] (6 items strictly focused on tech, AI, industry, and business opportunities),`,
-        `  "sentimentSeries": [`,
-        `    {`,
-        `      "period": string,`,
-        `      "positive": number (0-100),`,
-        `      "neutral": number (0-100),`,
-        `      "negative": number (0-100),`,
-        `      "searchVolumeIndex": number (0-100),`,
-        `      "driverNote": string (brief 4-8 word tech/industry/business catalyst)`,
-        `    }`,
-        `  ] (5 to 7 chronological points where positive + neutral + negative = 100),`,
-        `  "subregionHotspots": [`,
-        `    { "region": string (major tech/industrial city or province in ${countryName}), "interestIndex": number (0-100), "topTopic": string }`,
-        `  ] (4 sub-regions)`,
-        `}`,
-      ].join('\n');
-
-      const response = await generateGeminiGroundedContent(ai, {
-        contents: prompt,
-        systemInstruction:
-          'You are a senior technology, AI, industrial strategy, and business-opportunity market analyst. Never include gossip, sports, or entertainment. Return strictly valid JSON grounded in real live news.',
-      });
-
-      const parsed = extractJsonObject<Record<string, unknown>>(response.text ?? '') ?? {};
-      const ALLOWED_CATS = new Set([
-        'AI & Automation',
-        'Tech & Startups',
-        'Industry & Energy',
-        'Business & Investment',
-        'Digital Infrastructure',
-      ]);
-
-      const rawTopics = Array.isArray(parsed.topics) ? parsed.topics : [];
-      const cleanedTopics = rawTopics
-        .slice(0, 8)
-        .map((t, idx) => {
-          const obj = (t ?? {}) as Record<string, unknown>;
-          const newsFallback = filteredNews[idx];
-          const title =
-            typeof obj.title === 'string' && obj.title.trim()
-              ? obj.title.trim()
-              : newsFallback?.title || '';
-          if (!title || NOISE_HEADLINE_REGEX.test(title)) return null;
-          const rawUrl = typeof obj.sourceUrl === 'string' ? obj.sourceUrl.trim() : '';
-          const safeUrl = rawUrl && isSafeHttpUrl(rawUrl) ? rawUrl : newsFallback?.link ?? null;
-          const sent =
-            obj.sentiment === 'positive' || obj.sentiment === 'negative' || obj.sentiment === 'neutral'
-              ? obj.sentiment
-              : 'neutral';
-          const rawCat = typeof obj.category === 'string' ? obj.category.trim() : '';
-          const category = ALLOWED_CATS.has(rawCat)
-            ? rawCat
-            : classifyTechBusinessCategory(`${title} ${typeof obj.summary === 'string' ? obj.summary : ''}`);
-          return {
-            title,
-            trafficLabel:
-              typeof obj.trafficLabel === 'string' && obj.trafficLabel.trim()
-                ? obj.trafficLabel.trim()
-                : 'Rising Industry Signal',
-            category,
-            sentiment: sent,
-            sentimentScore: clampNumber(obj.sentimentScore, -100, 100) ?? 12,
-            summary:
-              typeof obj.summary === 'string' && obj.summary.trim()
-                ? obj.summary.trim()
-                : `Active ${category.toLowerCase()} momentum in ${countryName}.`,
-            relatedQueries: Array.isArray(obj.relatedQueries)
-              ? obj.relatedQueries.filter((q): q is string => typeof q === 'string').slice(0, 3)
-              : [],
-            sourceUrl: safeUrl,
-            publishedAt:
-              typeof obj.publishedAt === 'string' && obj.publishedAt.trim()
-                ? obj.publishedAt.trim()
-                : newsFallback?.pubDate ?? null,
-          };
-        })
-        .filter((item): item is NonNullable<typeof item> => item !== null);
-
-      const topics = cleanedTopics.length > 0 ? cleanedTopics : fallbackPayload.topics;
-
-      const rawSeries = Array.isArray(parsed.sentimentSeries) ? parsed.sentimentSeries : [];
-      const parsedSeries = rawSeries.slice(0, 12).map((pt) => {
-        const obj = (pt ?? {}) as Record<string, unknown>;
-        const pos = clampNumber(obj.positive, 0, 100) ?? 38;
-        const neu = clampNumber(obj.neutral, 0, 100) ?? 40;
-        const neg = clampNumber(obj.negative, 0, 100) ?? 22;
-        const sum = pos + neu + neg || 100;
-        const pNorm = Math.round((pos / sum) * 100);
-        const nNorm = Math.round((neu / sum) * 100);
-        const negNorm = Math.max(0, 100 - pNorm - nNorm);
-        return {
-          period: typeof obj.period === 'string' && obj.period.trim() ? obj.period.trim() : 'Period',
-          positive: pNorm,
-          neutral: nNorm,
-          negative: negNorm,
-          searchVolumeIndex: clampNumber(obj.searchVolumeIndex, 0, 100) ?? 60,
-          driverNote: typeof obj.driverNote === 'string' ? obj.driverNote.trim() : undefined,
-        };
-      });
-
-      const sentimentSeries =
-        parsedSeries.length >= 3 ? parsedSeries : fallbackPayload.sentimentSeries;
-
-      const rawHotspots = Array.isArray(parsed.subregionHotspots) ? parsed.subregionHotspots : [];
-      const subregionHotspots =
-        rawHotspots.length > 0
-          ? rawHotspots.slice(0, 5).map((h) => {
-              const obj = (h ?? {}) as Record<string, unknown>;
-              return {
-                region:
-                  typeof obj.region === 'string' && obj.region.trim()
-                    ? obj.region.trim()
-                    : countryName,
-                interestIndex: clampNumber(obj.interestIndex, 0, 100) ?? 78,
-                topTopic:
-                  typeof obj.topTopic === 'string' && obj.topTopic.trim()
-                    ? obj.topTopic.trim()
-                    : topics[0]?.category || 'Tech & Startups',
-              };
-            })
-          : fallbackPayload.subregionHotspots;
-
-      const overallSentiment =
-        parsed.overallSentiment === 'positive' ||
-        parsed.overallSentiment === 'negative' ||
-        parsed.overallSentiment === 'neutral'
-          ? parsed.overallSentiment
-          : fallbackPayload.overallSentiment;
-
-      const groundingSources = extractGroundingSources(response);
-      const mergedSources = [...groundingSources, ...fallbackPayload.sources].filter(
-        (s, idx, arr) => arr.findIndex((x) => x.uri === s.uri) === idx
-      );
-
-      const payload = {
-        iso2,
-        iso3,
-        countryName,
-        horizon,
-        overallSentiment,
-        netSentimentScore:
-          clampNumber(parsed.netSentimentScore, -100, 100) ?? fallbackPayload.netSentimentScore,
-        takeaway:
-          typeof parsed.takeaway === 'string' && parsed.takeaway.trim()
-            ? parsed.takeaway.trim()
-            : fallbackPayload.takeaway,
-        topics,
-        sentimentSeries,
-        subregionHotspots,
-        feedSource:
-          filteredNews.length > 0
-            ? `Tech, AI & Business News RSS + Google Search (${countryName})`
-            : `Tech, AI & Business Search Intelligence (${countryName})`,
-        sources: mergedSources.slice(0, 8),
-        generatedAt: new Date().toISOString(),
-      };
-
-      trendsCache.set(cacheKey, { data: payload, ts: Date.now() });
-      res.json(payload);
     } catch (err) {
       if (isGeminiQuotaError(err)) {
         console.warn('[TerraPulse /api/trends-sentiment] Gemini API quota reached (429); serving live Google News RSS feed.');
@@ -2185,7 +1834,7 @@ export async function createExpressApp(options?: { withFrontend?: boolean }) {
 
   // Live Human-Interest Dispatches (UN OCHA ReliefWeb v1 + Google News Human-Interest RSS — Zero API key needed)
   const humanInterestCache = new Map<string, { data: unknown; ts: number }>();
-  const HUMAN_INTEREST_TTL = 1000 * 60 * 60; // 1 hour
+  const HUMAN_INTEREST_TTL = 1000 * 60 * 15;
 
   function classifyHumanInterestCategory(text: string):
     | 'Humanitarian & Relief'
@@ -2333,10 +1982,25 @@ export async function createExpressApp(options?: { withFrontend?: boolean }) {
       const payload = {
         iso3,
         countryName,
-        stories: combined,
-        sourcesUsed: [
-          ...(rwStories.length > 0 ? ['UN OCHA ReliefWeb'] : []),
-          ...(rssStories.length > 0 ? ['Google News Public RSS'] : []),
+        stories: combined.map((story) => ({
+          id: story.id,
+          title: story.title,
+          category: story.category,
+          sourceName: story.source,
+          publishedAt: story.publishedAt,
+          summary: story.summary,
+          url: story.url ?? '',
+        })),
+        reliefWebCount: rwStories.length,
+        newsCount: rssStories.length,
+        culturalHighlights: [],
+        sources: [
+          ...(rwStories.length > 0
+            ? [{ title: 'UN OCHA ReliefWeb', uri: 'https://reliefweb.int/' }]
+            : []),
+          ...(rssStories.length > 0
+            ? [{ title: 'Google News RSS', uri: 'https://news.google.com/' }]
+            : []),
         ],
         fetchedAt: new Date().toISOString(),
       };
@@ -2393,243 +2057,36 @@ export async function createExpressApp(options?: { withFrontend?: boolean }) {
         return;
       }
 
-      const ai = getGeminiClient();
-      if (!ai) {
-        res.status(503).json({
-          error: 'Deep sector workforce intelligence requires GEMINI_API_KEY in the server environment.',
-        });
-        return;
-      }
-
-      const ctx = body.laborContext ?? {};
-      const baselineLines = [
-        typeof ctx.totalLaborForce === 'number' ? `Total National Labor Force (World Bank/ILO): ${Math.round(ctx.totalLaborForce).toLocaleString('en-US')} workers` : '',
-        typeof ctx.agrEmplPct === 'number' ? `Agriculture Employment Share (ILO): ${ctx.agrEmplPct.toFixed(1)}%` : '',
-        typeof ctx.indEmplPct === 'number' ? `Industry Employment Share (ILO): ${ctx.indEmplPct.toFixed(1)}%` : '',
-        typeof ctx.srvEmplPct === 'number' ? `Services Employment Share (ILO): ${ctx.srvEmplPct.toFixed(1)}%` : '',
-        typeof ctx.urbanPct === 'number' ? `National Urbanization: ${ctx.urbanPct.toFixed(1)}%` : '',
-        typeof ctx.literacyPct === 'number' ? `Adult Literacy: ${ctx.literacyPct.toFixed(1)}%` : '',
-        typeof ctx.aiReadinessIndex === 'number' ? `National AI Readiness Index: ${ctx.aiReadinessIndex.toFixed(1)}/100` : '',
-      ]
-        .filter(Boolean)
-        .join('; ');
-
-      const prompt = [
-        `Build a structured, authoritative public-data Sector Workforce & Industry Intelligence profile for the "${sectorDef.label}" sector in ${countryName} (${iso3}, ${subregion || 'Global'}).`,
-        baselineLines ? `Official World Bank / ILO national anchors: ${baselineLines}.` : '',
-        `Use Google Search to retrieve real statistics from ILOSTAT, World Bank, OECD, WHO, national statistics offices (e.g., Stats SA, KNBS, NBS Nigeria, CAPMAS, BLS, Eurostat), and sector labor reports for ${countryName}.`,
-        `Return ONLY a single valid JSON object matching this exact schema:`,
-        `{`,
-        `  "workforceScale": {`,
-        `    "totalWorkers": number | null,`,
-        `    "totalWorkersDisplay": string (e.g. "1.42M workers" or "485,000 workers"),`,
-        `    "pctOfLaborForce": number | null,`,
-        `    "yoyEmploymentGrowthPct": number | null,`,
-        `    "takeaway": string (1 crisp plain-language sentence)`,
-        `  },`,
-        `  "ageDistribution": {`,
-        `    "medianAge": number | null,`,
-        `    "brackets": [`,
-        `      { "bracket": "18–24", "sharePct": number, "estimatedWorkers": number | null },`,
-        `      { "bracket": "25–34", "sharePct": number, "estimatedWorkers": number | null },`,
-        `      { "bracket": "35–44", "sharePct": number, "estimatedWorkers": number | null },`,
-        `      { "bracket": "45–54", "sharePct": number, "estimatedWorkers": number | null },`,
-        `      { "bracket": "55–64", "sharePct": number, "estimatedWorkers": number | null },`,
-        `      { "bracket": "65+", "sharePct": number, "estimatedWorkers": number | null }`,
-        `    ],`,
-        `    "takeaway": string (1 crisp sentence on worker age profile)`,
-        `  },`,
-        `  "demographics": {`,
-        `    "femalePct": number | null,`,
-        `    "malePct": number | null,`,
-        `    "urbanPct": number | null,`,
-        `    "ruralPct": number | null,`,
-        `    "regionalHubs": string[] (3-4 top cities/provinces for this sector in ${countryName}),`,
-        `    "education": [ { "level": string, "sharePct": number } ] (3-4 levels summing to ~100: e.g., Secondary/Vocational, Bachelor's/Tertiary, Postgraduate, Primary/Informal),`,
-        `    "wageBrackets": [ { "tier": string, "annualUsdRange": string, "sharePct": number } ] (3 tiers: Entry, Mid-Level, Senior/Specialist summing to ~100),`,
-        `    "medianAnnualWageUsd": string (e.g. "$14,800 / yr"),`,
-        `    "takeaway": string (1 crisp sentence)`,
-        `  },`,
-        `  "publicSectorIntelligence": {`,
-        `    "gdpContributionPct": number | null,`,
-        `    "productivityMetric": string (e.g. "$28,400 value added / worker"),`,
-        `    "aiAdoptionScore": number | null (0-100),`,
-        `    "automationExposureScore": number | null (0-100),`,
-        `    "unionizationRatePct": number | null,`,
-        `    "remoteWorkRatePct": number | null,`,
-        `    "majorEmployers": string[] (3-5 real major public/private employers in ${countryName} for this sector),`,
-        `    "openLaborDemand": string (concise summary of current hiring demand & skill shortages),`,
-        `    "takeaway": string (1 crisp sentence)`,
-        `  },`,
-        `  "provenance": [`,
-        `    { "agency": string (e.g. "ILOSTAT", "World Bank WDI", "National Statistics Office"), "dataset": string, "year": string }`,
-        `  ] (2-4 explicit dataset attributions)`,
-        `}`,
-        `Ensure ageDistribution.brackets shares sum to 100 and are consistent with totalWorkers when totalWorkers is known. Never invent fake company names—use real institutions/employers operating in ${countryName}.`,
-      ]
-        .filter(Boolean)
-        .join('\n');
-
-      const response = await generateGeminiGroundedContent(ai, {
-        contents: prompt,
-        systemInstruction:
-          'You are a labor economist and statistical agency analyst compiling structured public workforce datasets from ILO, World Bank, OECD, and national statistical offices. Return strictly valid JSON.',
-      });
-
-      const parsed = extractJsonObject<Record<string, unknown>>(response.text ?? '');
-      if (!parsed) {
-        res.status(502).json({ error: 'Unable to parse structured workforce profile from live data.' });
-        return;
-      }
-
-      const wf = (parsed.workforceScale as Record<string, unknown> | undefined) ?? {};
-      const age = (parsed.ageDistribution as Record<string, unknown> | undefined) ?? {};
-      const demo = (parsed.demographics as Record<string, unknown> | undefined) ?? {};
-      const pub = (parsed.publicSectorIntelligence as Record<string, unknown> | undefined) ?? {};
-
-      const totalWorkers = clampNumber(wf.totalWorkers, 0, 2_000_000_000);
-      const canonicalBrackets = ['18–24', '25–34', '35–44', '45–54', '55–64', '65+'] as const;
-      const rawBrackets = Array.isArray(age.brackets) ? age.brackets : [];
-      const bracketShares = canonicalBrackets.map((label, idx) => {
-        const matched = rawBrackets.find(
-          (b) =>
-            typeof b === 'object' &&
-            b !== null &&
-            String((b as Record<string, unknown>).bracket || '')
-              .replace(/-/g, '–')
-              .trim() === label
-        ) as Record<string, unknown> | undefined;
-        const fallbackObj = (rawBrackets[idx] as Record<string, unknown> | undefined) ?? {};
-        const share = clampNumber(matched?.sharePct ?? fallbackObj.sharePct, 0, 100) ?? 0;
-        return { label, share };
-      });
-      const shareSum = bracketShares.reduce((s, b) => s + b.share, 0);
-      const normalizedBrackets = bracketShares.map((b) => {
-        const sharePct = shareSum > 0 ? Number(((b.share / shareSum) * 100).toFixed(1)) : 0;
-        return {
-          bracket: b.label,
-          sharePct,
-          estimatedWorkers: totalWorkers !== null ? Math.round((totalWorkers * sharePct) / 100) : null,
-        };
-      });
-
-      const femalePct = clampNumber(demo.femalePct, 0, 100);
-      const malePct = clampNumber(demo.malePct, 0, 100) ?? (femalePct !== null ? Number((100 - femalePct).toFixed(1)) : null);
-      const urbanPct = clampNumber(demo.urbanPct, 0, 100);
-      const ruralPct = clampNumber(demo.ruralPct, 0, 100) ?? (urbanPct !== null ? Number((100 - urbanPct).toFixed(1)) : null);
-
-      const education = Array.isArray(demo.education)
-        ? demo.education
-            .slice(0, 5)
-            .map((e) => {
-              const obj = (e ?? {}) as Record<string, unknown>;
-              return {
-                level: typeof obj.level === 'string' ? obj.level.trim() : 'Other',
-                sharePct: clampNumber(obj.sharePct, 0, 100) ?? 0,
-              };
-            })
-            .filter((e) => e.sharePct > 0)
-        : [];
-
-      const wageBrackets = Array.isArray(demo.wageBrackets)
-        ? demo.wageBrackets.slice(0, 4).map((w) => {
-            const obj = (w ?? {}) as Record<string, unknown>;
-            return {
-              tier: typeof obj.tier === 'string' ? obj.tier.trim() : 'Tier',
-              annualUsdRange:
-                typeof obj.annualUsdRange === 'string' ? obj.annualUsdRange.trim() : 'N/A',
-              sharePct: clampNumber(obj.sharePct, 0, 100) ?? 0,
-            };
-          })
-        : [];
-
-      const provenance = Array.isArray(parsed.provenance)
-        ? parsed.provenance.slice(0, 5).map((p) => {
-            const obj = (p ?? {}) as Record<string, unknown>;
-            return {
-              agency: typeof obj.agency === 'string' && obj.agency.trim() ? obj.agency.trim() : 'ILOSTAT / World Bank',
-              dataset: typeof obj.dataset === 'string' && obj.dataset.trim() ? obj.dataset.trim() : 'Sector Labor Statistics',
-              year: typeof obj.year === 'string' && obj.year.trim() ? obj.year.trim() : '2024–2025',
-            };
-          })
-        : [{ agency: 'ILOSTAT / World Bank', dataset: 'National Labor Force Survey', year: '2024–2025' }];
-
-      const payload = {
+      const clientCtx = body.laborContext ?? {};
+      const anchors = await fetchEmploymentAnchors(iso3);
+      const pick = (live: number | null, fallback: number | null | undefined) =>
+        typeof live === 'number' && Number.isFinite(live)
+          ? live
+          : typeof fallback === 'number' && Number.isFinite(fallback)
+            ? fallback
+            : null;
+      const publishedWorkforce = buildWorkforceProfile({
         iso3,
         countryName,
         sectorId,
         sectorLabel: sectorDef.label,
-        workforceScale: {
-          totalWorkers,
-          totalWorkersDisplay:
-            typeof wf.totalWorkersDisplay === 'string' && wf.totalWorkersDisplay.trim()
-              ? wf.totalWorkersDisplay.trim()
-              : totalWorkers !== null
-                ? `${totalWorkers.toLocaleString('en-US')} workers`
-                : 'Data N/A',
-          pctOfLaborForce: clampNumber(wf.pctOfLaborForce, 0, 100),
-          yoyEmploymentGrowthPct: clampNumber(wf.yoyEmploymentGrowthPct, -50, 100),
-          takeaway:
-            typeof wf.takeaway === 'string' && wf.takeaway.trim()
-              ? wf.takeaway.trim()
-              : `Employment scale for ${sectorDef.label} in ${countryName}.`,
+        laborContext: {
+          totalLaborForce: pick(anchors.laborContext.totalLaborForce, clientCtx.totalLaborForce),
+          agrEmplPct: pick(anchors.laborContext.agrEmplPct, clientCtx.agrEmplPct),
+          indEmplPct: pick(anchors.laborContext.indEmplPct, clientCtx.indEmplPct),
+          srvEmplPct: pick(anchors.laborContext.srvEmplPct, clientCtx.srvEmplPct),
+          urbanPct: pick(anchors.laborContext.urbanPct, clientCtx.urbanPct),
+          femalePopPct: pick(anchors.laborContext.femalePopPct, clientCtx.femalePopPct),
+          literacyPct: pick(anchors.laborContext.literacyPct, clientCtx.literacyPct),
+          aiReadinessIndex: clientCtx.aiReadinessIndex ?? null,
         },
-        ageDistribution: {
-          medianAge: clampNumber(age.medianAge, 16, 75),
-          brackets: normalizedBrackets,
-          takeaway:
-            typeof age.takeaway === 'string' && age.takeaway.trim()
-              ? age.takeaway.trim()
-              : `Age cohort distribution across active ${sectorDef.label.toLowerCase()} workers.`,
-        },
-        demographics: {
-          femalePct,
-          malePct,
-          urbanPct,
-          ruralPct,
-          regionalHubs: Array.isArray(demo.regionalHubs)
-            ? demo.regionalHubs.filter((s): s is string => typeof s === 'string').slice(0, 5)
-            : [],
-          education,
-          wageBrackets,
-          medianAnnualWageUsd:
-            typeof demo.medianAnnualWageUsd === 'string' && demo.medianAnnualWageUsd.trim()
-              ? demo.medianAnnualWageUsd.trim()
-              : 'Data N/A',
-          takeaway:
-            typeof demo.takeaway === 'string' && demo.takeaway.trim()
-              ? demo.takeaway.trim()
-              : `Gender, educational attainment, and regional concentration across ${countryName}.`,
-        },
-        publicSectorIntelligence: {
-          gdpContributionPct: clampNumber(pub.gdpContributionPct, 0, 100),
-          productivityMetric:
-            typeof pub.productivityMetric === 'string' && pub.productivityMetric.trim()
-              ? pub.productivityMetric.trim()
-              : 'Data N/A',
-          aiAdoptionScore: clampNumber(pub.aiAdoptionScore, 0, 100),
-          automationExposureScore: clampNumber(pub.automationExposureScore, 0, 100),
-          unionizationRatePct: clampNumber(pub.unionizationRatePct, 0, 100),
-          remoteWorkRatePct: clampNumber(pub.remoteWorkRatePct, 0, 100),
-          majorEmployers: Array.isArray(pub.majorEmployers)
-            ? pub.majorEmployers.filter((s): s is string => typeof s === 'string').slice(0, 6)
-            : [],
-          openLaborDemand:
-            typeof pub.openLaborDemand === 'string' && pub.openLaborDemand.trim()
-              ? pub.openLaborDemand.trim()
-              : 'Moderate hiring demand across technical and operational roles.',
-          takeaway:
-            typeof pub.takeaway === 'string' && pub.takeaway.trim()
-              ? pub.takeaway.trim()
-              : `Productivity, AI adoption, and employer footprint in ${countryName}'s ${sectorDef.label.toLowerCase()} sector.`,
-        },
-        provenance,
-        sources: extractGroundingSources(response),
+        seriesYear: anchors.yearLabel,
         generatedAt: new Date().toISOString(),
-      };
+      });
+      workforceCache.set(cacheKey, { data: publishedWorkforce, ts: Date.now() });
+      res.json(publishedWorkforce);
+      return;
 
-      workforceCache.set(cacheKey, { data: payload, ts: Date.now() });
-      res.json(payload);
     } catch (err) {
       if (isGeminiQuotaError(err)) {
         console.warn('[TerraPulse /api/sector-workforce] Gemini API quota reached (429).');
@@ -2724,6 +2181,11 @@ export async function createExpressApp(options?: { withFrontend?: boolean }) {
     }
   }
 
+  const imfSeriesCache = new Map<
+    string,
+    { ts: number; series: Record<string, Record<string, number>> }
+  >();
+
   async function fetchImfMetric(params: {
     iso3: string;
     id: string;
@@ -2749,16 +2211,27 @@ export async function createExpressApp(options?: { withFrontend?: boolean }) {
     };
 
     try {
-      const url = `https://www.imf.org/external/datamapper/api/v1/${encodeURIComponent(params.code)}/${encodeURIComponent(params.iso3)}`;
-      const res = await fetch(url, {
-        signal: AbortSignal.timeout(5500),
-        headers: { Accept: 'application/json', 'User-Agent': 'LEFATSHE.WORLD/2.0' },
-      });
-      if (!res.ok) return baseMetric;
-      const json = (await res.json()) as {
-        values?: Record<string, Record<string, Record<string, number>>>;
-      };
-      const countrySeries = json.values?.[params.code]?.[params.iso3];
+      const cachedSeries = imfSeriesCache.get(params.code);
+      let series = cachedSeries && Date.now() - cachedSeries.ts < 1000 * 60 * 60 * 12 ? cachedSeries.series : null;
+      if (!series) {
+        const url = `https://www.imf.org/external/datamapper/api/v1/${encodeURIComponent(params.code)}`;
+        const res = await fetch(url, {
+          signal: AbortSignal.timeout(12000),
+          headers: {
+            Accept: 'application/json',
+            'User-Agent': 'Mozilla/5.0 (compatible; LEFATSHE.WORLD/1.0; +https://lefatshe.world)',
+          },
+        });
+        if (!res.ok) return baseMetric;
+        const text = await res.text();
+        if (!text.trim().startsWith('{')) return baseMetric;
+        const json = JSON.parse(text) as {
+          values?: Record<string, Record<string, Record<string, number>>>;
+        };
+        series = json.values?.[params.code] ?? null;
+        if (series) imfSeriesCache.set(params.code, { ts: Date.now(), series });
+      }
+      const countrySeries = series?.[params.iso3];
       if (!countrySeries || typeof countrySeries !== 'object') return baseMetric;
 
       const currentYear = new Date().getUTCFullYear();
@@ -2816,10 +2289,14 @@ export async function createExpressApp(options?: { withFrontend?: boolean }) {
 
     if (!params.m49) return baseMetric;
     try {
-      const url = `https://unstats.un.org/sdgapi/v1/sdg/Series/Data?seriesCode=${encodeURIComponent(params.seriesCode)}&areaCode=${encodeURIComponent(params.m49)}&pageSize=30`;
+      const area = params.m49.padStart(3, '0');
+      const url = `https://unstats.un.org/sdgapi/v1/sdg/Series/Data?seriesCode=${encodeURIComponent(params.seriesCode)}&areaCode=${encodeURIComponent(area)}&pageSize=200`;
       const res = await fetch(url, {
-        signal: AbortSignal.timeout(5500),
-        headers: { Accept: 'application/json', 'User-Agent': 'LEFATSHE.WORLD/2.0' },
+        signal: AbortSignal.timeout(12000),
+        headers: {
+          Accept: 'application/json',
+          'User-Agent': 'Mozilla/5.0 (compatible; LEFATSHE.WORLD/1.0; +https://lefatshe.world)',
+        },
       });
       if (!res.ok) return baseMetric;
       const json = (await res.json()) as { data?: UnSdgRow[] };
@@ -2862,7 +2339,21 @@ export async function createExpressApp(options?: { withFrontend?: boolean }) {
       return;
     }
     const rawCcn3 = sanitizeShortString(req.query.ccn3, 4);
-    const m49Code = /^\d{1,3}$/.test(rawCcn3) ? String(Number(rawCcn3)) : null;
+    let m49Code = /^\d{1,3}$/.test(rawCcn3) ? String(Number(rawCcn3)) : null;
+    if (!m49Code) {
+      try {
+        const metaRes = await fetch(
+          `https://restcountries.com/v3.1/alpha/${rawIso3}?fields=ccn3`,
+          { signal: AbortSignal.timeout(5000), headers: { Accept: 'application/json' } }
+        );
+        if (metaRes.ok) {
+          const meta = (await metaRes.json()) as { ccn3?: string };
+          if (meta.ccn3 && /^\d+$/.test(meta.ccn3)) m49Code = String(Number(meta.ccn3));
+        }
+      } catch {
+        // UNSD stays empty when no numeric area code can be resolved.
+      }
+    }
     const forceRefresh = req.query.refresh === '1';
 
     const cached = officialStatsCache.get(rawIso3);
@@ -3346,7 +2837,13 @@ export async function createExpressApp(options?: { withFrontend?: boolean }) {
         }
       }
 
-      const videos = searchVideos.length > 0 ? searchVideos : channelVideos.slice(0, 8);
+      const placeFilter =
+        kind === 'country' || kind === 'region'
+          ? (item: YouTubeVideoItem) => titleMatchesNewsArea(item.title, areaName || query, iso3)
+          : () => true;
+      const relevantSearch = searchVideos.filter(placeFilter);
+      const relevantChannels = channelVideos.filter(placeFilter);
+      const videos = relevantSearch.length > 0 ? relevantSearch : relevantChannels.slice(0, 8);
 
       const payload: YouTubeNewsPayload = {
         contextKey,
@@ -3354,7 +2851,7 @@ export async function createExpressApp(options?: { withFrontend?: boolean }) {
         kind,
         query,
         videos,
-        channelVideos: channelVideos.slice(0, 10),
+        channelVideos: relevantChannels.slice(0, 10),
         channels: combinedChannels,
         fetchedAt: new Date().toISOString(),
       };

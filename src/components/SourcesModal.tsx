@@ -4,6 +4,8 @@ import { AnimatePresence, motion } from 'motion/react';
 import { ALL_WORLD_BANK_INDICATORS } from '../data/africaConstants';
 import { getIndicatorSourceMeta } from '../utils/officialSources';
 import { modalBackdropVariants, modalZoomVariants } from '../utils/motionPresets';
+import { BuiltByCredit } from './BuiltByCredit';
+import { PanelErrorBoundary } from './PanelErrorBoundary';
 
 interface SourcesModalProps {
   isOpen: boolean;
@@ -21,6 +23,7 @@ export function SourcesModal({ isOpen, onClose }: SourcesModalProps) {
   }, [isOpen, onClose]);
 
   return (
+    <PanelErrorBoundary title="Sources" resetKey={String(isOpen)}>
     <AnimatePresence>
       {isOpen && (
         <motion.div
@@ -166,16 +169,17 @@ export function SourcesModal({ isOpen, onClose }: SourcesModalProps) {
           </div>
 
           <div className="rounded-xl glass-panel-subtle p-3.5 text-[11px] text-slate-600 dark:text-slate-400">
-            <strong className="text-slate-900 dark:text-slate-200">Live Pull &amp; Attribution:</strong>{' '}
-            Selecting any nation fetches live official releases from WHO, UNSD, IMF, World Bank,
-            UN OCHA ReliefWeb, Wikipedia, and Open-Meteo. Every metric displays its originating
-            agency and exact collection year so you always know where a number came from and when it
-            was collected.
+            <strong className="text-slate-900 dark:text-slate-200">Live pull:</strong>{' '}
+            Country views request World Bank, Wikipedia, Open-Meteo, Google News RSS, and hazard
+            feeds. IMF DataMapper is requested when that host responds. Briefings list each source
+            and the time they were composed. The AI readiness choropleth is a bundled annual benchmark.
           </div>
+          <BuiltByCredit className="px-1" />
         </div>
           </motion.div>
         </motion.div>
       )}
     </AnimatePresence>
+    </PanelErrorBoundary>
   );
 }

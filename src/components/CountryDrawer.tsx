@@ -58,6 +58,8 @@ import {
   formatYears,
 } from '../utils/atlasMath';
 import { CountryFlag } from './CountryFlag';
+import { PanelErrorBoundary } from './PanelErrorBoundary';
+import { useDismissOverlay } from './FloatingOverlay';
 import { AiTrendsTab } from './AiTrendsTab';
 import { HumanInterestTab } from './HumanInterestTab';
 import { IndustryDeepDive } from './IndustryDeepDive';
@@ -258,6 +260,8 @@ export function CountryDrawer({
   const [linkCopied, setLinkCopied] = useState(false);
   const [gdpChartMode, setGdpChartMode] = useState<'nominal' | 'perCapita'>('nominal');
   const tabPanelRef = useRef<HTMLDivElement>(null);
+  const drawerRef = useRef<HTMLElement>(null);
+  useDismissOverlay(Boolean(country), onClose, drawerRef);
 
   const isLight = visualTheme === 'light';
 
@@ -462,6 +466,7 @@ export function CountryDrawer({
           exit="exit"
           role="dialog"
           aria-label={`${country.name} country intelligence drawer`}
+          ref={drawerRef}
           data-testid="country-drawer"
           className={`fixed right-0 top-0 z-40 flex flex-col liquid-glass modal-luminous-shell border-l border-slate-900/12 dark:border-white/15 ${
             liveFeedVisible ? 'bottom-10' : 'bottom-0'
@@ -544,6 +549,7 @@ export function CountryDrawer({
             <button
               type="button"
               data-testid="drawer-youtube-btn"
+              data-overlay-anchor="youtube"
               onClick={() => onOpenYouTubeNews(country)}
               aria-pressed={youtubePlayerOpen}
               aria-label={`Watch live YouTube news and channels for ${country.name}`}
@@ -588,8 +594,8 @@ export function CountryDrawer({
           <button
             type="button"
             onClick={() => void handleShareClick()}
-            aria-label="Copy shareable deep link to this country view"
-            title={linkCopied ? 'Deep link copied!' : 'Copy shareable deep link'}
+            aria-label="Share this country view"
+            title={linkCopied ? 'Link copied' : 'Share this country, tab, and map view'}
             data-testid="share-deep-link-btn"
             className={`glass-interactive hidden sm:flex h-8 items-center gap-1 rounded-lg border px-2 text-[11px] font-medium whitespace-nowrap ${
               linkCopied
@@ -619,6 +625,7 @@ export function CountryDrawer({
           <button
             type="button"
             onClick={onClose}
+            data-testid="close-country-drawer"
             aria-label="Close country drawer"
             className="glass-interactive flex h-8 w-8 items-center justify-center rounded-lg border border-slate-900/12 dark:border-white/10 bg-white/70 dark:bg-white/[0.05] text-slate-600 dark:text-slate-300 hover:bg-slate-900/10 dark:hover:bg-white/10 hover:text-slate-950 dark:hover:text-white"
           >
@@ -678,6 +685,10 @@ export function CountryDrawer({
           expanded ? 'mx-auto w-full max-w-5xl' : ''
         }`}
       >
+        <PanelErrorBoundary
+          title="Country profile"
+          resetKey={`${country.cca3}:${activeTab}:${selectedSector ?? ''}`}
+        >
         {/* TAB 1: OVERVIEW */}
         {activeTab === 'overview' && (
           <div className="space-y-5">
@@ -1356,6 +1367,7 @@ export function CountryDrawer({
                   <button
                     type="button"
                     onClick={() => onChangeTab('sectors')}
+                    data-testid="open-sector-explorer"
                     className="glass-interactive flex items-center justify-between gap-2.5 rounded-xl border border-cyan-600/30 dark:border-cyan-400/25 bg-cyan-600/[0.08] dark:bg-cyan-500/[0.08] px-3.5 py-3 text-left hover:border-cyan-600/50 dark:hover:border-cyan-400/45 hover:bg-cyan-600/[0.14] dark:hover:bg-cyan-500/[0.14]"
                   >
                     <div className="min-w-0">
@@ -1468,7 +1480,10 @@ export function CountryDrawer({
                     </span>
                   </div>
 
-                  {age0to14 && age15to64 && age65Plus ? (
+                  {age0to14 &&
+                  age15to64 &&
+                  age65Plus &&
+                  [age0to14.value, age15to64.value, age65Plus.value].every((n) => Number.isFinite(n)) ? (
                     <>
                       <div className="mt-3.5 flex h-4 w-full overflow-hidden rounded-full bg-slate-200 dark:bg-slate-800">
                         <div
@@ -1684,7 +1699,11 @@ export function CountryDrawer({
                   <DrawerMetricCard
                     layoutId={demographicsSlots[2]}
                     label="Total Fertility Rate"
-                    value={fertility ? `${fertility.value.toFixed(2)} births/woman` : DATA_NA_LABEL}
+                    value={
+                      fertility && Number.isFinite(fertility.value)
+                        ? `${fertility.value.toFixed(2)} births/woman`
+                        : DATA_NA_LABEL
+                    }
                     year={fertility?.year}
                     source="UN Population Division"
                   />
@@ -1887,6 +1906,7 @@ export function CountryDrawer({
             onRequestBriefing={onRequestBriefing}
           />
         )}
+        </PanelErrorBoundary>
       </motion.div>
       </LayoutGroup>
         </motion.aside>

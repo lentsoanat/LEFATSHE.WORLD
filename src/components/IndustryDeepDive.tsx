@@ -744,10 +744,22 @@ export function IndustryDeepDive({
     const agrMap = new Map<number, number>();
     const srvMap = new Map<number, number>();
 
-    (indicators?.['NV.IND.MANF.KD.ZG']?.history ?? []).forEach((p) => mfgMap.set(p.year, p.value));
-    (indicators?.['NV.IND.TOTL.KD.ZG']?.history ?? []).forEach((p) => indMap.set(p.year, p.value));
-    (indicators?.['NV.AGR.TOTL.KD.ZG']?.history ?? []).forEach((p) => agrMap.set(p.year, p.value));
-    (indicators?.['NV.SRV.TOTL.KD.ZG']?.history ?? []).forEach((p) => srvMap.set(p.year, p.value));
+    const series = (code: string) => {
+      const history = indicators?.[code as keyof typeof indicators]?.history;
+      return Array.isArray(history) ? history : [];
+    };
+    series('NV.IND.MANF.KD.ZG').forEach((p) => {
+      if (Number.isFinite(p?.year) && Number.isFinite(p?.value)) mfgMap.set(p.year, p.value);
+    });
+    series('NV.IND.TOTL.KD.ZG').forEach((p) => {
+      if (Number.isFinite(p?.year) && Number.isFinite(p?.value)) indMap.set(p.year, p.value);
+    });
+    series('NV.AGR.TOTL.KD.ZG').forEach((p) => {
+      if (Number.isFinite(p?.year) && Number.isFinite(p?.value)) agrMap.set(p.year, p.value);
+    });
+    series('NV.SRV.TOTL.KD.ZG').forEach((p) => {
+      if (Number.isFinite(p?.year) && Number.isFinite(p?.value)) srvMap.set(p.year, p.value);
+    });
 
     const years = Array.from(
       new Set([...mfgMap.keys(), ...indMap.keys(), ...agrMap.keys(), ...srvMap.keys()])
@@ -801,16 +813,22 @@ export function IndustryDeepDive({
   );
 
   const validDonutSectors = gdpDonutSectors.filter(
-    (s): s is typeof s & { value: number } => s.value !== null
+    (s): s is typeof s & { value: number } => typeof s.value === 'number' && Number.isFinite(s.value)
   );
 
   const economyComboData = useMemo(() => {
     const gdpMap = new Map<number, number>();
     const growthMap = new Map<number, number>();
-    (indicators?.['NY.GDP.MKTP.CD']?.history ?? []).forEach((p) => gdpMap.set(p.year, p.value));
-    (indicators?.['NY.GDP.MKTP.KD.ZG']?.history ?? []).forEach((p) =>
-      growthMap.set(p.year, p.value)
-    );
+    const points = (code: string) => {
+      const history = indicators?.[code as keyof typeof indicators]?.history;
+      return Array.isArray(history) ? history : [];
+    };
+    points('NY.GDP.MKTP.CD').forEach((p) => {
+      if (Number.isFinite(p?.year) && Number.isFinite(p?.value)) gdpMap.set(p.year, p.value);
+    });
+    points('NY.GDP.MKTP.KD.ZG').forEach((p) => {
+      if (Number.isFinite(p?.year) && Number.isFinite(p?.value)) growthMap.set(p.year, p.value);
+    });
     const years = Array.from(new Set([...gdpMap.keys(), ...growthMap.keys()])).sort(
       (a, b) => a - b
     );
@@ -1030,7 +1048,7 @@ export function IndustryDeepDive({
               <BriefingMarkdown markdown={activeReport.content} />
               <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-900/10 dark:border-white/10 pt-2.5 text-[11px] text-slate-600 dark:text-slate-400">
                 <span>
-                  Updated {new Date(activeReport.generatedAt).toLocaleString()} · Live Google Search
+                  Updated {new Date(activeReport.generatedAt).toLocaleString()} · public sources
                 </span>
                 <span className="font-mono text-slate-500">
                   {activeReport.sources.length} source{activeReport.sources.length === 1 ? '' : 's'}
@@ -1143,7 +1161,7 @@ export function IndustryDeepDive({
                       </div>
                     </td>
                     <td className="px-3 py-2.5 text-right font-mono tabular-nums">
-                      {row.share ? (
+                      {row.share && Number.isFinite(row.share.value) ? (
                         <div>
                           <div className="font-semibold text-slate-950 dark:text-white">
                             {row.share.value.toFixed(1)}%

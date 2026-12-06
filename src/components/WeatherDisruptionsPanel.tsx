@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import {
   CloudLightning,
   Crosshair,
@@ -22,6 +22,8 @@ import {
   formatDisruptionAge,
 } from '../utils/weatherDisruptions';
 import { floatingPanelVariants } from '../utils/motionPresets';
+import { useDismissOverlay } from './FloatingOverlay';
+import { PanelErrorBoundary } from './PanelErrorBoundary';
 
 interface WeatherDisruptionsPanelProps {
   open: boolean;
@@ -73,6 +75,8 @@ export function WeatherDisruptionsPanel({
   onRefresh,
   onClose,
 }: WeatherDisruptionsPanelProps) {
+  const panelRef = useRef<HTMLElement>(null);
+  useDismissOverlay(open, onClose, panelRef, 'weather');
   const [activeTab, setActiveTab] = useState<'ocean' | 'hazards'>('ocean');
   const [categoryFilter, setCategoryFilter] = useState<'all' | WeatherDisruptionCategory>('all');
 
@@ -88,6 +92,7 @@ export function WeatherDisruptionsPanel({
   const isBusy = loading || loadingTurmoil;
 
   return (
+    <PanelErrorBoundary title="Weather watch" resetKey={String(open)}>
     <AnimatePresence>
       {open && (
         <motion.aside
@@ -97,8 +102,9 @@ export function WeatherDisruptionsPanel({
           animate="visible"
           exit="exit"
           aria-label="Live ocean turmoil and global weather hazard watch"
+          ref={panelRef}
           data-testid="weather-disruptions-panel"
-          className="pointer-events-auto fixed right-16 bottom-24 z-30 flex w-[min(372px,calc(100vw-5rem))] max-h-[min(64vh,540px)] flex-col overflow-hidden rounded-2xl liquid-glass modal-luminous-shell sm:right-20 sm:bottom-24"
+          className="pointer-events-auto fixed right-3 bottom-24 z-30 flex w-[min(372px,calc(100vw-1.5rem))] max-h-[min(64vh,540px)] flex-col overflow-hidden rounded-2xl liquid-glass modal-luminous-shell sm:right-20 sm:bottom-24"
         >
       {/* Header */}
       <div className="flex items-start justify-between gap-2 border-b border-slate-900/10 dark:border-white/10 px-4 py-3">
@@ -480,6 +486,7 @@ export function WeatherDisruptionsPanel({
         </motion.aside>
       )}
     </AnimatePresence>
+    </PanelErrorBoundary>
   );
 }
 

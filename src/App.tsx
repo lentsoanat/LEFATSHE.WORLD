@@ -37,6 +37,7 @@ import type {
   CountryOverviewMetrics,
   CountrySectorReport,
   CountryTrendsSentiment,
+  AtlasCameraState,
   DrawerTab,
   EncyclopediaSourceId,
   FlowCorridor,
@@ -79,7 +80,11 @@ import {
   loadBookmarksFromStorage,
   saveBookmarksToStorage,
 } from './utils/bookmarks';
-import { AtlasMap, type AtlasMapHandle } from './components/AtlasMap';
+import type { AtlasMapHandle } from './components/AtlasMap';
+
+const AtlasMap = lazy(() =>
+  import('./components/AtlasMap').then((module) => ({ default: module.AtlasMap }))
+);
 import { TopBar } from './components/TopBar';
 import { MapControlsHud } from './components/MapControlsHud';
 import { MapLegend } from './components/MapLegend';
@@ -252,7 +257,9 @@ export default function App() {
   const [regionFocus, setRegionFocus] = useState<RegionFocus>(
     initialDeepLink.region ?? 'africa'
   );
-  const [subregion, setSubregion] = useState<SubregionFilter>('All');
+  const [subregion, setSubregion] = useState<SubregionFilter>(
+    (initialDeepLink.subregion as SubregionFilter) || 'All'
+  );
   const [projectionMode, setProjectionMode] = useState<ProjectionMode>(
     initialDeepLink.projection ?? '2d'
   );
@@ -287,7 +294,7 @@ export default function App() {
   const [loadingWeatherDisruptions, setLoadingWeatherDisruptions] = useState(false);
   const [oceanTurmoilPayload, setOceanTurmoilPayload] = useState<OceanTurmoilPayload | null>(null);
   const [loadingOceanTurmoil, setLoadingOceanTurmoil] = useState(false);
-  const [weatherPanelOpen, setWeatherPanelOpen] = useState(false);
+  const [weatherPanelOpen, setWeatherPanelOpen] = useState(initialDeepLink.panel === 'weather');
   const [selectedDisruptionId, setSelectedDisruptionId] = useState<string | null>(null);
   const [selectedTurmoilId, setSelectedTurmoilId] = useState<string | null>(null);
   const [focusCoords, setFocusCoords] = useState<{
@@ -304,7 +311,9 @@ export default function App() {
   const [lastCountrySyncByIso3, setLastCountrySyncByIso3] = useState<Record<string, number>>({});
 
   const [selectedIso3, setSelectedIso3] = useState<string | null>(null);
-  const [drawerOpen, setDrawerOpen] = useState(false);
+  const [drawerOpen, setDrawerOpen] = useState(
+    Boolean(initialDeepLink.country) && !initialDeepLink.drawerClosed
+  );
   const [flowPopup, setFlowPopup] = useState<{
     open: boolean;
     metric: ChoroplethMetricKey;
@@ -321,12 +330,17 @@ export default function App() {
 
   const [compareSlots, setCompareSlots] = useState<
     [string | null, string | null, string | null]
-  >([null, null, null]);
-  const [compareOpen, setCompareOpen] = useState(false);
-  const [sourcesOpen, setSourcesOpen] = useState(false);
+  >([
+    initialDeepLink.compare?.[0] ?? null,
+    initialDeepLink.compare?.[1] ?? null,
+    initialDeepLink.compare?.[2] ?? null,
+  ]);
+  const [compareOpen, setCompareOpen] = useState(initialDeepLink.panel === 'compare');
+  const [sourcesOpen, setSourcesOpen] = useState(initialDeepLink.panel === 'sources');
 
   // Draggable, minimizable, fullscreenable YouTube area news & local channels mini player
-  const [youtubeOpen, setYoutubeOpen] = useState(false);
+  const [youtubeOpen, setYoutubeOpen] = useState(initialDeepLink.panel === 'tv');
+  const [shareToast, setShareToast] = useState<string | null>(null);
   const [youtubeMode, setYoutubeMode] = useState<YouTubePlayerDisplayMode>('floating');
   const [youtubeContext, setYoutubeContext] = useState<YouTubeNewsContext | null>(null);
 
@@ -453,6 +467,8 @@ export default function App() {
     const initialScope =
       initialDeepLink.region && initialDeepLink.region !== 'africa' ? 'all' : 'africa';
     let cancelled = false;
+    const start = () => {
+      if (cancelled) return;
     void loadWeatherDisruptions(false);
     void loadOceanTurmoil(false);
     void loadBaseData(initialScope, false).then(() => {
@@ -470,8 +486,11 @@ export default function App() {
           });
       }
     });
+    };
+    const frame = window.requestAnimationFrame(start);
     return () => {
       cancelled = true;
+      window.cancelAnimationFrame(frame);
     };
   }, [loadBaseData, loadWeatherDisruptions, loadOceanTurmoil, initialDeepLink.region]);
 
@@ -1161,11 +1180,21 @@ export default function App() {
     }
   }, [countries, regionFocus, subregion, selectedIso3, handleSelectCountry]);
 
-  // Keep the address bar aligned with the open country, tab, metric, region, and projection.
-  useEffect(() => {
-    const search = buildDeepLinkSearchParams({
+  const buildShareSearch = useCallback(() => {
+    const camera = atlasMapRef.current?.getCameraState();
+    const compare = compareSlots.filter((iso): iso is string => Boolean(iso));
+    const panel = compareOpen
+      ? 'compare'
+      : sourcesOpen
+        ? 'sources'
+        : weatherPanelOpen
+          ? 'weather'
+          : youtubeOpen
+            ? 'tv'
+            : undefined;
+    return buildDeepLinkSearchParams({
       country: selectedIso3 ?? undefined,
-      tab: activeDrawerTab,
+      tab: drawerOpen ? activeDrawerTab : undefined,
       sector: activeSectorId,
       horizon: trendsHorizon,
       metric: activeMetric,
@@ -1175,14 +1204,20 @@ export default function App() {
       air: particleLayers.airRoutes,
       rail: particleLayers.railCorridors,
       cables: particleLayers.internetCables,
+      subregion,
+      zoom2d: camera?.zoom2d,
+      panX: camera?.pan2dNorm.x,
+      panY: camera?.pan2dNorm.y,
+      rotLambda: projectionMode === '3d' ? camera?.rotation3d[0] : undefined,
+      rotPhi: projectionMode === '3d' ? camera?.rotation3d[1] : undefined,
+      zoom3d: projectionMode === '3d' ? camera?.zoom3d : undefined,
+      compare,
+      panel,
+      drawerClosed: Boolean(selectedIso3) && !drawerOpen,
     });
-    const next = `${window.location.pathname}${search}`;
-    const current = `${window.location.pathname}${window.location.search}`;
-    if (current !== next) {
-      window.history.replaceState(null, '', next);
-    }
   }, [
     selectedIso3,
+    drawerOpen,
     activeDrawerTab,
     activeSectorId,
     trendsHorizon,
@@ -1190,43 +1225,105 @@ export default function App() {
     regionFocus,
     projectionMode,
     particleLayers,
+    subregion,
+    compareSlots,
+    compareOpen,
+    sourcesOpen,
+    weatherPanelOpen,
+    youtubeOpen,
   ]);
 
-  // Shareable Deep Link builder + clipboard copy
-  const handleCopyShareLink = useCallback(async (): Promise<boolean> => {
-    const search = buildDeepLinkSearchParams({
-      country: selectedIso3 ?? undefined,
-      tab: activeDrawerTab,
-      sector: activeSectorId,
-      horizon: trendsHorizon,
-      metric: activeMetric,
-      region: regionFocus,
-      projection: projectionMode,
-      shipping: particleLayers.shippingLanes,
-      air: particleLayers.airRoutes,
-      rail: particleLayers.railCorridors,
-      cables: particleLayers.internetCables,
-    });
-    const url = `${window.location.origin}${window.location.pathname}${search}`;
-    try {
-      window.history.replaceState(null, '', `${window.location.pathname}${search}`);
-      if (navigator.clipboard?.writeText) {
-        await navigator.clipboard.writeText(url);
-      }
-      return true;
-    } catch {
-      return true;
+  // Keep the address bar aligned with the open view, including the camera once the map has one.
+  useEffect(() => {
+    const write = () => {
+      const search = buildShareSearch();
+      const next = `${window.location.pathname}${search}`;
+      const current = `${window.location.pathname}${window.location.search}`;
+      if (current !== next) window.history.replaceState(null, '', next);
+    };
+    write();
+    const timer = window.setInterval(write, 900);
+    return () => window.clearInterval(timer);
+  }, [buildShareSearch]);
+
+  const shareCameraAppliedRef = useRef(false);
+  useEffect(() => {
+    if (shareCameraAppliedRef.current) return;
+    if (pendingDeepLinkCountryRef.current) return;
+    const link = initialDeepLink;
+    const hasCamera =
+      link.zoom2d !== undefined ||
+      link.panX !== undefined ||
+      link.panY !== undefined ||
+      link.rotLambda !== undefined ||
+      link.rotPhi !== undefined ||
+      link.zoom3d !== undefined;
+    setCompareOpen(link.panel === 'compare');
+    setSourcesOpen(link.panel === 'sources');
+    setWeatherPanelOpen(link.panel === 'weather');
+    setYoutubeOpen(link.panel === 'tv');
+    if (link.drawerClosed) setDrawerOpen(false);
+    else if (link.country) setDrawerOpen(true);
+    if (!hasCamera) {
+      shareCameraAppliedRef.current = true;
+      return;
     }
-  }, [
-    selectedIso3,
-    activeDrawerTab,
-    activeSectorId,
-    trendsHorizon,
-    activeMetric,
-    regionFocus,
-    projectionMode,
-    particleLayers,
-  ]);
+    const map = atlasMapRef.current;
+    if (!map) return;
+    const current = map.getCameraState();
+    const camera: AtlasCameraState = {
+      ...current,
+      projectionMode: link.projection ?? current.projectionMode,
+      regionFocus: link.region ?? current.regionFocus,
+      subregion: (link.subregion as SubregionFilter) || current.subregion,
+      zoom2d: link.zoom2d ?? current.zoom2d,
+      pan2dNorm: {
+        x: link.panX ?? current.pan2dNorm.x,
+        y: link.panY ?? current.pan2dNorm.y,
+      },
+      rotation3d: [
+        link.rotLambda ?? current.rotation3d[0],
+        link.rotPhi ?? current.rotation3d[1],
+        0,
+      ],
+      zoom3d: link.zoom3d ?? current.zoom3d,
+      globeAutoSpin: false,
+    };
+    map.applyCameraState(camera, 'Shared view');
+    shareCameraAppliedRef.current = true;
+  }, [countries, worldFeatures, selectedIso3, initialDeepLink]);
+
+  // Shareable Deep Link builder. Phones use the system share sheet; desktop copies the URL.
+  const handleCopyShareLink = useCallback(async (): Promise<boolean> => {
+    const search = buildShareSearch();
+    const url = `${window.location.origin}/atlas${search}`;
+    const countryName = selectedIso3 ? countriesByIso3[selectedIso3]?.name : null;
+    const title = countryName ? `${countryName} on LEFATSHE.WORLD` : 'LEFATSHE.WORLD';
+    const text = countryName
+      ? `Open this view of ${countryName}.`
+      : 'Open this atlas view.';
+    window.history.replaceState(null, '', `/atlas${search}`);
+    const coarse =
+      typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches;
+    if (coarse && typeof navigator.share === 'function') {
+      try {
+        await navigator.share({ title, text, url });
+        setShareToast('Shared');
+        window.setTimeout(() => setShareToast(null), 2200);
+        return true;
+      } catch (err) {
+        if (err instanceof DOMException && err.name === 'AbortError') return false;
+      }
+    }
+    try {
+      await navigator.clipboard?.writeText(url);
+    } catch {
+      // The address bar still holds the link.
+    }
+    setShareToast('Link copied');
+    window.setTimeout(() => setShareToast(null), 2200);
+    return true;
+  }, [buildShareSearch, selectedIso3, countriesByIso3]);
 
   // Global shortcuts: R for random nation, H to toggle Focus Mode (Hide UI), Esc to exit Focus Mode
   useEffect(() => {
@@ -1764,6 +1861,15 @@ export default function App() {
         >
           Skip to map
         </a>
+        {shareToast && (
+          <div
+            role="status"
+            data-testid="share-toast"
+            className="pointer-events-none fixed bottom-6 left-1/2 z-[90] -translate-x-1/2 rounded-full bg-slate-950/90 px-4 py-2 text-sm font-medium text-white shadow-lg"
+          >
+            {shareToast}
+          </div>
+        )}
         {/* Top Floating Liquid Glass Navigation, Unified Region Switcher, Focus Mode & Display Settings */}
         <AnimatePresence>
           {!focusMode && (
@@ -1857,6 +1963,13 @@ export default function App() {
 
         {/* Full-Viewport Interactive Cartographic Canvas with Smooth Damped Zoom/Inertia */}
         <main id="atlas-map" className="h-full w-full">
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-0 flex items-center justify-center"
+          >
+            <div className="h-48 w-48 rounded-full bg-[radial-gradient(circle_at_32%_30%,#a5f3fc_0%,#0891b2_26%,#0c2340_62%,transparent_74%)] opacity-80 sm:h-72 sm:w-72" />
+          </div>
+          <Suspense fallback={null}>
           <AtlasMap
             ref={atlasMapRef}
             features={worldFeatures}
@@ -1893,6 +2006,7 @@ export default function App() {
               setWeatherPanelOpen(true);
             }}
           />
+          </Suspense>
         </main>
 
         {/* Left Tuckable 3-Tab Map Studio & Right Spatial Navigation Stack */}

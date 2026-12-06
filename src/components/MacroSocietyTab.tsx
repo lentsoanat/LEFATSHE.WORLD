@@ -620,19 +620,25 @@ export function MacroSocietyTab({
           />
           <MacroTile
             label="Fertility Rate"
-            value={fertility ? `${fertility.value.toFixed(2)} births/w` : DATA_NA_LABEL}
+            value={
+              fertility && Number.isFinite(fertility.value)
+                ? `${fertility.value.toFixed(2)} births/w`
+                : DATA_NA_LABEL
+            }
             year={fertility?.year}
             code="SP.DYN.TFRT.IN"
           />
           <MacroTile
             label="Gini Inequality Index"
-            value={gini ? gini.value.toFixed(1) : DATA_NA_LABEL}
+            value={gini && Number.isFinite(gini.value) ? gini.value.toFixed(1) : DATA_NA_LABEL}
             year={gini?.year}
             code="SI.POV.GINI"
           />
           <MacroTile
             label="Mobile Subs / 100 People"
-            value={mobileSubs ? mobileSubs.value.toFixed(1) : DATA_NA_LABEL}
+            value={
+              mobileSubs && Number.isFinite(mobileSubs.value) ? mobileSubs.value.toFixed(1) : DATA_NA_LABEL
+            }
             year={mobileSubs?.year}
             code="IT.CEL.SETS.P2"
           />
@@ -662,7 +668,9 @@ export function MacroSocietyTab({
         <div className="mt-3 grid grid-cols-2 gap-2.5 sm:grid-cols-3">
           <MacroTile
             label="CO₂ per Capita"
-            value={co2PerCap ? `${co2PerCap.value.toFixed(2)} t` : DATA_NA_LABEL}
+            value={
+              co2PerCap && Number.isFinite(co2PerCap.value) ? `${co2PerCap.value.toFixed(2)} t` : DATA_NA_LABEL
+            }
             year={co2PerCap?.year}
             code="EN.GHG.CO2.PC.CE.AR5"
           />

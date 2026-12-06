@@ -181,6 +181,33 @@ test('deep-link serialization and allowlist parsing preserve valid state and dro
   assert.equal(parsed.rail, true);
   assert.equal(parsed.cables, true);
 
+  const view = buildDeepLinkSearchParams({
+    country: 'KEN',
+    metric: 'population',
+    projection: '3d',
+    subregion: 'Eastern Africa',
+    zoom3d: 1.6,
+    rotLambda: -20,
+    rotPhi: 5,
+    compare: ['KEN', 'ZAF'],
+    panel: 'compare',
+    drawerClosed: true,
+    simYear: 20,
+  });
+  const restored = parseDeepLinkSearchParams(view);
+  assert.equal(restored.country, 'KEN');
+  assert.equal(restored.metric, 'population');
+  assert.equal(restored.projection, '3d');
+  assert.equal(restored.subregion, 'Eastern Africa');
+  assert.equal(restored.zoom3d, 1.6);
+  assert.equal(restored.rotLambda, -20);
+  assert.equal(restored.rotPhi, 5);
+  assert.deepEqual(restored.compare, ['KEN', 'ZAF']);
+  assert.equal(restored.panel, 'compare');
+  assert.equal(restored.drawerClosed, true);
+  assert.equal(restored.simYear, 20);
+  assert.equal(parseDeepLinkSearchParams('?rx=nope&cmp=NO,KEN').compare?.[0], 'KEN');
+
   const tampered = parseDeepLinkSearchParams('?country=INVALID_XSS&tab=evil&sector=bogus&horizon=999y&region=mars');
   assert.equal(tampered.country, undefined);
   assert.equal(tampered.tab, undefined);

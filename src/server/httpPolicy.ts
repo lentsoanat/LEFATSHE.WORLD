@@ -31,17 +31,10 @@ export function createAiRateLimiter(options?: {
   };
 }
 
-/** Shared limiter for Gemini-backed routes. Per warm instance; paired with response caches. */
+/** Shared limiter for routes that still call a paid model. Keyless public composers are not in this set. */
 export const aiPostRateLimiter = createAiRateLimiter();
 
-export const AI_POST_PATHS = new Set([
-  '/api/briefing',
-  '/api/sector-deep-dive',
-  '/api/ai-intelligence',
-  '/api/trends-sentiment',
-  '/api/human-interest',
-  '/api/sector-workforce',
-]);
+export const AI_POST_PATHS = new Set<string>([]);
 
 export function clientIpFromHeaders(
   headers: Record<string, string | string[] | undefined>,
@@ -53,12 +46,23 @@ export function clientIpFromHeaders(
   return ip && ip.length > 0 ? ip.slice(0, 80) : fallback;
 }
 
+/** Browser max-age plus the headers Vercel's edge actually caches. */
+export function publicCacheHeaders(seconds: number): Record<string, string> {
+  const shared = `public, s-maxage=${seconds}, stale-while-revalidate=120`;
+  return {
+    'Cache-Control': `public, max-age=30, s-maxage=${seconds}, stale-while-revalidate=120`,
+    'CDN-Cache-Control': shared,
+    'Vercel-CDN-Cache-Control': shared,
+  };
+}
+
 /** CDN cache windows for public GET feeds. AI routes stay uncached. */
 export function publicCacheSeconds(pathname: string): number {
   if (pathname.startsWith('/api/weather-disruptions')) return 120;
   if (pathname.startsWith('/api/ocean-turmoil')) return 300;
   if (pathname.startsWith('/api/country-live-feed')) return 120;
   if (pathname.startsWith('/api/youtube/')) return 300;
+  if (pathname.startsWith('/api/public-pulse')) return 10 * 60;
   if (pathname.startsWith('/api/overview-metrics')) return 15 * 60;
   if (pathname.startsWith('/api/countries/')) return 6 * 60 * 60;
   if (pathname.startsWith('/api/country-dossier/')) return 3 * 60 * 60;

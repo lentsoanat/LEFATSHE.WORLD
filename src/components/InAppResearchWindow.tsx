@@ -20,6 +20,7 @@ import type {
   EncyclopediaSourceId,
 } from '../types/atlas';
 import { dockSlideUpVariants, modalZoomVariants } from '../utils/motionPresets';
+import { PanelErrorBoundary } from './PanelErrorBoundary';
 import { CountryFlag } from './CountryFlag';
 
 interface InAppResearchWindowProps {
@@ -154,6 +155,7 @@ export function InAppResearchWindow({
   };
 
   return (
+    <PanelErrorBoundary title="Research" resetKey={`${country?.cca3 ?? ''}:${windowMode}`}>
     <AnimatePresence initial={false} mode="popLayout">
       {open && country && windowMode === 'minimized' ? (
         <motion.div
@@ -564,5 +566,6 @@ export function InAppResearchWindow({
         </motion.div>
       ) : null}
     </AnimatePresence>
+    </PanelErrorBoundary>
   );
 }

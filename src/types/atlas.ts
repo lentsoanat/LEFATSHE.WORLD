@@ -324,6 +324,10 @@ export interface CountryAiIntelligence {
   activeUsageYoyPct: number | null;
   readinessIndex: number | null;
   infrastructureScore: number | null;
+  /** When set, the UI shows this instead of calling the score an AI index. */
+  infrastructureNote?: string | null;
+  /** False when the consumer/enterprise/developer bar is not a published split. */
+  mixPublished?: boolean;
   categoryMix: {
     consumerPct: number;
     enterprisePct: number;
@@ -502,6 +506,8 @@ export interface UniversalSearchSuggestion {
   badgeText?: string;
 }
 
+export type SharePanel = 'compare' | 'sources' | 'weather' | 'tv';
+
 export interface DeepLinkState {
   country?: string | null;
   tab?: DrawerTab;
@@ -514,6 +520,21 @@ export interface DeepLinkState {
   air?: boolean;
   rail?: boolean;
   cables?: boolean;
+  /** Subregion filter. Omitted when it is All. */
+  subregion?: string;
+  zoom2d?: number;
+  panX?: number;
+  panY?: number;
+  rotLambda?: number;
+  rotPhi?: number;
+  zoom3d?: number;
+  /** Up to three ISO3 codes pinned for compare. */
+  compare?: string[];
+  panel?: SharePanel;
+  /** Country is selected but the drawer is closed. */
+  drawerClosed?: boolean;
+  /** Simulator year, when it is not the default. */
+  simYear?: number;
 }
 
 export type WeatherDisruptionCategory =

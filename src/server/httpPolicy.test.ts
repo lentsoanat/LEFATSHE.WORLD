@@ -4,6 +4,7 @@ import {
   AI_POST_PATHS,
   clientIpFromHeaders,
   createAiRateLimiter,
+  publicCacheHeaders,
   publicCacheSeconds,
 } from './httpPolicy.ts';
 
@@ -30,7 +31,12 @@ test('client IP and cache windows stay on public feeds only', () => {
     '203.0.113.8'
   );
   assert.equal(publicCacheSeconds('/api/weather-disruptions'), 120);
+  const headers = publicCacheHeaders(120);
+  assert.match(headers['Cache-Control'], /s-maxage=120/);
+  assert.match(headers['Vercel-CDN-Cache-Control'], /s-maxage=120/);
+  assert.match(headers['CDN-Cache-Control'], /s-maxage=120/);
   assert.equal(publicCacheSeconds('/api/countries/all'), 6 * 60 * 60);
   assert.equal(publicCacheSeconds('/api/briefing'), 0);
-  assert.equal(AI_POST_PATHS.has('/api/ai-intelligence'), true);
+  assert.equal(AI_POST_PATHS.has('/api/ai-intelligence'), false);
+  assert.equal(AI_POST_PATHS.has('/api/sector-workforce'), false);
 });

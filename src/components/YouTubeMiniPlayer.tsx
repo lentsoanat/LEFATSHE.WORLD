@@ -20,6 +20,8 @@ import type {
   YouTubeVideoItem,
 } from '../types/atlas';
 import { fetchYouTubeAreaNews } from '../services/dataService';
+import { useDismissOverlay } from './FloatingOverlay';
+import { PanelErrorBoundary } from './PanelErrorBoundary';
 import {
   buildYouTubeChannelUrl,
   buildYouTubeEmbedUrl,
@@ -184,19 +186,22 @@ export function YouTubeMiniPlayer({
     return () => window.removeEventListener('resize', syncPos);
   }, [mode, panelDimensions]);
 
-  // Escape exits fullscreen back to floating mini-player cleanly
+  const floatingRef = useRef<HTMLElement>(null);
+  useDismissOverlay(open && mode !== 'fullscreen', onClose, floatingRef, 'youtube');
+
+  // Escape closes the player from either floating or fullscreen.
   useEffect(() => {
-    if (!open || mode !== 'fullscreen') return;
+    if (!open) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         e.preventDefault();
         e.stopPropagation();
-        onChangeMode('floating');
+        onClose();
       }
     };
     window.addEventListener('keydown', onKey, true);
     return () => window.removeEventListener('keydown', onKey, true);
-  }, [open, mode, onChangeMode]);
+  }, [open, onClose]);
 
   const effectiveContext = useMemo<YouTubeNewsContext | null>(() => {
     if (!context) return null;
@@ -578,6 +583,7 @@ export function YouTubeMiniPlayer({
   );
 
   return (
+    <PanelErrorBoundary title="TV news" resetKey={`${context?.areaName ?? ''}:${mode}`}>
     <AnimatePresence mode="wait">
       {mode === 'fullscreen' ? (
         <motion.div
@@ -593,7 +599,7 @@ export function YouTubeMiniPlayer({
           data-player-mode="fullscreen"
           className="fixed inset-0 z-[60] flex items-center justify-center bg-slate-950/75 dark:bg-[#020617]/82 p-3 sm:p-6 backdrop-blur-md"
           onClick={(e) => {
-            if (e.target === e.currentTarget) onChangeMode('floating');
+            if (e.target === e.currentTarget) onClose();
           }}
         >
           <motion.div
@@ -733,6 +739,7 @@ export function YouTubeMiniPlayer({
       ) : (
         <aside
           key="yt-floating-shell"
+          ref={floatingRef}
           aria-label={`Draggable YouTube news mini player for ${context.areaName}`}
           data-testid="youtube-mini-player"
           data-player-mode={mode}
@@ -949,5 +956,6 @@ export function YouTubeMiniPlayer({
         </aside>
       )}
     </AnimatePresence>
+    </PanelErrorBoundary>
   );
 }

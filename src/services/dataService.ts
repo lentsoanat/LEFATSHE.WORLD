@@ -33,6 +33,7 @@ import type {
 import { resolveAtlasFeatureIdentity } from '../utils/atlasFeatureIds';
 import { newestCatalogDate } from '../utils/dataVintage';
 import { normalizeNumericId } from '../utils/atlasMath';
+import { normalizeWorkforceProfile } from '../utils/workforceProfile';
 
 const WORLD_ATLAS_URL = 'https://cdn.jsdelivr.net/npm/world-atlas@2/countries-50m.json';
 const WORLD_BANK_BASE = 'https://api.worldbank.org/v2';
@@ -770,13 +771,19 @@ export async function fetchSectorWorkforceProfile(payload: {
       iso3: upper,
     }),
   });
-  const data = (await res.json().catch(() => ({}))) as Partial<SectorWorkforceProfile> & {
-    error?: string;
-  };
+  const data = (await res.json().catch(() => ({}))) as { error?: string };
   if (!res.ok) {
-    throw new Error(data.error || `Sector workforce request failed (${res.status})`);
+    throw new Error(
+      data.error ||
+        (res.status === 503
+          ? 'Sector employment figures are unavailable right now.'
+          : `Sector workforce request failed (${res.status})`)
+    );
   }
-  const result = data as SectorWorkforceProfile;
+  const result = normalizeWorkforceProfile(data);
+  if (!result) {
+    throw new Error('Sector workforce response was incomplete.');
+  }
   writeCache(cacheKey, result);
   return result;
 }

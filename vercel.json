@@ -5,6 +5,17 @@
   "outputDirectory": "dist",
   "rewrites": [
     {
+      "source": "/:path*",
+      "has": [
+        {
+          "type": "header",
+          "key": "user-agent",
+          "value": "facebookexternalhit|Twitterbot|Slackbot|WhatsApp|LinkedInBot|Discordbot|TelegramBot"
+        }
+      ],
+      "destination": "/api/preview"
+    },
+    {
       "source": "/((?!api/)(?!assets/)(?!src/assets/).*)",
       "destination": "/index.html"
     }

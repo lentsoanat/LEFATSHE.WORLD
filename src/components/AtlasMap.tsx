@@ -9,6 +9,7 @@ import React, {
   useRef,
   useState,
 } from 'react';
+import { createPortal } from 'react-dom';
 import {
   geoCentroid,
   geoDistance,
@@ -91,6 +92,24 @@ import {
 const ThreeEarthCanvas = lazy(() =>
   import('./ThreeEarthCanvas').then((module) => ({ default: module.ThreeEarthCanvas }))
 );
+
+function placeOnMap(
+  container: HTMLElement | null,
+  localLeft: number,
+  localTop: number,
+  width: number,
+  height: number
+) {
+  const origin = container?.getBoundingClientRect();
+  const rawLeft = (origin?.left ?? 0) + localLeft;
+  const rawTop = (origin?.top ?? 0) + localTop;
+  const viewportWidth = typeof window === 'undefined' ? width : window.innerWidth;
+  const viewportHeight = typeof window === 'undefined' ? height : window.innerHeight;
+  return {
+    left: Math.max(8, Math.min(viewportWidth - width - 8, rawLeft)),
+    top: Math.max(8, Math.min(viewportHeight - height - 8, rawTop)),
+  };
+}
 
 export interface AtlasMapHandle {
   getCameraState: () => AtlasCameraState;
@@ -1739,6 +1758,8 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
       data-testid="atlas-map-canvas"
       data-projection={projectionMode}
       data-region={regionFocus}
+      data-metric={activeMetric}
+      data-subregion={subregion}
       data-visual-theme={visualTheme}
       data-cinematic-flyover={cinematicFlyover ? 'on' : 'off'}
       data-orbit-target={orbitAnchor.label}
@@ -2691,7 +2712,7 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
           <span>·</span>
           <span>Scroll or double-click to zoom</span>
           <span>·</span>
-          <span>Press / search · H focus</span>
+          <span>Press / to search · Share keeps this view</span>
         </div>
       )}
 
@@ -2708,8 +2729,8 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
       )}
 
       {/* Smart Liquid-Glass Country Hover Tooltip */}
-      <AnimatePresence>
-        {hovered && tooltipPos && !hoveredCorridor && !hoveredDisruption && (
+      {hovered && tooltipPos && !hoveredCorridor && !hoveredDisruption &&
+        createPortal(
           <motion.div
             key="country-hover-tooltip"
             initial={{ opacity: 0, scale: 0.94 }}
@@ -2718,8 +2739,9 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
             transition={{ duration: 0.14, ease: [0.22, 1, 0.36, 1] }}
             role="tooltip"
             data-testid="country-hover-tooltip"
-            style={{ left: tooltipPos.left, top: tooltipPos.top }}
-            className="pointer-events-none absolute z-40 w-[274px] rounded-2xl liquid-glass modal-luminous-shell px-3.5 py-3 text-left transition-[left,top] duration-75 ease-out"
+            data-floating-layer=""
+            style={placeOnMap(containerRef.current, tooltipPos.left, tooltipPos.top, 274, 160)}
+            className="pointer-events-none fixed z-[85] w-[274px] rounded-2xl liquid-glass modal-luminous-shell px-3.5 py-3 text-left"
           >
             <div className="flex items-center gap-2.5">
               <CountryFlag
@@ -2763,7 +2785,12 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
                     }`}
                   >
                     {(overviewByIso3[hovered.country.cca3]?.gdpGrowth?.value ?? 0) >= 0 ? '+' : ''}
-                    {overviewByIso3[hovered.country.cca3]?.gdpGrowth?.value.toFixed(1)}% YoY
+                    {(() => {
+                      const growth = overviewByIso3[hovered.country.cca3]?.gdpGrowth?.value;
+                      return typeof growth === 'number' && Number.isFinite(growth)
+                        ? `${growth.toFixed(1)}% YoY`
+                        : '';
+                    })()}
                   </span>
                 )}
               </div>
@@ -2786,13 +2813,13 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
                 </span>
               </div>
             </div>
-          </motion.div>
+          </motion.div>,
+          document.body
         )}
-      </AnimatePresence>
 
       {/* Interactive Trade / Aviation Corridor Hover Tooltip */}
-      <AnimatePresence>
-        {hoveredCorridor && !hoveredDisruption && (
+      {hoveredCorridor && !hoveredDisruption &&
+        createPortal(
           <motion.div
             key={`corridor-tooltip-${hoveredCorridor.corridor.id}`}
             initial={{ opacity: 0, scale: 0.94 }}
@@ -2801,11 +2828,15 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
             transition={{ duration: 0.13, ease: [0.22, 1, 0.36, 1] }}
             role="tooltip"
             data-testid="corridor-hover-tooltip"
-            style={{
-              left: Math.min(size.width - 292, Math.max(12, hoveredCorridor.x + 16)),
-              top: Math.min(size.height - 160, Math.max(68, hoveredCorridor.y - 16)),
-            }}
-            className="pointer-events-none absolute z-40 w-[278px] rounded-2xl liquid-glass modal-luminous-shell px-3.5 py-3 text-left transition-[left,top] duration-75 ease-out"
+            data-floating-layer=""
+            style={placeOnMap(
+              containerRef.current,
+              Math.min(size.width - 292, Math.max(12, hoveredCorridor.x + 16)),
+              Math.min(size.height - 160, Math.max(68, hoveredCorridor.y - 16)),
+              278,
+              170
+            )}
+            className="pointer-events-none fixed z-[85] w-[278px] rounded-2xl liquid-glass modal-luminous-shell px-3.5 py-3 text-left"
           >
             <div className="flex items-center justify-between gap-2 text-[10.5px]">
               <span className="inline-flex items-center gap-1.5 font-semibold uppercase tracking-wider text-slate-700 dark:text-slate-200">
@@ -2841,13 +2872,13 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
                 Click to inspect
               </span>
             </div>
-          </motion.div>
+          </motion.div>,
+          document.body
         )}
-      </AnimatePresence>
 
       {/* Live Weather Disruption Hover Tooltip */}
-      <AnimatePresence>
-        {hoveredDisruption && (
+      {hoveredDisruption &&
+        createPortal(
           <motion.div
             key={`disruption-tooltip-${hoveredDisruption.event.id}`}
             initial={{ opacity: 0, scale: 0.94 }}
@@ -2855,11 +2886,16 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
             exit={{ opacity: 0, scale: 0.95 }}
             transition={{ duration: 0.13, ease: [0.22, 1, 0.36, 1] }}
             role="tooltip"
-            style={{
-              left: Math.min(size.width - 284, Math.max(12, hoveredDisruption.x + 16)),
-              top: Math.min(size.height - 150, Math.max(68, hoveredDisruption.y - 16)),
-            }}
-            className="pointer-events-none absolute z-40 w-[268px] rounded-2xl liquid-glass modal-luminous-shell px-3.5 py-3 text-left transition-[left,top] duration-75 ease-out"
+            data-testid="disruption-hover-tooltip"
+            data-floating-layer=""
+            style={placeOnMap(
+              containerRef.current,
+              Math.min(size.width - 284, Math.max(12, hoveredDisruption.x + 16)),
+              Math.min(size.height - 150, Math.max(68, hoveredDisruption.y - 16)),
+              268,
+              160
+            )}
+            className="pointer-events-none fixed z-[85] w-[268px] rounded-2xl liquid-glass modal-luminous-shell px-3.5 py-3 text-left"
           >
             <div className="flex items-center justify-between gap-2 text-[11px] text-slate-600 dark:text-slate-400">
               <span className="font-semibold text-slate-900 dark:text-slate-100">
@@ -2881,9 +2917,9 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
               </span>
               <span className="font-medium text-cyan-700 dark:text-cyan-300">Inspect →</span>
             </div>
-          </motion.div>
+          </motion.div>,
+          document.body
         )}
-      </AnimatePresence>
     </div>
   );
 });

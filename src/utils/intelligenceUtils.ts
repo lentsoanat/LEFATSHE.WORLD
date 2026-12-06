@@ -367,6 +367,39 @@ export function buildDeepLinkSearchParams(state: DeepLinkState): string {
   if (state.cables) {
     params.set('cables', '1');
   }
+  if (state.subregion && state.subregion !== 'All' && state.subregion.length <= 48) {
+    params.set('sub', state.subregion);
+  }
+  if (typeof state.zoom2d === 'number' && Number.isFinite(state.zoom2d) && Math.abs(state.zoom2d - 1) > 0.02) {
+    params.set('z', state.zoom2d.toFixed(2));
+  }
+  if (typeof state.panX === 'number' && Number.isFinite(state.panX) && Math.abs(state.panX) > 0.01) {
+    params.set('px', state.panX.toFixed(3));
+  }
+  if (typeof state.panY === 'number' && Number.isFinite(state.panY) && Math.abs(state.panY) > 0.01) {
+    params.set('py', state.panY.toFixed(3));
+  }
+  if (typeof state.rotLambda === 'number' && Number.isFinite(state.rotLambda)) {
+    params.set('rx', state.rotLambda.toFixed(1));
+  }
+  if (typeof state.rotPhi === 'number' && Number.isFinite(state.rotPhi)) {
+    params.set('ry', state.rotPhi.toFixed(1));
+  }
+  if (typeof state.zoom3d === 'number' && Number.isFinite(state.zoom3d) && Math.abs(state.zoom3d - 1) > 0.02) {
+    params.set('z3', state.zoom3d.toFixed(2));
+  }
+  if (state.compare && state.compare.length > 0) {
+    const codes = state.compare
+      .map((code) => code.toUpperCase())
+      .filter((code) => /^[A-Z]{3}$/.test(code))
+      .slice(0, 3);
+    if (codes.length > 0) params.set('cmp', codes.join(','));
+  }
+  if (state.panel) params.set('panel', state.panel);
+  if (state.drawerClosed) params.set('drawer', '0');
+  if (typeof state.simYear === 'number' && Number.isFinite(state.simYear)) {
+    params.set('yr', String(Math.round(state.simYear)));
+  }
   const qs = params.toString();
   return qs ? `?${qs}` : '';
 }
@@ -417,6 +450,47 @@ export function parseDeepLinkSearchParams(search: string): DeepLinkState {
   if (params.get('air') === '1') out.air = true;
   if (params.get('rail') === '1') out.rail = true;
   if (params.get('cables') === '1') out.cables = true;
+
+  const sub = params.get('sub')?.trim();
+  if (sub && sub.length <= 48 && sub !== 'All') out.subregion = sub;
+
+  const num = (key: string, min: number, max: number) => {
+    const raw = params.get(key);
+    if (raw === null || raw.trim() === '') return undefined;
+    const value = Number(raw);
+    if (!Number.isFinite(value)) return undefined;
+    return Math.max(min, Math.min(max, value));
+  };
+  const zoom2d = num('z', 0.28, 7);
+  if (zoom2d !== undefined) out.zoom2d = zoom2d;
+  const panX = num('px', -2, 2);
+  if (panX !== undefined) out.panX = panX;
+  const panY = num('py', -2, 2);
+  if (panY !== undefined) out.panY = panY;
+  const rotLambda = num('rx', -180, 180);
+  if (rotLambda !== undefined) out.rotLambda = rotLambda;
+  const rotPhi = num('ry', -72, 72);
+  if (rotPhi !== undefined) out.rotPhi = rotPhi;
+  const zoom3d = num('z3', 0.65, 4.5);
+  if (zoom3d !== undefined) out.zoom3d = zoom3d;
+
+  const compare = params
+    .get('cmp')
+    ?.split(',')
+    .map((code) => code.trim().toUpperCase())
+    .filter((code) => /^[A-Z]{3}$/.test(code))
+    .slice(0, 3);
+  if (compare && compare.length > 0) out.compare = compare;
+
+  const panel = params.get('panel');
+  if (panel === 'compare' || panel === 'sources' || panel === 'weather' || panel === 'tv') {
+    out.panel = panel;
+  }
+  if (params.get('drawer') === '0') out.drawerClosed = true;
+  const rawYear = Number(params.get('yr'));
+  if (rawYear === 10 || rawYear === 20 || (rawYear >= 2024 && rawYear <= 2100)) {
+    out.simYear = rawYear;
+  }
 
   return out;
 }

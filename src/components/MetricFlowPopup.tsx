@@ -28,6 +28,7 @@ import {
   type FlowStreamItem,
 } from '../utils/metricFlowBreakdown';
 import { modalBackdropVariants, modalZoomVariants } from '../utils/motionPresets';
+import { PanelErrorBoundary } from './PanelErrorBoundary';
 import { CountryFlag } from './CountryFlag';
 
 interface MetricFlowPopupProps {
@@ -195,6 +196,7 @@ export function MetricFlowPopup({
     window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
 
   return (
+    <PanelErrorBoundary title="Metric flow" resetKey={`${country?.cca3 ?? ''}:${String(open)}`}>
     <AnimatePresence>
       {open && country && flow && (
         <motion.div
@@ -788,5 +790,6 @@ export function MetricFlowPopup({
         </motion.div>
       )}
     </AnimatePresence>
+    </PanelErrorBoundary>
   );
 }

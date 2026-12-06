@@ -102,8 +102,8 @@ export function SectorWorkforceExplorer({
               </h4>
             </div>
             <p className="mt-1 text-xs text-slate-600 dark:text-slate-400">
-              {profile?.workforceScale.takeaway ||
-                `Granular employment scale, age brackets, demographics, wages, AI exposure, and provenance for ${country.name}.`}
+              {profile?.workforceScale?.takeaway ||
+                `Employment shares for ${country.name} come from World Bank / ILO when that series is published.`}
             </p>
           </div>
 
@@ -159,7 +159,26 @@ export function SectorWorkforceExplorer({
           </div>
         )}
 
-        {profile && (
+        {!loading && !profile && !error && (
+          <p className="mt-3 text-xs text-slate-600 dark:text-slate-400" data-testid="sector-workforce-empty">
+            No employment series has loaded for this sector yet.
+          </p>
+        )}
+
+        {profile &&
+          (!profile.workforceScale ||
+            !profile.ageDistribution ||
+            !profile.demographics ||
+            !profile.publicSectorIntelligence) && (
+          <p className="mt-3 text-xs text-slate-600 dark:text-slate-400" data-testid="sector-workforce-empty">
+            This sector response was incomplete, so the breakdown stays hidden. Refresh to try the World Bank series again.
+          </p>
+        )}
+
+        {profile?.workforceScale &&
+          profile.ageDistribution &&
+          profile.demographics &&
+          profile.publicSectorIntelligence && (
           <div className="mt-4 space-y-4">
             {/* SUB-PANEL 1: WORKFORCE SCALE */}
             <div className="grid grid-cols-3 gap-2">
@@ -220,8 +239,13 @@ export function SectorWorkforceExplorer({
                 )}
               </div>
 
-              <div className="mt-2.5 h-44 w-full" data-testid="sector-age-chart">
-                <ResponsiveContainer width="100%" height="100%">
+              {profile.ageDistribution.brackets.length === 0 ? (
+                <p className="mt-2.5 text-[11px] text-slate-600 dark:text-slate-400" data-testid="sector-age-empty">
+                  {profile.ageDistribution.takeaway || 'No age brackets were published for this sector.'}
+                </p>
+              ) : (
+              <div className="mt-2.5 h-44 w-full min-w-0" data-testid="sector-age-chart">
+                <ResponsiveContainer width="100%" height="100%" minWidth={0}>
                   <BarChart
                     data={profile.ageDistribution.brackets}
                     margin={{ top: 8, right: 8, left: -18, bottom: 0 }}
@@ -269,6 +293,7 @@ export function SectorWorkforceExplorer({
                   </BarChart>
                 </ResponsiveContainer>
               </div>
+              )}
             </div>
 
             {/* SUB-PANEL 3: WORKFORCE DEMOGRAPHICS (Gender, Urban/Rural, Education, Wages, Hubs) */}

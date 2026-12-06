@@ -270,7 +270,7 @@ export function HumanInterestTab({
             <motion.div layout="position" className="mt-1 font-mono text-lg font-semibold text-slate-950 dark:text-white tabular-nums">
               {indicatorsLoading && !infantMort
                 ? '…'
-                : infantMort
+                : infantMort && Number.isFinite(infantMort.value)
                   ? `${infantMort.value.toFixed(1)}`
                   : DATA_NA_LABEL}
               {infantMort && (
@@ -297,7 +297,11 @@ export function HumanInterestTab({
               <span>Income Inequality (Gini)</span>
             </motion.div>
             <motion.div layout="position" className="mt-1 font-mono text-lg font-semibold text-slate-950 dark:text-white tabular-nums">
-              {indicatorsLoading && !gini ? '…' : gini ? `${gini.value.toFixed(1)}` : DATA_NA_LABEL}
+              {indicatorsLoading && !gini
+                ? '…'
+                : gini && Number.isFinite(gini.value)
+                  ? `${gini.value.toFixed(1)}`
+                  : DATA_NA_LABEL}
               {gini && (
                 <span className="ml-1 text-[10.5px] font-normal text-slate-500 dark:text-slate-400">
                   / 100
