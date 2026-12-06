@@ -45,6 +45,7 @@ import {
 import { parseUniversalSearchQuery } from '../utils/intelligenceUtils';
 import { popoverZoomVariants } from '../utils/motionPresets';
 import { CountryFlag } from './CountryFlag';
+import { BuiltByCredit } from './BuiltByCredit';
 
 interface TopBarProps {
   regionFocus: RegionFocus;
@@ -134,6 +135,8 @@ export function TopBar({
 
   const searchWrapRef = useRef<HTMLDivElement>(null);
   const regionMenuRef = useRef<HTMLDivElement>(null);
+  const regionButtonRef = useRef<HTMLButtonElement>(null);
+  const [regionMenuBox, setRegionMenuBox] = useState({ top: 0, left: 0 });
   const displayMenuRef = useRef<HTMLDivElement>(null);
   const desktopSearchInputRef = useRef<HTMLInputElement>(null);
   const mobileSearchInputRef = useRef<HTMLInputElement>(null);
@@ -251,6 +254,14 @@ export function TopBar({
     setQuery('');
     setDropdownOpen(false);
     setMobileSearchOpen(false);
+  };
+
+  const placeRegionMenu = () => {
+    const rect = regionButtonRef.current?.getBoundingClientRect();
+    if (!rect) return;
+    const width = 290;
+    const left = Math.max(8, Math.min(rect.left, window.innerWidth - width - 8));
+    setRegionMenuBox({ top: rect.bottom + 8, left });
   };
 
   const formattedUpdated = lastUpdatedTs
@@ -386,7 +397,7 @@ export function TopBar({
       transition={{ type: 'spring', stiffness: 420, damping: 34 }}
       className="pointer-events-none fixed inset-x-0 top-0 z-30 px-3 pt-3 sm:px-5 sm:pt-3.5"
     >
-      <div className="pointer-events-auto mx-auto flex h-12 max-w-[1440px] items-center justify-between gap-1 overflow-x-auto rounded-2xl liquid-glass px-2 [scrollbar-width:none] sm:gap-2.5 sm:px-4 [&::-webkit-scrollbar]:hidden">
+      <div className="pointer-events-auto relative mx-auto flex h-12 max-w-[1440px] items-center justify-between gap-1.5 overflow-visible rounded-2xl liquid-glass px-2 sm:gap-2.5 sm:px-4">
         {/* Left: Brand Wordmark + Unified Region Switcher */}
         <div className="flex items-center gap-2.5 shrink-0">
           <div className="flex items-center gap-2 shrink-0" aria-label="LEFATSHE.WORLD">
@@ -412,11 +423,17 @@ export function TopBar({
           {/* Single Unified Region Dropdown (Global + 6 Continents) */}
           <div ref={regionMenuRef} className="relative">
             <button
+              ref={regionButtonRef}
               type="button"
               data-testid="continent-selector-trigger"
               aria-haspopup="menu"
               aria-expanded={regionMenuOpen}
-              onClick={() => setRegionMenuOpen((v) => !v)}
+              aria-controls="atlas-region-menu"
+              title="Choose a continent or the global view"
+              onClick={() => {
+                placeRegionMenu();
+                setRegionMenuOpen((v) => !v);
+              }}
               className={`glass-interactive flex items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-xs font-medium whitespace-nowrap ${
                 regionMenuOpen
                   ? 'border-cyan-500/45 bg-cyan-500/15 text-cyan-950 dark:text-cyan-50 glow-cyan'
@@ -446,8 +463,10 @@ export function TopBar({
                   exit="exit"
                   role="menu"
                   aria-label="Select region or continent focus"
+                  id="atlas-region-menu"
                   data-testid="continent-selector-menu"
-                  className="absolute left-0 top-[calc(100%+8px)] z-50 w-[290px] max-h-[380px] overflow-y-auto rounded-2xl liquid-glass modal-luminous-shell p-1.5 atlas-scroll"
+                  style={{ top: regionMenuBox.top, left: regionMenuBox.left }}
+                  className="fixed z-[80] w-[290px] max-h-[min(380px,calc(100vh-5rem))] overflow-y-auto rounded-2xl liquid-glass modal-luminous-shell p-1.5 atlas-scroll"
                 >
                   <button
                     type="button"
@@ -870,6 +889,7 @@ export function TopBar({
                   <p className="mt-3 border-t border-slate-900/10 dark:border-white/10 pt-3 text-[10.5px] leading-snug text-slate-600 dark:text-slate-400">
                     {freshnessLabel}
                   </p>
+                  <BuiltByCredit className="mt-2" />
                   <div className="mt-2 flex items-center gap-1.5">
                     <button
                       type="button"

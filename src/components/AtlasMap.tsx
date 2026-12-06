@@ -776,7 +776,7 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
         const curSize = sizeRef.current;
         const targetPanX = camera.pan2dNorm.x * curSize.width;
         const targetPanY = camera.pan2dNorm.y * curSize.height;
-        const clampedZoom = Math.max(0.6, Math.min(7, camera.zoom2d));
+        const clampedZoom = Math.max(0.28, Math.min(7, camera.zoom2d));
         animateMap2dTo(clampedZoom, targetPanX, targetPanY, null, label ?? 'Saved Viewpoint');
       }
     },
@@ -858,7 +858,7 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
     const factor = zoomCommand.type === 'in' ? 1.32 : 1 / 1.32;
     if (projectionMode === '2d') {
       const base = smoothTargetZoom2dRef.current ?? zoom2dRef.current;
-      smoothTargetZoom2dRef.current = Math.max(0.6, Math.min(7, base * factor));
+      smoothTargetZoom2dRef.current = Math.max(0.28, Math.min(7, base * factor));
       smoothTargetPan2dRef.current = null;
       ensureSmoothCameraLoop();
     } else {
@@ -1424,7 +1424,7 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
         const cursorY = e.clientY - rect.top;
         const baseZoom = smoothTargetZoom2dRef.current ?? zoom2dRef.current;
         const basePan = smoothTargetPan2dRef.current ?? pan2dRef.current;
-        const nextZoom = Math.max(0.6, Math.min(7, baseZoom * factor));
+        const nextZoom = Math.max(0.28, Math.min(7, baseZoom * factor));
         const anchoredPan = computeCursorAnchoredPan({
           cursorX,
           cursorY,
