@@ -30,6 +30,8 @@ import type {
   TimeHorizon,
   WorldBankIndicatorCode,
 } from '../types/atlas';
+import { resolveAtlasFeatureIdentity } from '../utils/atlasFeatureIds';
+import { newestCatalogDate } from '../utils/dataVintage';
 import { normalizeNumericId } from '../utils/atlasMath';
 
 const WORLD_ATLAS_URL = 'https://cdn.jsdelivr.net/npm/world-atlas@2/countries-50m.json';
@@ -45,17 +47,17 @@ interface CacheEnvelope<T> {
 
 const memoryCache = new Map<string, CacheEnvelope<unknown>>();
 
-function readCache<T>(key: string): { data: T; timestamp: number } | null {
+function readCache<T>(key: string, ttlMs = CACHE_TTL_MS): { data: T; timestamp: number } | null {
   const fullKey = `${CACHE_PREFIX}${key}`;
   const mem = memoryCache.get(fullKey) as CacheEnvelope<T> | undefined;
-  if (mem && Date.now() - mem.timestamp < CACHE_TTL_MS) {
+  if (mem && Date.now() - mem.timestamp < ttlMs) {
     return { data: mem.data, timestamp: mem.timestamp };
   }
   try {
     const raw = localStorage.getItem(fullKey);
     if (!raw) return null;
     const parsed = JSON.parse(raw) as CacheEnvelope<T>;
-    if (Date.now() - parsed.timestamp < CACHE_TTL_MS) {
+    if (Date.now() - parsed.timestamp < ttlMs) {
       memoryCache.set(fullKey, parsed);
       return { data: parsed.data, timestamp: parsed.timestamp };
     }
@@ -96,6 +98,8 @@ export function clearLiveDataCache(): void {
 
 export interface WorldFeatureProperties {
   name?: string;
+  /** Dependent territory: style and click as this ISO numeric code, but do not steal its centroid. */
+  selectCcn3?: string;
 }
 
 let worldFeaturesPromise: Promise<FeatureCollection<Geometry, WorldFeatureProperties>> | null = null;
@@ -117,13 +121,22 @@ export async function fetchWorldAtlasFeatures(): Promise<
       Geometry,
       WorldFeatureProperties
     >;
-    // Normalize every feature id to zero-padded 3-digit string
     return {
       ...fc,
-      features: fc.features.map((f) => ({
-        ...f,
-        id: normalizeNumericId(f.id as string | number | undefined),
-      })),
+      features: fc.features.map((f) => {
+        const identity = resolveAtlasFeatureIdentity(
+          f.properties?.name,
+          f.id as string | number | undefined
+        );
+        return {
+          ...f,
+          id: identity.id,
+          properties: {
+            ...f.properties,
+            ...(identity.selectCcn3 ? { selectCcn3: identity.selectCcn3 } : {}),
+          },
+        };
+      }),
     };
   })();
 
@@ -151,8 +164,15 @@ interface RawRestCountry {
 }
 
 function mapRestCountry(raw: RawRestCountry): CountryMetadata | null {
-  const cca3 = raw.cca3?.toUpperCase();
+  let cca3 = raw.cca3?.toUpperCase();
   if (!cca3) return null;
+  // world-countries publishes Kosovo as UNK with no numeric code. World Bank and the
+  // atlas geometry both use XKX / 383, so search, choropleth, and the polygon agree.
+  let ccn3 = normalizeNumericId(raw.ccn3);
+  if (cca3 === 'UNK' || raw.name?.common === 'Kosovo') {
+    cca3 = 'XKX';
+    ccn3 = '383';
+  }
   const africaSubregion = SOVEREIGN_AFRICA_SUBREGIONS[cca3] ?? null;
   const isSovereignAfrica = africaSubregion !== null;
 
@@ -188,7 +208,7 @@ function mapRestCountry(raw: RawRestCountry): CountryMetadata | null {
   return {
     cca2: raw.cca2?.toUpperCase() ?? '',
     cca3,
-    ccn3: normalizeNumericId(raw.ccn3),
+    ccn3,
     name: raw.name?.common ?? cca3,
     officialName: raw.name?.official ?? raw.name?.common ?? cca3,
     flagSvg: raw.flags?.svg ?? '',
@@ -243,57 +263,90 @@ interface WorldBankRecord {
   value?: number | null;
 }
 
-async function fetchWorldBankBatchIndicator(
-  code: WorldBankIndicatorCode
-): Promise<Record<string, IndicatorPoint>> {
-  const url = `${WORLD_BANK_BASE}/country/all/indicator/${code}?format=json&mrv=1&per_page=350`;
-  const res = await fetch(url);
-  if (!res.ok) {
-    throw new Error(`World Bank API error for ${code} (${res.status})`);
-  }
-  const payload = (await res.json()) as [unknown, WorldBankRecord[]?];
-  const rows = Array.isArray(payload) && Array.isArray(payload[1]) ? payload[1] : [];
-
-  const result: Record<string, IndicatorPoint> = {};
-  for (const row of rows) {
-    const iso3 = row.countryiso3code?.toUpperCase();
-    const year = row.date ? Number(row.date) : NaN;
-    const value = row.value;
-    if (!iso3 || iso3.length !== 3 || !Number.isFinite(year) || value === null || value === undefined || !Number.isFinite(value)) {
-      continue;
-    }
-    const existing = result[iso3];
-    if (!existing || year > existing.year) {
-      result[iso3] = { year, value };
-    }
-  }
-  return result;
+interface WorldBankPageMeta {
+  page?: number;
+  pages?: number;
+  lastupdated?: string;
 }
 
-export async function fetchOverviewMetricsBatch(
-  forceRefresh = false
-): Promise<{ metricsByIso3: Record<string, CountryOverviewMetrics>; timestamp: number }> {
-  const cacheKey = 'wb_overview_batch_v3';
-  if (!forceRefresh) {
-    const cached = readCache<Record<string, CountryOverviewMetrics>>(cacheKey);
-    if (cached) {
-      return { metricsByIso3: cached.data, timestamp: cached.timestamp };
+async function fetchWorldBankBatchIndicator(
+  code: WorldBankIndicatorCode
+): Promise<{ points: Record<string, IndicatorPoint>; lastupdated: string | null }> {
+  const result: Record<string, IndicatorPoint> = {};
+  let lastupdated: string | null = null;
+  let page = 1;
+  let pages = 1;
+
+  while (page <= pages && page <= 8) {
+    const url = `${WORLD_BANK_BASE}/country/all/indicator/${code}?format=json&mrv=1&per_page=1000&page=${page}`;
+    const res = await fetch(url);
+    if (!res.ok) {
+      throw new Error(`World Bank API error for ${code} (${res.status})`);
     }
+    const payload = (await res.json()) as [WorldBankPageMeta?, WorldBankRecord[]?];
+    const meta = Array.isArray(payload) ? payload[0] : undefined;
+    if (meta?.lastupdated) lastupdated = meta.lastupdated;
+    const reportedPages = typeof meta?.pages === 'number' && meta.pages > 0 ? meta.pages : 1;
+    pages = reportedPages;
+    const rows = Array.isArray(payload) && Array.isArray(payload[1]) ? payload[1] : [];
+
+    for (const row of rows) {
+      const iso3 = row.countryiso3code?.toUpperCase();
+      const year = row.date ? Number(row.date) : NaN;
+      const value = row.value;
+      if (!iso3 || iso3.length !== 3 || !Number.isFinite(year) || value === null || value === undefined || !Number.isFinite(value)) {
+        continue;
+      }
+      const existing = result[iso3];
+      if (!existing || year > existing.year) {
+        result[iso3] = { year, value };
+      }
+    }
+
+    if (rows.length === 0) break;
+    page += 1;
   }
 
+  return { points: result, lastupdated };
+}
+
+const OVERVIEW_CLIENT_TTL_MS = 1000 * 60 * 60;
+
+export async function loadWorldBankOverviewFromUpstream(): Promise<{
+  metricsByIso3: Record<string, CountryOverviewMetrics>;
+  catalogUpdated: string | null;
+  failedCodes: WorldBankIndicatorCode[];
+}> {
   const results = await Promise.allSettled(
     OVERVIEW_BATCH_CODES.map((code) => fetchWorldBankBatchIndicator(code))
   );
 
+  const retryIndexes = results
+    .map((outcome, idx) => (outcome.status === 'rejected' ? idx : -1))
+    .filter((idx) => idx >= 0);
+  if (retryIndexes.length > 0) {
+    const retried = await Promise.allSettled(
+      retryIndexes.map((idx) => fetchWorldBankBatchIndicator(OVERVIEW_BATCH_CODES[idx]))
+    );
+    retryIndexes.forEach((idx, retryPos) => {
+      results[idx] = retried[retryPos];
+    });
+  }
+
   const byCode: Partial<Record<WorldBankIndicatorCode, Record<string, IndicatorPoint>>> = {};
+  const catalogDates: Array<string | null> = [];
+  const failedCodes: WorldBankIndicatorCode[] = [];
   OVERVIEW_BATCH_CODES.forEach((code, idx) => {
     const outcome = results[idx];
     if (outcome.status === 'fulfilled') {
-      byCode[code] = outcome.value;
+      byCode[code] = outcome.value.points;
+      catalogDates.push(outcome.value.lastupdated);
     } else {
       byCode[code] = {};
+      failedCodes.push(code);
     }
   });
+  const catalogUpdated = newestCatalogDate(catalogDates);
 
   const allIso3 = new Set<string>(Object.keys(AI_READINESS_BASELINES));
   Object.values(byCode).forEach((map) => {
@@ -322,8 +375,62 @@ export async function fetchOverviewMetricsBatch(
     };
   }
 
-  const timestamp = writeCache(cacheKey, metricsByIso3);
-  return { metricsByIso3, timestamp };
+  return { metricsByIso3, catalogUpdated, failedCodes };
+}
+
+export async function fetchOverviewMetricsBatch(
+  forceRefresh = false
+): Promise<{
+  metricsByIso3: Record<string, CountryOverviewMetrics>;
+  timestamp: number;
+  catalogUpdated: string | null;
+  failedCodes: WorldBankIndicatorCode[];
+}> {
+  const cacheKey = 'wb_overview_batch_v5';
+  if (!forceRefresh) {
+    const cached = readCache<{
+      metricsByIso3: Record<string, CountryOverviewMetrics>;
+      catalogUpdated: string | null;
+      failedCodes?: WorldBankIndicatorCode[];
+    }>(cacheKey, OVERVIEW_CLIENT_TTL_MS);
+    if (cached?.data?.metricsByIso3 && (cached.data.failedCodes?.length ?? 0) === 0) {
+      return {
+        metricsByIso3: cached.data.metricsByIso3,
+        timestamp: cached.timestamp,
+        catalogUpdated: cached.data.catalogUpdated ?? null,
+        failedCodes: [],
+      };
+    }
+  }
+
+  try {
+    const res = await fetch(`/api/overview-metrics${forceRefresh ? '?refresh=1' : ''}`);
+    if (res.ok) {
+      const data = (await res.json()) as {
+        metricsByIso3?: Record<string, CountryOverviewMetrics>;
+        catalogUpdated?: string | null;
+        failedCodes?: WorldBankIndicatorCode[];
+      };
+      if (data.metricsByIso3) {
+        const failedCodes = data.failedCodes ?? [];
+        const payload = {
+          metricsByIso3: data.metricsByIso3,
+          catalogUpdated: data.catalogUpdated ?? null,
+          failedCodes,
+        };
+        const timestamp =
+          failedCodes.length === 0 ? writeCache(cacheKey, payload) : Date.now();
+        return { ...payload, timestamp };
+      }
+    }
+  } catch {
+    // Fall through to a direct World Bank fetch if the proxy is unavailable.
+  }
+
+  const upstream = await loadWorldBankOverviewFromUpstream();
+  const timestamp =
+    upstream.failedCodes.length === 0 ? writeCache(cacheKey, upstream) : Date.now();
+  return { ...upstream, timestamp };
 }
 
 async function fetchSingleCountryIndicator(

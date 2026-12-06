@@ -1,5 +1,7 @@
 import React, {
   forwardRef,
+  lazy,
+  Suspense,
   useCallback,
   useEffect,
   useImperativeHandle,
@@ -81,7 +83,14 @@ import { CountryFlag } from './CountryFlag';
 import { LivingOceanCanvas } from './LivingOceanCanvas';
 import { ParticleFlowsCanvas } from './ParticleFlowsCanvas';
 import { PhotorealEarthCanvas } from './PhotorealEarthCanvas';
-import { ThreeEarthCanvas } from './ThreeEarthCanvas';
+import {
+  featureCountryCcn3,
+  isPrimaryAtlasFeature,
+} from '../utils/atlasFeatureIds';
+
+const ThreeEarthCanvas = lazy(() =>
+  import('./ThreeEarthCanvas').then((module) => ({ default: module.ThreeEarthCanvas }))
+);
 
 export interface AtlasMapHandle {
   getCameraState: () => AtlasCameraState;
@@ -916,8 +925,9 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
     const map: Record<string, [number, number]> = {};
     if (!features) return map;
     for (const f of features.features) {
+      if (!isPrimaryAtlasFeature(f)) continue;
       const id = normalizeNumericId(f.id as string | number | undefined);
-      if (!id) continue;
+      if (!id || !/^\d{3}$/.test(id)) continue;
       const c = geoCentroid(f as Feature<Geometry>);
       if (Number.isFinite(c[0]) && Number.isFinite(c[1])) {
         map[id] = c;
@@ -1195,12 +1205,13 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
     if (!features) return [];
     return features.features
       .map((f) => {
-        const ccn3 = normalizeNumericId(f.id as string | number | undefined);
+        const ccn3 = featureCountryCcn3(f);
         const d = pathGen(f as Feature<Geometry>);
-        if (!d) return null;
+        if (!d || !ccn3) return null;
         return {
-          key: `${ccn3}-${f.properties?.name || ''}`,
+          key: `${ccn3}-${f.properties?.name || f.id || ''}`,
           ccn3,
+          primary: isPrimaryAtlasFeature(f),
           fallbackName: f.properties?.name || '',
           d,
         };
@@ -1505,7 +1516,9 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
     if (!country) return null;
     return (
       features.features.find(
-        (f) => normalizeNumericId(f.id as string | number | undefined) === country.ccn3
+        (f) =>
+          isPrimaryAtlasFeature(f) &&
+          normalizeNumericId(f.id as string | number | undefined) === country.ccn3
       ) ?? null
     );
   }, [selectedIso3, features, countriesByIso3]);
@@ -1516,18 +1529,27 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
     return getChoroplethColor(pt?.value, choroplethScale);
   }, [selectedIso3, overviewByIso3, activeMetric, choroplethScale]);
 
-  const selectedFeaturePath = useMemo(() => {
-    if (!selectedIso3) return null;
-    const country = countriesByIso3[selectedIso3];
+  const pathForCountry = (
+    iso3: string | null
+  ): string | null => {
+    if (!iso3) return null;
+    const country = countriesByIso3[iso3];
     if (!country) return null;
-    return renderedFeatures.find((f) => f.ccn3 === country.ccn3)?.d ?? null;
-  }, [selectedIso3, countriesByIso3, renderedFeatures]);
+    return (
+      renderedFeatures.find((f) => f.ccn3 === country.ccn3 && f.primary)?.d ??
+      renderedFeatures.find((f) => f.ccn3 === country.ccn3)?.d ??
+      null
+    );
+  };
+
+  const selectedFeaturePath = useMemo(
+    () => pathForCountry(selectedIso3),
+    [selectedIso3, countriesByIso3, renderedFeatures]
+  );
 
   const hoveredFeaturePath = useMemo(() => {
     if (!hoveredIso3 || hoveredIso3 === selectedIso3) return null;
-    const country = countriesByIso3[hoveredIso3];
-    if (!country) return null;
-    return renderedFeatures.find((f) => f.ccn3 === country.ccn3)?.d ?? null;
+    return pathForCountry(hoveredIso3);
   }, [hoveredIso3, selectedIso3, countriesByIso3, renderedFeatures]);
 
   const hoveredMetricShare = useMemo(() => {
@@ -1756,6 +1778,16 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
 
       {/* Hardware-Accelerated Three.js WebGL 3D Globe (Dark, Light & Satellite Photorealism) */}
       {useThreeGlobe && (
+        <Suspense
+          fallback={
+            <div className="absolute inset-0 z-10 flex items-center justify-center">
+              <div className="liquid-glass rounded-xl px-5 py-3 text-center" role="status">
+                <div className="mx-auto mb-2 h-5 w-5 animate-spin rounded-full border-2 border-cyan-400 border-t-transparent" />
+                <p className="text-sm font-medium text-slate-100">Preparing the 3D globe…</p>
+              </div>
+            </div>
+          }
+        >
         <ThreeEarthCanvas
           width={size.width}
           height={size.height}
@@ -1776,6 +1808,7 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
           captureRef={threeCaptureRef}
           onWebglFallback={() => setWebglFallback(true)}
         />
+        </Suspense>
       )}
 
       {/* NASA Blue Marble 2D Flat Satellite Earth (or 3D canvas fallback if WebGL unavailable) */}

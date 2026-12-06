@@ -86,8 +86,29 @@ test('matchesRegionFocus and getCountryCanonicalSubregion resolve subregions acr
     subregion: 'Australia and New Zealand',
   };
 
+  const croatia = {
+    cca3: 'HRV',
+    isSovereignAfrica: false,
+    africaSubregion: null,
+    region: 'Europe',
+    subregion: 'Southeast Europe',
+  };
+  const mexicoLabeledNorth = {
+    cca3: 'MEX',
+    isSovereignAfrica: false,
+    africaSubregion: null,
+    region: 'Americas',
+    subregion: 'North America',
+  };
+
   assert.equal(getCountryCanonicalSubregion(france, 'europe'), 'Western Europe');
   assert.equal(getCountryCanonicalSubregion(poland, 'europe'), 'Eastern Europe');
+  assert.equal(getCountryCanonicalSubregion(croatia, 'europe'), 'Southern Europe');
+  assert.equal(matchesRegionFocus(croatia, 'europe', 'Southern Europe'), true);
+  assert.equal(matchesRegionFocus(croatia, 'europe', 'Eastern Europe'), false);
+  assert.equal(getCountryCanonicalSubregion(mexicoLabeledNorth, 'north-america'), 'Central America');
+  assert.equal(matchesRegionFocus(mexicoLabeledNorth, 'north-america', 'Central America'), true);
+  assert.equal(matchesRegionFocus(mexicoLabeledNorth, 'north-america', 'Northern America'), false);
   assert.equal(getCountryCanonicalSubregion(brazil, 'south-america'), 'Brazil & Guianas');
   assert.equal(getCountryCanonicalSubregion(chile, 'south-america'), 'Southern Cone');
   assert.equal(getCountryCanonicalSubregion(japan, 'asia'), 'Eastern Asia');

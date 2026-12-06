@@ -351,11 +351,14 @@ export function ThreeEarthCanvas({
     const prefersReducedMotion =
       typeof window !== 'undefined' &&
       window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    const coarseDevice =
+      (typeof window !== 'undefined' && window.matchMedia?.('(max-width: 800px)').matches) ||
+      (typeof navigator !== 'undefined' && (navigator.hardwareConcurrency || 8) <= 4);
 
     let renderer: THREE.WebGLRenderer;
     try {
       renderer = new THREE.WebGLRenderer({
-        antialias: !isSoftwareGl,
+        antialias: !isSoftwareGl && !coarseDevice,
         alpha: true,
         powerPreference: 'high-performance',
       });
@@ -368,7 +371,8 @@ export function ThreeEarthCanvas({
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 1.04;
-    renderer.setPixelRatio(isSoftwareGl ? 0.75 : Math.min(window.devicePixelRatio || 1, 2));
+    const dprCap = coarseDevice ? 1.25 : 1.5;
+    renderer.setPixelRatio(isSoftwareGl ? 0.75 : Math.min(window.devicePixelRatio || 1, dprCap));
     renderer.setClearColor(0x000000, 0);
     renderer.domElement.style.display = 'block';
     renderer.domElement.style.width = '100%';
@@ -1508,11 +1512,12 @@ export function ThreeEarthCanvas({
           renderBusy = false;
           if (disposed) return;
           const hidden = typeof document !== 'undefined' && document.hidden;
+          const ambientOcean = !coarseDevice && stateRef.current.showOceanWaves;
           const shouldContinue =
             !isSoftwareGl &&
             !prefersReducedMotion &&
             !hidden &&
-            (stateRef.current.showOceanWaves ||
+            (ambientOcean ||
               stateRef.current.showWeatherDisruptions ||
               Boolean(stateRef.current.selectedFeature) ||
               (stateRef.current.visualTheme === 'photoreal' && stateRef.current.showAtmosphereClouds) ||

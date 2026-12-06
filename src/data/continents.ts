@@ -250,11 +250,13 @@ export function getCountryCanonicalSubregion(
   if (regionFocus === 'europe' || reg === 'europe') {
     if (sub.includes('northern')) return 'Northern Europe';
     if (sub.includes('western')) return 'Western Europe';
-    if (sub.includes('southern')) return 'Southern Europe';
-    if (sub.includes('eastern')) return 'Eastern Europe';
+    // "Southeast Europe" contains the substring "eastern". Check it first or
+    // Croatia, Romania, Bulgaria, Serbia and Kosovo are filed as Eastern Europe.
     if (sub.includes('southeast') || EUROPE_SOUTHERN_BALKAN_ISO3.has(iso3)) {
       return 'Southern Europe';
     }
+    if (sub.includes('southern')) return 'Southern Europe';
+    if (sub.includes('eastern')) return 'Eastern Europe';
     if (sub.includes('central')) {
       return EUROPE_WESTERN_CENTRAL_ISO3.has(iso3) ? 'Western Europe' : 'Eastern Europe';
     }
@@ -284,6 +286,9 @@ export function getCountryCanonicalSubregion(
     (reg === 'americas' &&
       (sub.includes('north') || sub.includes('central america') || sub.includes('caribbean')))
   ) {
+    // REST Countries labels Mexico "North America". UN M49 and this atlas's
+    // Central America filter both treat Mexico as Central America, with the US and Canada.
+    if (iso3 === 'MEX') return 'Central America';
     if (sub.includes('caribbean')) return 'Caribbean';
     if (sub.includes('central america')) return 'Central America';
     return 'Northern America';

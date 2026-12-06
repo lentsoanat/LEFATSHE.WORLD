@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { FeatureCollection, Geometry } from 'geojson';
 import { Eye } from 'lucide-react';
 import { AnimatePresence, MotionConfig, motion } from 'motion/react';
@@ -85,8 +85,14 @@ import { MapControlsHud } from './components/MapControlsHud';
 import { MapLegend } from './components/MapLegend';
 import { TradeChannelInspector } from './components/TradeChannelInspector';
 import { ContinentalSummaryBar } from './components/ContinentalSummaryBar';
-import { CountryDrawer } from './components/CountryDrawer';
-import { CompareModal } from './components/CompareModal';
+import { describeMetricFreshness, summarizeMetricYears } from './utils/dataVintage';
+
+const CountryDrawer = lazy(() =>
+  import('./components/CountryDrawer').then((module) => ({ default: module.CountryDrawer }))
+);
+const CompareModal = lazy(() =>
+  import('./components/CompareModal').then((module) => ({ default: module.CompareModal }))
+);
 import { SourcesModal } from './components/SourcesModal';
 import { WeatherDisruptionsPanel } from './components/WeatherDisruptionsPanel';
 import { InAppResearchWindow } from './components/InAppResearchWindow';
@@ -327,7 +333,9 @@ export default function App() {
   const [isInitialLoading, setIsInitialLoading] = useState(true);
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [lastUpdatedTs, setLastUpdatedTs] = useState<number | null>(null);
+  const [wbCatalogUpdated, setWbCatalogUpdated] = useState<string | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
+  const [deepLinkNotice, setDeepLinkNotice] = useState<string | null>(null);
 
   const [zoomCommand, setZoomCommand] = useState<{ seq: number; type: 'in' | 'out' | 'reset' }>({
     seq: 0,
@@ -394,6 +402,12 @@ export default function App() {
 
       if (overviewRes.status === 'fulfilled') {
         setOverviewByIso3(overviewRes.value.metricsByIso3);
+        setWbCatalogUpdated(overviewRes.value.catalogUpdated);
+        if (overviewRes.value.failedCodes.length > 0) {
+          errors.push(
+            `Some World Bank series did not load (${overviewRes.value.failedCodes.join(', ')}). Refresh to try them again.`
+          );
+        }
         newestTs = Math.max(newestTs, overviewRes.value.timestamp);
       } else {
         errors.push('World Bank indicators failed to load.');
@@ -893,7 +907,11 @@ export default function App() {
       }
       const nextYtCtx = buildCountryYouTubeContext(country);
       setYoutubeContext(nextYtCtx);
-      setYoutubeOpen(true);
+      // On a phone the floating player covers the globe and the country drawer.
+      // Keep the feed one tap away (TV) instead of opening it automatically.
+      const roomForNewsPanel =
+        typeof window !== 'undefined' && window.matchMedia('(min-width: 1100px)').matches;
+      setYoutubeOpen(roomForNewsPanel);
       if (presentation === 'drawer') {
         setFlowPopup((prev) => ({ ...prev, open: false }));
         setDrawerOpen(true);
@@ -1018,16 +1036,27 @@ export default function App() {
   useEffect(() => {
     const pendingIso = pendingDeepLinkCountryRef.current;
     if (!pendingIso || countries.length === 0) return;
-    const match = countriesByIso3[pendingIso];
+    const alias = pendingIso === 'UNK' ? 'XKX' : pendingIso;
+    const match = countriesByIso3[alias] ?? countriesByIso3[pendingIso];
     if (match) {
       pendingDeepLinkCountryRef.current = null;
+      setDeepLinkNotice(null);
       openCountryWithTarget(
         match,
         initialDeepLink.tab ?? 'overview',
         initialDeepLink.sector ?? 'all'
       );
-    } else if (!hasLoadedGlobalMeta && regionFocus === 'africa') {
+      return;
+    }
+    if (!hasLoadedGlobalMeta && regionFocus === 'africa') {
       void handleChangeRegion('global');
+      return;
+    }
+    if (hasLoadedGlobalMeta || regionFocus !== 'africa') {
+      pendingDeepLinkCountryRef.current = null;
+      setDeepLinkNotice(
+        `No country matches “${pendingIso}”. Search by name, and the map stays usable.`
+      );
     }
   }, [
     countries,
@@ -1131,6 +1160,37 @@ export default function App() {
       handleSelectCountry(next);
     }
   }, [countries, regionFocus, subregion, selectedIso3, handleSelectCountry]);
+
+  // Keep the address bar aligned with the open country, tab, metric, region, and projection.
+  useEffect(() => {
+    const search = buildDeepLinkSearchParams({
+      country: selectedIso3 ?? undefined,
+      tab: activeDrawerTab,
+      sector: activeSectorId,
+      horizon: trendsHorizon,
+      metric: activeMetric,
+      region: regionFocus,
+      projection: projectionMode,
+      shipping: particleLayers.shippingLanes,
+      air: particleLayers.airRoutes,
+      rail: particleLayers.railCorridors,
+      cables: particleLayers.internetCables,
+    });
+    const next = `${window.location.pathname}${search}`;
+    const current = `${window.location.pathname}${window.location.search}`;
+    if (current !== next) {
+      window.history.replaceState(null, '', next);
+    }
+  }, [
+    selectedIso3,
+    activeDrawerTab,
+    activeSectorId,
+    trendsHorizon,
+    activeMetric,
+    regionFocus,
+    projectionMode,
+    particleLayers,
+  ]);
 
   // Shareable Deep Link builder + clipboard copy
   const handleCopyShareLink = useCallback(async (): Promise<boolean> => {
@@ -1449,6 +1509,21 @@ export default function App() {
     [activeMetric]
   );
 
+  const metricYearSpan = useMemo(
+    () => summarizeMetricYears(overviewByIso3, activeMetric),
+    [overviewByIso3, activeMetric]
+  );
+  const metricFreshnessLabel = useMemo(
+    () =>
+      describeMetricFreshness({
+        metric: activeMetric,
+        yearSpan: metricYearSpan,
+        catalogUpdated: wbCatalogUpdated,
+        aiBenchmarkYear: metricYearSpan?.maxYear ?? 2025,
+      }),
+    [activeMetric, metricYearSpan, wbCatalogUpdated]
+  );
+
   const selectedRegionRankInfo = useMemo(() => {
     if (!selectedIso3) return null;
     const rank = computeRegionRank(
@@ -1683,6 +1758,12 @@ export default function App() {
         data-projection={projectionMode}
         className="relative h-screen w-screen overflow-hidden bg-[#DBE7F4] dark:bg-[#070B14] text-slate-900 dark:text-slate-100"
       >
+        <a
+          href="#atlas-map"
+          className="sr-only focus:not-sr-only focus:fixed focus:left-3 focus:top-3 focus:z-[80] focus:rounded-xl focus:bg-cyan-400 focus:px-3 focus:py-2 focus:text-sm focus:font-semibold focus:text-slate-950"
+        >
+          Skip to map
+        </a>
         {/* Top Floating Liquid Glass Navigation, Unified Region Switcher, Focus Mode & Display Settings */}
         <AnimatePresence>
           {!focusMode && (
@@ -1714,6 +1795,8 @@ export default function App() {
               onOpenCompare={() => setCompareOpen(true)}
               onRefreshLive={() => void handleRefreshLive()}
               onOpenSources={() => setSourcesOpen(true)}
+              onCopyShareLink={handleCopyShareLink}
+              freshnessLabel={metricFreshnessLabel}
             />
           )}
         </AnimatePresence>
@@ -1740,6 +1823,22 @@ export default function App() {
         </AnimatePresence>
 
         {/* Non-blocking Live API Error Banner */}
+        {deepLinkNotice && (
+          <div
+            role="status"
+            className="fixed left-1/2 top-[4.5rem] z-30 flex max-w-[min(92vw,28rem)] -translate-x-1/2 items-center gap-3 rounded-xl border border-slate-400/40 bg-slate-50/95 px-4 py-2 text-xs text-slate-900 shadow-lg backdrop-blur-md dark:border-white/15 dark:bg-slate-950/90 dark:text-slate-100"
+          >
+            <span>{deepLinkNotice}</span>
+            <button
+              type="button"
+              onClick={() => setDeepLinkNotice(null)}
+              className="font-semibold underline"
+            >
+              Dismiss
+            </button>
+          </div>
+        )}
+
         {loadError && (
           <div
             role="alert"
@@ -1757,7 +1856,7 @@ export default function App() {
         )}
 
         {/* Full-Viewport Interactive Cartographic Canvas with Smooth Damped Zoom/Inertia */}
-        <main className="h-full w-full">
+        <main id="atlas-map" className="h-full w-full">
           <AtlasMap
             ref={atlasMapRef}
             features={worldFeatures}
@@ -1869,6 +1968,7 @@ export default function App() {
             weatherDisruptionsCount={weatherDisruptionsPayload?.events.length ?? 0}
             bottomDockVisible={viewVisibility.bottomDock}
             liveFeedVisible={viewVisibility.countryLiveFeed}
+            freshnessLabel={metricFreshnessLabel}
             onToggleParticleLayer={handleToggleParticleLayer}
           />
         )}
@@ -1983,7 +2083,23 @@ export default function App() {
           )}
         </AnimatePresence>
 
-      {/* Responsive Slide-Over Country Deep-Dive Drawer */}
+      {/* Responsive Slide-Over Country Deep-Dive Drawer (charts load with the drawer) */}
+      {drawerOpen && (
+      <Suspense
+        fallback={
+          <div
+            role="status"
+            className="fixed inset-y-0 right-0 z-40 flex w-[min(100vw,440px)] items-center justify-center border-l border-white/10 bg-[#0c1220]/90 p-6"
+          >
+            <div className="w-full space-y-3" aria-busy="true">
+              <div className="h-8 w-40 animate-pulse rounded-lg bg-white/10" />
+              <div className="h-24 animate-pulse rounded-2xl bg-white/10" />
+              <div className="h-24 animate-pulse rounded-2xl bg-white/10" />
+              <p className="text-xs text-slate-300">Opening country profile…</p>
+            </div>
+          </div>
+        }
+      >
       <CountryDrawer
         country={drawerOpen ? selectedCountry : null}
         allCountries={countries}
@@ -2070,6 +2186,8 @@ export default function App() {
           void ensureSectorWorkforce(c, sectorId, force)
         }
       />
+      </Suspense>
+      )}
 
       {/* Interactive Visual Metric Breakdown Flow Pop-up (GDP, Population, AI, Labor Flows) */}
       <MetricFlowPopup
@@ -2120,6 +2238,8 @@ export default function App() {
       />
 
       {/* Side-by-Side Country (up to 3) & 2-Sector Comparison Modal */}
+      {compareOpen && (
+      <Suspense fallback={null}>
       <CompareModal
         isOpen={compareOpen}
         visualTheme={visualTheme}
@@ -2141,6 +2261,8 @@ export default function App() {
         }
         onClose={() => setCompareOpen(false)}
       />
+      </Suspense>
+      )}
 
         {/* Data Sources & Methodology Modal */}
         <SourcesModal isOpen={sourcesOpen} onClose={() => setSourcesOpen(false)} />

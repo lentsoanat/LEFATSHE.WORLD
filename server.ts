@@ -3,6 +3,7 @@ import express from 'express';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { GoogleGenAI, ThinkingLevel } from '@google/genai';
+import { loadWorldBankOverviewFromUpstream } from './src/services/dataService.ts';
 import {
   countDisruptionsByCategory,
   deduplicateDisruptions,
@@ -45,6 +46,12 @@ import type {
   YouTubeNewsPayload,
   YouTubeVideoItem,
 } from './src/types/atlas.ts';
+import {
+  AI_POST_PATHS,
+  aiPostRateLimiter,
+  clientIpFromHeaders,
+  publicCacheSeconds,
+} from './src/server/httpPolicy.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -968,12 +975,83 @@ async function fetchLiveOceanTurmoil() {
   };
 }
 
-async function startServer() {
+export async function createExpressApp(options?: { withFrontend?: boolean }) {
+  const withFrontend = options?.withFrontend !== false;
   const app = express();
   app.use(express.json({ limit: '64kb' }));
 
+  app.use((req, res, next) => {
+    if (req.method === 'POST' && AI_POST_PATHS.has(req.path)) {
+      const ip = clientIpFromHeaders(req.headers, req.ip || 'unknown');
+      const decision = aiPostRateLimiter.consume(ip);
+      res.set('Cache-Control', 'private, no-store');
+      res.set('X-RateLimit-Remaining', String(decision.remaining));
+      if (!decision.ok) {
+        res.set('Retry-After', String(decision.retryAfterSec));
+        res.status(429).json({
+          error:
+            'Live AI briefings are temporarily rate-limited so the shared quota stays available. World Bank statistics, search, and compare keep working. Try again shortly.',
+          retryAfterSec: decision.retryAfterSec,
+        });
+        return;
+      }
+    }
+    if (req.method === 'GET' && req.path.startsWith('/api/') && req.query.refresh !== '1') {
+      const seconds = publicCacheSeconds(req.path);
+      if (seconds > 0) {
+        const originalJson = res.json.bind(res);
+        res.json = (body) => {
+          if (res.statusCode < 400) {
+            res.set(
+              'Cache-Control',
+              `public, max-age=30, s-maxage=${seconds}, stale-while-revalidate=120`
+            );
+          }
+          return originalJson(body);
+        };
+      }
+    }
+    next();
+  });
+
+  const overviewMetricsCache = {
+    data: null as Awaited<ReturnType<typeof loadWorldBankOverviewFromUpstream>> | null,
+    ts: 0,
+  };
+  const OVERVIEW_METRICS_TTL = 1000 * 60 * 30;
+
+  app.get('/api/overview-metrics', async (req, res) => {
+    const force = req.query.refresh === '1';
+    try {
+      if (
+        !force &&
+        overviewMetricsCache.data &&
+        Date.now() - overviewMetricsCache.ts < OVERVIEW_METRICS_TTL
+      ) {
+        res.json(overviewMetricsCache.data);
+        return;
+      }
+      const data = await loadWorldBankOverviewFromUpstream();
+      if (data.failedCodes.length === 0) {
+        overviewMetricsCache.data = data;
+        overviewMetricsCache.ts = Date.now();
+      }
+      res.json(data);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'Unable to load World Bank overview.';
+      console.error('[LEFATSHE.WORLD /api/overview-metrics error]', err);
+      res.status(502).json({ error: message });
+    }
+  });
+
   app.get('/api/health', (_req, res) => {
-    res.json({ status: 'ok', timestamp: new Date().toISOString() });
+    res.set('Cache-Control', 'no-store');
+    res.json({
+      status: 'ok',
+      service: 'LEFATSHE.WORLD',
+      timestamp: new Date().toISOString(),
+      geminiConfigured: Boolean(process.env.GEMINI_API_KEY?.trim()),
+    });
   });
 
   app.get('/api/countries/:scope', async (req, res) => {
@@ -3289,27 +3367,45 @@ async function startServer() {
     }
   });
 
-  if (!IS_PROD) {
-    const { createServer: createViteServer } = await import('vite');
-    const vite = await createViteServer({
-      server: { middlewareMode: true },
-      appType: 'spa',
-    });
-    app.use(vite.middlewares);
-  } else {
-    const distDir = path.resolve(__dirname, 'dist');
-    app.use(express.static(distDir));
-    app.get('*', (_req, res) => {
-      res.sendFile(path.join(distDir, 'index.html'));
-    });
+  if (withFrontend) {
+    if (!IS_PROD) {
+      const { createServer: createViteServer } = await import('vite');
+      const vite = await createViteServer({
+        server: { middlewareMode: true },
+        appType: 'spa',
+      });
+      app.use(vite.middlewares);
+    } else {
+      const distDir = path.resolve(__dirname, 'dist');
+      app.use(express.static(distDir));
+      app.get('*', (_req, res) => {
+        res.sendFile(path.join(distDir, 'index.html'));
+      });
+    }
   }
 
-  app.listen(PORT, '0.0.0.0', () => {
-    console.log(`TerraPulse server running on http://0.0.0.0:${PORT}`);
-  });
+  return app;
 }
 
-startServer().catch((err) => {
-  console.error('Failed to start TerraPulse server:', err);
-  process.exit(1);
-});
+const isDirectRun = (() => {
+  const entry = process.argv[1];
+  if (!entry || process.env.VERCEL) return false;
+  try {
+    return path.resolve(entry) === fileURLToPath(import.meta.url);
+  } catch {
+    return false;
+  }
+})();
+
+if (isDirectRun) {
+  createExpressApp({ withFrontend: true })
+    .then((app) => {
+      app.listen(PORT, '0.0.0.0', () => {
+        console.log(`LEFATSHE.WORLD server running on http://0.0.0.0:${PORT}`);
+      });
+    })
+    .catch((err) => {
+      console.error('Failed to start LEFATSHE.WORLD server:', err);
+      process.exit(1);
+    });
+}

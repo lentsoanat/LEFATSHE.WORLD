@@ -203,7 +203,7 @@ export function ContinentalSummaryBar({
                           {formatCompactCurrency(summary.totalGdp)}
                         </span>
                         {summary.gdpLatestYear && (
-                          <span className="hidden xl:inline font-mono text-[10px] text-slate-500 dark:text-slate-400 tabular-nums truncate">
+                          <span className="font-mono text-[10px] text-slate-500 dark:text-slate-400 tabular-nums truncate">
                             {summary.gdpLatestYear}
                           </span>
                         )}
@@ -227,7 +227,7 @@ export function ContinentalSummaryBar({
                           {formatCompactNumber(summary.totalPopulation)}
                         </span>
                         {summary.popLatestYear && (
-                          <span className="hidden xl:inline font-mono text-[10px] text-slate-500 dark:text-slate-400 tabular-nums truncate">
+                          <span className="font-mono text-[10px] text-slate-500 dark:text-slate-400 tabular-nums truncate">
                             {summary.popLatestYear}
                           </span>
                         )}

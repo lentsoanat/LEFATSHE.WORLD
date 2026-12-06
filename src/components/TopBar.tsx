@@ -8,6 +8,7 @@ import {
   GitCompareArrows,
   Globe2,
   Info,
+  Link2,
   MapPin,
   Moon,
   RefreshCw,
@@ -72,6 +73,8 @@ interface TopBarProps {
   onOpenCompare: () => void;
   onRefreshLive: () => void;
   onOpenSources: () => void;
+  onCopyShareLink: () => Promise<boolean>;
+  freshnessLabel: string;
 }
 
 const THEME_OPTIONS: Array<{
@@ -117,6 +120,8 @@ export function TopBar({
   onOpenCompare,
   onRefreshLive,
   onOpenSources,
+  onCopyShareLink,
+  freshnessLabel,
 }: TopBarProps) {
   const [query, setQuery] = useState('');
   const [dropdownOpen, setDropdownOpen] = useState(false);
@@ -124,6 +129,8 @@ export function TopBar({
   const [mobileSearchOpen, setMobileSearchOpen] = useState(false);
   const [regionMenuOpen, setRegionMenuOpen] = useState(false);
   const [displayMenuOpen, setDisplayMenuOpen] = useState(false);
+  const [linkCopied, setLinkCopied] = useState(false);
+  const listboxId = 'atlas-search-results';
 
   const searchWrapRef = useRef<HTMLDivElement>(null);
   const regionMenuRef = useRef<HTMLDivElement>(null);
@@ -256,6 +263,7 @@ export function TopBar({
       initial="hidden"
       animate="visible"
       exit="exit"
+      id={listboxId}
       role="listbox"
       aria-label="Universal intelligence search results"
       data-testid="search-results-listbox"
@@ -271,6 +279,7 @@ export function TopBar({
             <button
               key={s.id}
               type="button"
+              id={`atlas-search-option-${idx}`}
               role="option"
               aria-selected={idx === activeIndex}
               data-testid={`quick-jump-${idx}`}
@@ -324,6 +333,7 @@ export function TopBar({
             <button
               key={c.cca3}
               type="button"
+              id={`atlas-search-option-${itemIdx}`}
               role="option"
               aria-selected={itemIdx === activeIndex}
               onClick={() => handleSelect(c)}
@@ -376,16 +386,22 @@ export function TopBar({
       transition={{ type: 'spring', stiffness: 420, damping: 34 }}
       className="pointer-events-none fixed inset-x-0 top-0 z-30 px-3 pt-3 sm:px-5 sm:pt-3.5"
     >
-      <div className="pointer-events-auto mx-auto flex h-12 max-w-[1440px] items-center justify-between gap-2.5 rounded-2xl liquid-glass px-3 sm:px-4">
+      <div className="pointer-events-auto mx-auto flex h-12 max-w-[1440px] items-center justify-between gap-1 overflow-x-auto rounded-2xl liquid-glass px-2 [scrollbar-width:none] sm:gap-2.5 sm:px-4 [&::-webkit-scrollbar]:hidden">
         {/* Left: Brand Wordmark + Unified Region Switcher */}
         <div className="flex items-center gap-2.5 shrink-0">
           <div className="flex items-center gap-2 shrink-0" aria-label="LEFATSHE.WORLD">
             <span className="relative flex h-7 w-7 items-center justify-center rounded-xl bg-cyan-500/12 border border-cyan-500/25">
               <Compass className="h-4 w-4 text-cyan-600 dark:text-cyan-400" aria-hidden="true" />
             </span>
-            <span className="hidden sm:inline font-display text-sm font-bold tracking-[0.04em] text-slate-900 dark:text-white whitespace-nowrap">
-              LEFATSHE<span className="text-cyan-600 dark:text-cyan-400">.WORLD</span>
-            </span>
+            <h1 className="font-display text-[11px] font-bold tracking-[0.03em] text-slate-900 dark:text-white whitespace-nowrap sm:text-sm sm:tracking-[0.04em]">
+              <span className="sr-only">LEFATSHE.WORLD</span>
+              <span aria-hidden="true" className="hidden min-[520px]:inline sm:hidden">
+                LEFATSHE
+              </span>
+              <span aria-hidden="true" className="hidden sm:inline">
+                LEFATSHE<span className="text-cyan-600 dark:text-cyan-400">.WORLD</span>
+              </span>
+            </h1>
           </div>
 
           <span
@@ -534,6 +550,13 @@ export function TopBar({
             ref={desktopSearchInputRef}
             id="atlas-country-search"
             type="text"
+            role="combobox"
+            aria-autocomplete="list"
+            aria-expanded={dropdownOpen}
+            aria-controls={listboxId}
+            aria-activedescendant={
+              dropdownOpen && totalDropdownItems > 0 ? `atlas-search-option-${activeIndex}` : undefined
+            }
             value={query}
             onFocus={() => setDropdownOpen(true)}
             onChange={(e) => {
@@ -597,6 +620,24 @@ export function TopBar({
 
           <button
             type="button"
+            data-testid="copy-share-link"
+            onClick={() => {
+              void onCopyShareLink().then((ok) => {
+                if (!ok) return;
+                setLinkCopied(true);
+                window.setTimeout(() => setLinkCopied(false), 1600);
+              });
+            }}
+            aria-label={linkCopied ? 'Link copied' : 'Copy shareable link to this view'}
+            title={linkCopied ? 'Link copied' : 'Copy link to this country, tab, metric, and projection'}
+            className="glass-interactive flex h-8 items-center gap-1.5 rounded-xl border border-slate-900/10 dark:border-white/10 bg-slate-900/[0.04] dark:bg-white/[0.05] px-2.5 text-xs font-medium text-slate-800 dark:text-slate-200 hover:bg-slate-900/[0.08] dark:hover:bg-white/[0.09] whitespace-nowrap shrink-0"
+          >
+            <Link2 className="h-3.5 w-3.5 text-cyan-600 dark:text-cyan-400" aria-hidden="true" />
+            <span className="hidden lg:inline">{linkCopied ? 'Copied' : 'Share'}</span>
+          </button>
+
+          <button
+            type="button"
             onClick={onOpenCompare}
             data-testid="open-compare-btn"
             aria-label={compareCount > 0 ? `Compare (${compareCount} selected)` : 'Compare countries'}
@@ -624,7 +665,7 @@ export function TopBar({
             data-testid="toggle-focus-mode"
             aria-pressed={focusMode}
             title="Hide all menus for unobstructed map exploration (Press H)"
-            className="glass-interactive flex h-8 items-center gap-1.5 rounded-xl border border-slate-900/10 dark:border-white/10 bg-slate-900/[0.04] dark:bg-white/[0.05] px-2.5 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-900/[0.08] dark:hover:bg-white/[0.09] hover:text-slate-950 dark:hover:text-white whitespace-nowrap shrink-0"
+            className="glass-interactive hidden h-8 min-[420px]:flex items-center gap-1.5 rounded-xl border border-slate-900/10 dark:border-white/10 bg-slate-900/[0.04] dark:bg-white/[0.05] px-2.5 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-900/[0.08] dark:hover:bg-white/[0.09] hover:text-slate-950 dark:hover:text-white whitespace-nowrap shrink-0"
           >
             <EyeOff className="h-3.5 w-3.5 text-slate-500 dark:text-slate-400" aria-hidden="true" />
             <span className="hidden lg:inline">Hide UI</span>
@@ -826,7 +867,10 @@ export function TopBar({
                   </div>
 
                   {/* Data Sync & Provenance Footer */}
-                  <div className="mt-3 flex items-center gap-1.5 border-t border-slate-900/10 dark:border-white/10 pt-3">
+                  <p className="mt-3 border-t border-slate-900/10 dark:border-white/10 pt-3 text-[10.5px] leading-snug text-slate-600 dark:text-slate-400">
+                    {freshnessLabel}
+                  </p>
+                  <div className="mt-2 flex items-center gap-1.5">
                     <button
                       type="button"
                       onClick={() => {
@@ -880,6 +924,10 @@ export function TopBar({
               <input
                 ref={mobileSearchInputRef}
                 type="text"
+                role="combobox"
+                aria-autocomplete="list"
+                aria-expanded={mobileSearchOpen}
+                aria-controls={listboxId}
                 aria-label="Search country by name, capital, or subregion"
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}

@@ -32,6 +32,7 @@ interface MapLegendProps {
   weatherDisruptionsCount: number;
   bottomDockVisible: boolean;
   liveFeedVisible: boolean;
+  freshnessLabel?: string;
   onToggleParticleLayer?: (layer: keyof MapParticleLayers) => void;
 }
 
@@ -60,6 +61,7 @@ export function MapLegend({
   weatherDisruptionsCount,
   bottomDockVisible,
   liveFeedVisible,
+  freshnessLabel,
   onToggleParticleLayer,
 }: MapLegendProps) {
   const [expanded, setExpanded] = useState(false);
@@ -113,8 +115,8 @@ export function MapLegend({
                 <span key={hex} className="flex-1" style={{ backgroundColor: hex }} />
               ))}
             </span>
-            <span className="hidden sm:inline font-mono text-[10.5px] text-slate-600 dark:text-slate-300">
-              {activeMeta.shortLabel}
+            <span className="hidden sm:inline max-w-[9rem] truncate font-mono text-[10.5px] text-slate-600 dark:text-slate-300">
+              {freshnessLabel ? freshnessLabel.split(' · ')[0] : activeMeta.shortLabel}
             </span>
             <ChevronUp className="h-3.5 w-3.5 text-slate-400" aria-hidden="true" />
           </motion.button>
@@ -162,8 +164,9 @@ export function MapLegend({
                     {activeMeta.scaleType === 'log' ? 'Log scale' : 'Linear'}
                   </span>
                 </div>
-                <div className="mt-0.5 text-[10px] text-slate-500 dark:text-slate-400">
+                <div className="mt-0.5 text-[10px] leading-snug text-slate-500 dark:text-slate-400">
                   Source: {sourceCredit}
+                  {freshnessLabel ? ` · ${freshnessLabel}` : ''}
                 </div>
 
                 {/* 5-Step Choropleth Ramp */}
