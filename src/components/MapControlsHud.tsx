@@ -73,6 +73,7 @@ interface MapControlsHudProps {
   weatherPanelOpen: boolean;
   activeMetric: ChoroplethMetricKey;
   projectionMode: ProjectionMode;
+  drawerOpen?: boolean;
   selectedCountryName?: string | null;
   bookmarks: AtlasBookmark[];
   activeBookmarkId: string | null;
@@ -118,6 +119,7 @@ export function MapControlsHud({
   weatherPanelOpen,
   activeMetric,
   projectionMode,
+  drawerOpen = false,
   selectedCountryName = null,
   bookmarks,
   activeBookmarkId,
@@ -160,6 +162,14 @@ export function MapControlsHud({
       setEditingId(null);
     }
   }, [studioOpen]);
+
+  // Auto-tuck the studio panel on narrow phone screens once a country is opened so it never crowds the viewport
+  useEffect(() => {
+    if (!selectedCountryName) return;
+    if (typeof window !== 'undefined' && window.innerWidth < 768) {
+      setStudioOpen(false);
+    }
+  }, [selectedCountryName]);
 
   const activeMeta =
     CHOROPLETH_METRICS.find((m) => m.key === activeMetric) ?? CHOROPLETH_METRICS[0];
@@ -273,7 +283,7 @@ export function MapControlsHud({
                 animate="visible"
                 exit="exit"
                 data-testid="map-studio-panel"
-                className="pointer-events-auto w-[288px] max-w-[calc(100vw-1.5rem)] max-h-[calc(100vh-11.5rem)] flex flex-col overflow-hidden rounded-2xl liquid-glass modal-luminous-shell"
+                className="pointer-events-auto w-[288px] max-w-[calc(100vw-1.5rem)] max-h-[calc(100dvh-11.5rem)] flex flex-col overflow-hidden rounded-2xl liquid-glass modal-luminous-shell"
               >
                 {/* Studio Header */}
                 <div className="shrink-0 flex items-center justify-between gap-2 border-b border-slate-900/10 dark:border-white/10 px-3.5 py-2.5">
@@ -745,7 +755,7 @@ export function MapControlsHud({
                             placeholder={suggestedBookmarkName}
                             aria-label="Custom bookmark name"
                             data-testid="bookmark-name-input"
-                            className="min-w-0 flex-1 rounded-xl border border-slate-900/12 dark:border-white/12 bg-white/80 dark:bg-slate-950/60 px-2.5 py-1.5 text-xs text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:border-cyan-500 focus:outline-none"
+                            className="min-w-0 flex-1 rounded-xl border border-slate-900/12 dark:border-white/12 bg-white/80 dark:bg-slate-950/60 px-2.5 py-1.5 text-base sm:text-xs text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:border-cyan-500 focus:outline-none"
                           />
                           <button
                             type="submit"
@@ -961,7 +971,11 @@ export function MapControlsHud({
           animate="visible"
           exit="exit"
           aria-label="Map projection and zoom navigation"
-          className="pointer-events-none fixed right-3 top-[4.5rem] z-20 flex flex-col items-end gap-2 sm:right-5 sm:top-[4.75rem]"
+          className={`pointer-events-none fixed top-[4.5rem] z-20 flex flex-col items-end gap-2 sm:top-[4.75rem] transition-[right] duration-200 ${
+            drawerOpen
+              ? 'right-3 sm:right-5 lg:right-[620px]'
+              : 'right-3 sm:right-5'
+          }`}
         >
           {/* Compact 2D | 3D Projection Pill */}
           <div

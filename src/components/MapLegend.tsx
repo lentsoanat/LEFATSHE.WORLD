@@ -78,12 +78,12 @@ export function MapLegend({
   // Position dynamically above the bottom dock and/or live ticker so zero overlap occurs at any width
   const bottomOffsetClass =
     bottomDockVisible && liveFeedVisible
-      ? 'bottom-[7.5rem] sm:bottom-[7.75rem]'
+      ? 'bottom-[calc(9.25rem+env(safe-area-inset-bottom,0px))] sm:bottom-[7.75rem]'
       : bottomDockVisible
-        ? 'bottom-[5.25rem] sm:bottom-[5.5rem]'
+        ? 'bottom-[calc(6.85rem+env(safe-area-inset-bottom,0px))] sm:bottom-[5.5rem]'
         : liveFeedVisible
-          ? 'bottom-12'
-          : 'bottom-3 sm:bottom-4';
+          ? 'bottom-[calc(3rem+env(safe-area-inset-bottom,0px))] sm:bottom-12'
+          : 'bottom-[max(0.75rem,env(safe-area-inset-bottom,0px))] sm:bottom-4';
 
   return (
     <aside

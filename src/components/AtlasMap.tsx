@@ -76,7 +76,6 @@ import {
   formatDisruptionAge,
   haversineKm,
 } from '../utils/weatherDisruptions';
-import { animate } from 'animejs';
 import { FastForward, Orbit, Plane, Route, Square } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
 import { captureAtlasViewportScreenshot } from '../utils/viewportCapture';
@@ -145,6 +144,7 @@ interface AtlasMapProps {
   zoomCommand: { seq: number; type: 'in' | 'out' | 'reset' };
   onStopAutoSpin?: () => void;
   onStopCinematicFlyover?: () => void;
+  onCameraSettled?: () => void;
   onSelectCorridor?: (corridorId: string | null) => void;
   onSelectDisruption?: (event: WeatherDisruptionEvent) => void;
   onSelectCountry: (country: CountryMetadata) => void;
@@ -232,6 +232,7 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
     zoomCommand,
     onStopAutoSpin,
     onStopCinematicFlyover,
+    onCameraSettled,
     onSelectCorridor,
     onSelectDisruption,
     onSelectCountry,
@@ -253,6 +254,10 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
   const [webglFallback, setWebglFallback] = useState(false);
 
   const [hovered, setHovered] = useState<HoverState | null>(null);
+  const hoveredRef = useRef<HoverState | null>(null);
+  hoveredRef.current = hovered;
+  const hoverPosRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
+  const countryTooltipRef = useRef<HTMLDivElement>(null);
   const [hoveredDisruption, setHoveredDisruption] = useState<DisruptionHoverState | null>(null);
   const [hoveredCorridor, setHoveredCorridor] = useState<CorridorHoverState | null>(null);
   const [isDragging, setIsDragging] = useState(false);
@@ -281,14 +286,66 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
   cinematicFlyoverRef.current = cinematicFlyover;
   const onStopCinematicFlyoverRef = useRef(onStopCinematicFlyover);
   onStopCinematicFlyoverRef.current = onStopCinematicFlyover;
+  const onCameraSettledRef = useRef(onCameraSettled);
+  onCameraSettledRef.current = onCameraSettled;
   const visualThemeRef = useRef(visualTheme);
   visualThemeRef.current = visualTheme;
+
+  const activePointersRef = useRef<Map<number, { x: number; y: number }>>(new Map());
+  const pinchRef = useRef<{
+    active: boolean;
+    lastDist: number;
+    lastMidX: number;
+    lastMidY: number;
+  }>({
+    active: false,
+    lastDist: 0,
+    lastMidX: 0,
+    lastMidY: 0,
+  });
+
+  const computeCountryTooltipCoords = useCallback((x: number, y: number) => {
+    const curSize = sizeRef.current;
+    const tipWidth = 264;
+    const tipHeight = 128;
+    const offset = 16;
+    const left =
+      x + offset + tipWidth > curSize.width - 12
+        ? Math.max(12, x - tipWidth - offset)
+        : x + offset;
+    const top =
+      y + offset + tipHeight > curSize.height - 12
+        ? Math.max(64, y - tipHeight - offset)
+        : Math.max(64, y + offset);
+    return placeOnMap(containerRef.current, left, top, 274, 160);
+  }, []);
+
+  const updateCountryHover = useCallback(
+    (country: CountryMetadata, clientX: number, clientY: number, pointerType?: string) => {
+      if (pointerType === 'touch' || dragRef.current.active || pinchRef.current.active) return;
+      const rect = containerRef.current?.getBoundingClientRect();
+      if (!rect) return;
+      const x = clientX - rect.left;
+      const y = clientY - rect.top;
+      hoverPosRef.current = { x, y };
+      if (hoveredRef.current?.country.cca3 === country.cca3) {
+        if (countryTooltipRef.current) {
+          const placed = computeCountryTooltipCoords(x, y);
+          countryTooltipRef.current.style.left = `${placed.left}px`;
+          countryTooltipRef.current.style.top = `${placed.top}px`;
+        }
+        return;
+      }
+      setHovered({ country, x, y });
+    },
+    [computeCountryTooltipCoords]
+  );
 
   const pendingBookmarkCameraRef = useRef<{ camera: AtlasCameraState; label?: string } | null>(null);
   const suppressAutoCameraUntilRef = useRef<number>(0);
 
   const lastFocalCoordsRef = useRef<[number, number]>(DEFAULT_AFRICA_CENTER);
-  const flyAnimRef = useRef<{ pause: () => void } | null>(null);
+  const flyAnimRef = useRef<{ cancel: () => void } | null>(null);
   const fly2dRafRef = useRef<number | null>(null);
   const fly3dRafRef = useRef<number | null>(null);
   const flyTargetSnapRef = useRef<(() => void) | null>(null);
@@ -489,6 +546,7 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
         smoothLoopRafRef.current = requestAnimationFrame(tick);
       } else {
         smoothLoopRafRef.current = null;
+        onCameraSettledRef.current?.();
       }
     };
 
@@ -498,7 +556,7 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
   const cancelFlyAnimation = useCallback(() => {
     stopSmoothCameraLoop();
     if (flyAnimRef.current) {
-      flyAnimRef.current.pause();
+      flyAnimRef.current.cancel();
       flyAnimRef.current = null;
     }
     if (fly2dRafRef.current !== null) {
@@ -625,6 +683,7 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
           setPan2d({ x: targetPanX, y: targetPanY });
           setIsFlying(false);
           if (destCoords) lastFocalCoordsRef.current = destCoords;
+          onCameraSettledRef.current?.();
           if (showArc) {
             flightFadeTimerRef.current = window.setTimeout(() => {
               setFlightArc(null);
@@ -728,6 +787,7 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
           setZoom3d(targetZoom);
           setIsFlying(false);
           lastFocalCoordsRef.current = destCoords;
+          onCameraSettledRef.current?.();
           if (showArc) {
             flightFadeTimerRef.current = window.setTimeout(() => {
               setFlightArc(null);
@@ -1159,7 +1219,7 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
     animateMap2dTo,
   ]);
 
-  // Smooth glowing contour settle whenever a country is selected (no center pulsing dot)
+  // Smooth glowing contour settle whenever a country is selected (zero extra animation library bundle)
   useEffect(() => {
     if (!selectedIso3) return;
     const prefersReduced =
@@ -1167,15 +1227,15 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
       window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
     if (prefersReduced) return;
 
-    if (!selectedContourRef.current) return;
-    const anim = animate(selectedContourRef.current, {
-      opacity: [0.35, 1],
+    const el = selectedContourRef.current;
+    if (!el || typeof el.animate !== 'function') return;
+    const anim = el.animate([{ opacity: 0.35 }, { opacity: 1 }], {
       duration: 360,
-      ease: 'outQuad',
+      easing: 'cubic-bezier(0.25, 0.46, 0.45, 0.94)',
     });
 
     return () => {
-      anim.pause();
+      anim.cancel();
     };
   }, [selectedIso3, projectionMode]);
 
@@ -1290,12 +1350,51 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
       .filter((item): item is NonNullable<typeof item> => item !== null);
   }, [projectionMode, particleLayers, projection, size.width]);
 
-  // Pointer drag / rotate with pointer capture, release inertia & cursor-anchored wheel zoom
+  // Pointer drag / rotate + multi-touch 2-finger pinch-to-zoom, release inertia & cursor-anchored wheel zoom
   const handlePointerDown = (e: React.PointerEvent<SVGSVGElement>) => {
-    if (e.button !== 0) return;
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
     cancelFlyAnimation();
     if (globeAutoSpin) onStopAutoSpin?.();
     if (cinematicFlyoverRef.current) onStopCinematicFlyoverRef.current?.();
+    if (e.pointerType === 'touch') {
+      setHovered(null);
+      setHoveredCorridor(null);
+      setHoveredDisruption(null);
+    }
+
+    activePointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+
+    if (activePointersRef.current.size === 2) {
+      const pts = Array.from(activePointersRef.current.values());
+      const rect = svgRef.current?.getBoundingClientRect();
+      const left = rect?.left ?? 0;
+      const top = rect?.top ?? 0;
+      const dist = Math.max(12, Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y));
+      const midX = (pts[0].x + pts[1].x) * 0.5 - left;
+      const midY = (pts[0].y + pts[1].y) * 0.5 - top;
+      pinchRef.current = {
+        active: true,
+        lastDist: dist,
+        lastMidX: midX,
+        lastMidY: midY,
+      };
+      dragRef.current.active = true;
+      dragRef.current.moved = true;
+      dragRef.current.vx = 0;
+      dragRef.current.vy = 0;
+      try {
+        e.currentTarget.setPointerCapture(e.pointerId);
+      } catch {
+        // Ignore if pointer capture isn't supported
+      }
+      setIsDragging(true);
+      return;
+    }
+
+    if (activePointersRef.current.size > 2) {
+      return;
+    }
+
     const now = performance.now();
     dragRef.current = {
       active: true,
@@ -1316,7 +1415,66 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
   };
 
   const handlePointerMove = (e: React.PointerEvent<SVGSVGElement>) => {
-    if (!dragRef.current.active) return;
+    if (activePointersRef.current.has(e.pointerId)) {
+      activePointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    }
+
+    if (pinchRef.current.active && activePointersRef.current.size >= 2) {
+      const pts = Array.from(activePointersRef.current.values());
+      const rect = svgRef.current?.getBoundingClientRect();
+      const left = rect?.left ?? 0;
+      const top = rect?.top ?? 0;
+      const dist = Math.max(12, Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y));
+      const midX = (pts[0].x + pts[1].x) * 0.5 - left;
+      const midY = (pts[0].y + pts[1].y) * 0.5 - top;
+
+      const ratio = dist / Math.max(12, pinchRef.current.lastDist);
+      const dMidX = midX - pinchRef.current.lastMidX;
+      const dMidY = midY - pinchRef.current.lastMidY;
+
+      pinchRef.current.lastDist = dist;
+      pinchRef.current.lastMidX = midX;
+      pinchRef.current.lastMidY = midY;
+
+      if (projectionMode === '2d') {
+        const curZoom = zoom2dRef.current;
+        const curPan = pan2dRef.current;
+        const nextZoom = Math.max(0.28, Math.min(7, curZoom * ratio));
+        const anchored = computeCursorAnchoredPan({
+          cursorX: midX,
+          cursorY: midY,
+          viewportWidth: sizeRef.current.width,
+          viewportHeight: sizeRef.current.height,
+          currentPanX: curPan.x,
+          currentPanY: curPan.y,
+          currentZoom: curZoom,
+          nextZoom,
+        });
+        const nextPan = {
+          x: anchored.x + dMidX,
+          y: anchored.y + dMidY,
+        };
+        zoom2dRef.current = nextZoom;
+        pan2dRef.current = nextPan;
+        setZoom2d(nextZoom);
+        setPan2d(nextPan);
+      } else {
+        const curZoom = zoom3dRef.current;
+        const nextZoom = Math.max(0.65, Math.min(4.5, curZoom * ratio));
+        const sensitivity = 0.28 / Math.max(0.7, nextZoom);
+        const curRot = rotation3dRef.current;
+        const nextLambda = curRot[0] + dMidX * sensitivity;
+        const nextPhi = Math.max(-72, Math.min(72, curRot[1] - dMidY * sensitivity));
+        const nextRot: [number, number, number] = [nextLambda, nextPhi, 0];
+        zoom3dRef.current = nextZoom;
+        rotation3dRef.current = nextRot;
+        setZoom3d(nextZoom);
+        setRotation3d(nextRot);
+      }
+      return;
+    }
+
+    if (!dragRef.current.active || dragRef.current.pointerId !== e.pointerId) return;
     const dx = e.clientX - dragRef.current.startX;
     const dy = e.clientY - dragRef.current.startY;
     if (!dragRef.current.moved && (Math.abs(dx) > 4 || Math.abs(dy) > 4)) {
@@ -1361,28 +1519,62 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
   };
 
   const handlePointerUp = (e?: React.PointerEvent<SVGSVGElement>) => {
-    const wasMoved = dragRef.current.moved;
-    const staleMs = performance.now() - dragRef.current.lastTime;
-    const vx = staleMs < 95 ? Math.max(-1.75, Math.min(1.75, dragRef.current.vx)) : 0;
-    const vy = staleMs < 95 ? Math.max(-1.75, Math.min(1.75, dragRef.current.vy)) : 0;
-    const pid = dragRef.current.pointerId;
-    dragRef.current.active = false;
-    dragRef.current.pointerId = null;
-    setIsDragging(false);
-
-    if (e && pid !== null) {
+    if (e) {
+      activePointersRef.current.delete(e.pointerId);
       try {
-        if (e.currentTarget.hasPointerCapture(pid)) {
-          e.currentTarget.releasePointerCapture(pid);
+        if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+          e.currentTarget.releasePointerCapture(e.pointerId);
         }
       } catch {
         // Ignore capture release failures
       }
+    } else {
+      activePointersRef.current.clear();
     }
+
+    const wasPinching = pinchRef.current.active;
+    if (activePointersRef.current.size < 2) {
+      pinchRef.current.active = false;
+    }
+
+    // Smoothly transition from 2-finger pinch back to 1-finger pan without jumping
+    if (activePointersRef.current.size === 1) {
+      const [[remId, remPos]] = Array.from(activePointersRef.current.entries());
+      dragRef.current = {
+        active: true,
+        moved: true,
+        pointerId: remId,
+        startX: remPos.x,
+        startY: remPos.y,
+        lastX: remPos.x,
+        lastY: remPos.y,
+        lastTime: performance.now(),
+        vx: 0,
+        vy: 0,
+        startPanX: pan2dRef.current.x,
+        startPanY: pan2dRef.current.y,
+        startRot: [...rotation3dRef.current] as [number, number, number],
+      };
+      return;
+    }
+
+    if (activePointersRef.current.size > 1) {
+      return;
+    }
+
+    const wasMoved = dragRef.current.moved;
+    const staleMs = performance.now() - dragRef.current.lastTime;
+    const vx = !wasPinching && staleMs < 95 ? Math.max(-1.75, Math.min(1.75, dragRef.current.vx)) : 0;
+    const vy = !wasPinching && staleMs < 95 ? Math.max(-1.75, Math.min(1.75, dragRef.current.vy)) : 0;
+    dragRef.current.active = false;
+    dragRef.current.pointerId = null;
+    setIsDragging(false);
 
     if (wasMoved && (Math.abs(vx) > 0.035 || Math.abs(vy) > 0.035)) {
       inertiaVelRef.current = { x: vx, y: vy };
       ensureSmoothCameraLoop();
+    } else if (wasMoved || wasPinching) {
+      onCameraSettledRef.current?.();
     }
   };
 
@@ -1505,22 +1697,6 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
         : null,
     [hoveredIso3, activeMetric, countriesByIso3, overviewByIso3, regionFocus]
   );
-
-  const tooltipPos = useMemo(() => {
-    if (!hovered) return null;
-    const tipWidth = 264;
-    const tipHeight = 128;
-    const offset = 16;
-    const left =
-      hovered.x + offset + tipWidth > size.width - 12
-        ? Math.max(12, hovered.x - tipWidth - offset)
-        : hovered.x + offset;
-    const top =
-      hovered.y + offset + tipHeight > size.height - 12
-        ? Math.max(64, hovered.y - tipHeight - offset)
-        : Math.max(64, hovered.y + offset);
-    return { left, top };
-  }, [hovered, size.width, size.height]);
 
   const transform2d =
     projectionMode === '2d'
@@ -1698,17 +1874,12 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
               role={isInteractive ? 'button' : undefined}
               tabIndex={isInteractive ? 0 : undefined}
               aria-label={isInteractive && country ? `Inspect ${country.name}` : undefined}
-              onMouseMove={(e) => {
+              onPointerMove={(e) => {
                 if (!isInteractive || !country) return;
-                const rect = containerRef.current?.getBoundingClientRect();
-                if (!rect) return;
-                setHovered({
-                  country,
-                  x: e.clientX - rect.left,
-                  y: e.clientY - rect.top,
-                });
+                updateCountryHover(country, e.clientX, e.clientY, e.pointerType);
               }}
-              onMouseLeave={() => {
+              onPointerLeave={(e) => {
+                if (e.pointerType === 'touch') return;
                 setHovered((prev) => (prev?.country.cca3 === country?.cca3 ? null : prev));
               }}
               onClick={(e) => {
@@ -1742,6 +1913,7 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
     activeMetric,
     choroplethScale,
     photorealOverlayOpacity,
+    updateCountryHover,
     handleCountryClick,
     useThreeGlobe,
   ]);
@@ -1889,10 +2061,11 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
         aria-label={`LEFATSHE.WORLD interactive ${projectionMode === '3d' ? '3D globe' : '2D world'} data atlas focused on ${getRegionLabel(regionFocus)}`}
         width={size.width}
         height={size.height}
-        className={`atlas-map-svg relative z-10 block w-full h-full ${isDragging ? 'cursor-grabbing' : 'cursor-grab'}`}
+        className={`atlas-map-svg relative z-10 block w-full h-full touch-none ${isDragging ? 'cursor-grabbing' : 'cursor-grab'}`}
         onPointerDown={handlePointerDown}
         onPointerMove={handlePointerMove}
         onPointerUp={handlePointerUp}
+        onPointerCancel={handlePointerUp}
         onDoubleClick={handleDoubleClick}
         onPointerLeave={() => {
           if (!dragRef.current.active) {
@@ -1946,10 +2119,7 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
           </linearGradient>
         </defs>
 
-        <g
-          transform={transform2d}
-          className={!isDragging && !isFlying && projectionMode === '2d' ? 'map-camera-smooth' : undefined}
-        >
+        <g transform={transform2d}>
           {/* Ocean Sphere & Subtle Graticules */}
           {projectionMode === '3d' ? (
             <>
@@ -2164,17 +2334,12 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
                   data-testid={`small-nation-pin-${pin.iso3}`}
                   className="atlas-pin-node cursor-pointer focus:outline-none"
                   style={{ opacity: isSubregionMatch ? 1 : 0.3 }}
-                  onMouseMove={(e) => {
-                    const rect = containerRef.current?.getBoundingClientRect();
-                    if (!rect) return;
-                    setHovered({
-                      country,
-                      x: e.clientX - rect.left,
-                      y: e.clientY - rect.top,
-                    });
+                  onPointerMove={(e) => {
+                    updateCountryHover(country, e.clientX, e.clientY, e.pointerType);
                   }}
-                  onMouseLeave={() => {
-                    if (hovered?.country.cca3 === country.cca3) {
+                  onPointerLeave={(e) => {
+                    if (e.pointerType === 'touch') return;
+                    if (hoveredRef.current?.country.cca3 === country.cca3) {
                       setHovered(null);
                     }
                   }}
@@ -2255,7 +2420,7 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
                   tabIndex={0}
                   aria-label={`Inspect trade corridor ${corridor.name} ($${corridor.annualTradeValueUsdBillions}B/yr)`}
                   onPointerEnter={(e) => {
-                    if (dragRef.current.active) return;
+                    if (e.pointerType === 'touch' || dragRef.current.active) return;
                     const rect = containerRef.current?.getBoundingClientRect();
                     if (!rect) return;
                     setHoveredCorridor({
@@ -2265,7 +2430,7 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
                     });
                   }}
                   onPointerMove={(e) => {
-                    if (dragRef.current.active) return;
+                    if (e.pointerType === 'touch' || dragRef.current.active) return;
                     const rect = containerRef.current?.getBoundingClientRect();
                     if (!rect) return;
                     setHoveredCorridor({
@@ -2359,7 +2524,8 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
                       tabIndex={0}
                       data-testid={`weather-marker-${ev.id}`}
                       aria-label={`Weather disruption: ${ev.title} (${ev.sourceName})`}
-                      onMouseMove={(e) => {
+                      onPointerMove={(e) => {
+                        if (e.pointerType === 'touch') return;
                         e.stopPropagation();
                         const rect = containerRef.current?.getBoundingClientRect();
                         if (!rect) return;
@@ -2370,7 +2536,8 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
                           y: e.clientY - rect.top,
                         });
                       }}
-                      onMouseLeave={() => {
+                      onPointerLeave={(e) => {
+                        if (e.pointerType === 'touch') return;
                         if (hoveredDisruption?.event.id === ev.id) {
                           setHoveredDisruption(null);
                         }
@@ -2729,9 +2896,10 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
       )}
 
       {/* Smart Liquid-Glass Country Hover Tooltip */}
-      {hovered && tooltipPos && !hoveredCorridor && !hoveredDisruption &&
+      {hovered && !hoveredCorridor && !hoveredDisruption &&
         createPortal(
           <motion.div
+            ref={countryTooltipRef}
             key="country-hover-tooltip"
             initial={{ opacity: 0, scale: 0.94 }}
             animate={{ opacity: 1, scale: 1 }}
@@ -2740,7 +2908,7 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
             role="tooltip"
             data-testid="country-hover-tooltip"
             data-floating-layer=""
-            style={placeOnMap(containerRef.current, tooltipPos.left, tooltipPos.top, 274, 160)}
+            style={computeCountryTooltipCoords(hoverPosRef.current.x, hoverPosRef.current.y)}
             className="pointer-events-none fixed z-[85] w-[274px] rounded-2xl liquid-glass modal-luminous-shell px-3.5 py-3 text-left"
           >
             <div className="flex items-center gap-2.5">

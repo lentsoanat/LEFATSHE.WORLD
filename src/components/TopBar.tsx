@@ -47,6 +47,7 @@ import { popoverZoomVariants } from '../utils/motionPresets';
 import { CountryFlag } from './CountryFlag';
 import { BuiltByCredit } from './BuiltByCredit';
 import { FloatingOverlay, useFloatingBox } from './FloatingOverlay';
+import { navigateClientRoute } from '../utils/atlasRoute';
 
 interface TopBarProps {
   regionFocus: RegionFocus;
@@ -406,12 +407,22 @@ export function TopBar({
       animate={{ opacity: 1, y: 0 }}
       exit={{ opacity: 0, y: -18 }}
       transition={{ type: 'spring', stiffness: 420, damping: 34 }}
-      className="pointer-events-none fixed inset-x-0 top-0 z-30 px-3 pt-3 sm:px-5 sm:pt-3.5"
+      className="pointer-events-none fixed inset-x-0 top-0 z-30 px-3 pt-[max(0.75rem,env(safe-area-inset-top))] sm:px-5 sm:pt-3.5"
     >
       <div className="pointer-events-auto relative mx-auto flex h-12 max-w-[1440px] items-center justify-between gap-1.5 overflow-visible rounded-2xl liquid-glass px-2 sm:gap-2.5 sm:px-4">
         {/* Left: Brand Wordmark + Unified Region Switcher */}
-        <div className="flex items-center gap-2.5 shrink-0">
-          <div className="flex items-center gap-2 shrink-0" aria-label="LEFATSHE.WORLD">
+        <div className="flex items-center gap-2 sm:gap-2.5 shrink-0">
+          <a
+            href="/"
+            onClick={(e) => {
+              if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+              e.preventDefault();
+              navigateClientRoute('/');
+            }}
+            className="flex items-center gap-2 shrink-0 rounded-xl focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cyan-400"
+            aria-label="LEFATSHE.WORLD home"
+            title="LEFATSHE.WORLD — Back to overview"
+          >
             <span className="relative flex h-7 w-7 items-center justify-center rounded-xl bg-cyan-500/12 border border-cyan-500/25">
               <Compass className="h-4 w-4 text-cyan-600 dark:text-cyan-400" aria-hidden="true" />
             </span>
@@ -424,7 +435,7 @@ export function TopBar({
                 LEFATSHE<span className="text-cyan-600 dark:text-cyan-400">.WORLD</span>
               </span>
             </h1>
-          </div>
+          </a>
 
           <span
             aria-hidden="true"
@@ -979,7 +990,7 @@ export function TopBar({
                   }
                 }}
                 placeholder="Search country, sector, AI, or trends…"
-                className="w-full rounded-xl border border-slate-900/12 dark:border-white/10 bg-white/90 dark:bg-slate-950/90 py-2 pl-8 pr-8 text-xs text-slate-900 dark:text-slate-100 placeholder:text-slate-500 focus:border-cyan-500 focus:outline-none"
+                className="w-full rounded-xl border border-slate-900/12 dark:border-white/10 bg-white/90 dark:bg-slate-950/90 py-2 pl-8 pr-8 text-base sm:text-xs text-slate-900 dark:text-slate-100 placeholder:text-slate-500 focus:border-cyan-500 focus:outline-none"
               />
               <button
                 type="button"

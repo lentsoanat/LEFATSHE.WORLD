@@ -98,15 +98,33 @@ const CountryDrawer = lazy(() =>
 const CompareModal = lazy(() =>
   import('./components/CompareModal').then((module) => ({ default: module.CompareModal }))
 );
-import { SourcesModal } from './components/SourcesModal';
-import { WeatherDisruptionsPanel } from './components/WeatherDisruptionsPanel';
-import { InAppResearchWindow } from './components/InAppResearchWindow';
-import { MetricFlowPopup } from './components/MetricFlowPopup';
-import { CountryLiveFeedBar } from './components/CountryLiveFeedBar';
-import {
-  YouTubeMiniPlayer,
-  type YouTubePlayerDisplayMode,
-} from './components/YouTubeMiniPlayer';
+const SourcesModal = lazy(() =>
+  import('./components/SourcesModal').then((module) => ({ default: module.SourcesModal }))
+);
+const WeatherDisruptionsPanel = lazy(() =>
+  import('./components/WeatherDisruptionsPanel').then((module) => ({
+    default: module.WeatherDisruptionsPanel,
+  }))
+);
+const InAppResearchWindow = lazy(() =>
+  import('./components/InAppResearchWindow').then((module) => ({
+    default: module.InAppResearchWindow,
+  }))
+);
+const MetricFlowPopup = lazy(() =>
+  import('./components/MetricFlowPopup').then((module) => ({ default: module.MetricFlowPopup }))
+);
+const CountryLiveFeedBar = lazy(() =>
+  import('./components/CountryLiveFeedBar').then((module) => ({
+    default: module.CountryLiveFeedBar,
+  }))
+);
+const YouTubeMiniPlayer = lazy(() =>
+  import('./components/YouTubeMiniPlayer').then((module) => ({
+    default: module.YouTubeMiniPlayer,
+  }))
+);
+import type { YouTubePlayerDisplayMode } from './components/YouTubeMiniPlayer';
 import { getRegionLabel } from './data/continents';
 import { getActiveCorridors } from './utils/corridorAnalytics';
 import { buildMergedCountryLiveFeed } from './utils/officialSources';
@@ -957,22 +975,25 @@ export default function App() {
         if (k.startsWith(`${upper}:`)) attemptedWorkforceRef.current.delete(k);
       }
 
-      // ALWAYS pull fresh live data from World Bank, WHO, UNSD, IMF, Wikipedia, Open-Meteo & Live Feed
-      // (existing state remains rendered during the live sync for zero flicker)
-      void ensureCountryIndicators(country.cca3, true);
-      void ensureCountryDossier(country, true);
-      void ensureCountryOfficialStats(country, true);
-      void ensureCountryLiveFeed(country, true);
+      // Reuse warm session/edge caches on country click for instant switching;
+      // explicit Refresh actions pass forceRefresh = true when the user asks to resync.
+      void ensureCountryIndicators(country.cca3, false);
+      void ensureCountryDossier(country, false);
+      void ensureCountryOfficialStats(country, false);
+      if (viewVisibility.countryLiveFeed) {
+        void ensureCountryLiveFeed(country, false);
+      }
       if (targetTab === 'ai-trends') {
-        void ensureCountryAiIntel(country, true);
-        void ensureCountryTrends(country, trendsHorizon, true);
+        void ensureCountryAiIntel(country, false);
+        void ensureCountryTrends(country, trendsHorizon, false);
       } else if (targetTab === 'human-interest') {
-        void ensureCountryHumanInterest(country, true);
+        void ensureCountryHumanInterest(country, false);
       }
     },
     [
       regionFocus,
       trendsHorizon,
+      viewVisibility.countryLiveFeed,
       buildCountryYouTubeContext,
       handleChangeRegion,
       ensureCountryIndicators,
@@ -1240,18 +1261,46 @@ export default function App() {
     visualTheme,
   ]);
 
-  // Keep the address bar aligned with the open view, including the camera once the map has one.
-  useEffect(() => {
-    const write = () => {
-      const search = buildShareSearch();
+  // Keep the address bar aligned with discrete state changes and settled camera poses
+  // (never polling on an interval, avoiding mobile Safari replaceState rate-limit errors).
+  const urlSyncTimerRef = useRef<number | null>(null);
+  const buildShareSearchRef = useRef(buildShareSearch);
+  buildShareSearchRef.current = buildShareSearch;
+  const isContinuousOrbitRef = useRef(false);
+  isContinuousOrbitRef.current =
+    (projectionMode === '3d' && globeAutoSpin && !selectedIso3) || cinematicFlyover;
+
+  const scheduleShareUrlSync = useCallback((delayMs = 200) => {
+    if (typeof window === 'undefined') return;
+    if (urlSyncTimerRef.current !== null) {
+      window.clearTimeout(urlSyncTimerRef.current);
+    }
+    urlSyncTimerRef.current = window.setTimeout(() => {
+      urlSyncTimerRef.current = null;
+      const search = buildShareSearchRef.current();
       const next = `${window.location.pathname}${search}`;
       const current = `${window.location.pathname}${window.location.search}`;
-      if (current !== next) window.history.replaceState(null, '', next);
+      if (current !== next) {
+        try {
+          window.history.replaceState(null, '', next);
+        } catch {
+          // Ignore browser history rate-limit errors
+        }
+      }
+    }, delayMs);
+  }, []);
+
+  useEffect(() => {
+    scheduleShareUrlSync(120);
+  }, [buildShareSearch, scheduleShareUrlSync]);
+
+  useEffect(() => {
+    return () => {
+      if (urlSyncTimerRef.current !== null) {
+        window.clearTimeout(urlSyncTimerRef.current);
+      }
     };
-    write();
-    const timer = window.setInterval(write, 900);
-    return () => window.clearInterval(timer);
-  }, [buildShareSearch]);
+  }, []);
 
   const shareCameraAppliedRef = useRef(false);
   useEffect(() => {
@@ -1860,7 +1909,7 @@ export default function App() {
     <MotionConfig reducedMotion="user">
       <div
         data-projection={projectionMode}
-        className="relative h-screen w-screen overflow-hidden bg-[#DBE7F4] dark:bg-[#070B14] text-slate-900 dark:text-slate-100"
+        className="relative h-[100dvh] w-full overflow-hidden bg-[#DBE7F4] dark:bg-[#070B14] text-slate-900 dark:text-slate-100"
       >
         <a
           href="#atlas-map"
@@ -2006,6 +2055,11 @@ export default function App() {
             zoomCommand={zoomCommand}
             onStopAutoSpin={() => setGlobeAutoSpin(false)}
             onStopCinematicFlyover={() => setCinematicFlyover(false)}
+            onCameraSettled={() => {
+              if (!isContinuousOrbitRef.current) {
+                scheduleShareUrlSync(180);
+              }
+            }}
             onSelectCountry={handleSelectCountry}
             onSelectCorridor={handleSelectCorridor}
             onSelectDisruption={(ev) => {
@@ -2035,6 +2089,7 @@ export default function App() {
               weatherPanelOpen={weatherPanelOpen}
               activeMetric={activeMetric}
               projectionMode={projectionMode}
+              drawerOpen={drawerOpen}
               selectedCountryName={selectedIso3 ? countriesByIso3[selectedIso3]?.name ?? null : null}
               bookmarks={bookmarks}
               activeBookmarkId={activeBookmarkId}
@@ -2095,28 +2150,32 @@ export default function App() {
         )}
 
         {/* Live 24-48h Ocean Turmoil & Global Weather Hazards Watch */}
-        <WeatherDisruptionsPanel
-          open={!focusMode && weatherPanelOpen && !drawerOpen && !flowPopup.open}
-          payload={weatherDisruptionsPayload}
-          oceanTurmoil={oceanTurmoilPayload}
-          loading={loadingWeatherDisruptions}
-          loadingTurmoil={loadingOceanTurmoil}
-          selectedDisruptionId={selectedDisruptionId}
-          selectedTurmoilId={selectedTurmoilId}
-          showHazardsOnMap={showWeatherDisruptions}
-          showOceanContoursOnMap={showOceanWaves}
-          onSelectEvent={handleLocateDisruption}
-          onSelectTurmoil={handleLocateTurmoil}
-          onWatchDisruptionNews={(ev) => openYouTubeForDisruption(ev, 'floating')}
-          onWatchTurmoilNews={(ev) => openYouTubeForTurmoil(ev, 'floating')}
-          onToggleHazardsOnMap={() => handleToggleViewVisibility('hazards')}
-          onToggleOceanContoursOnMap={() => handleToggleViewVisibility('oceanContours')}
-          onRefresh={() => {
-            void loadWeatherDisruptions(true);
-            void loadOceanTurmoil(true);
-          }}
-          onClose={() => setWeatherPanelOpen(false)}
-        />
+        {!focusMode && weatherPanelOpen && !drawerOpen && !flowPopup.open && (
+          <Suspense fallback={null}>
+            <WeatherDisruptionsPanel
+              open={!focusMode && weatherPanelOpen && !drawerOpen && !flowPopup.open}
+              payload={weatherDisruptionsPayload}
+              oceanTurmoil={oceanTurmoilPayload}
+              loading={loadingWeatherDisruptions}
+              loadingTurmoil={loadingOceanTurmoil}
+              selectedDisruptionId={selectedDisruptionId}
+              selectedTurmoilId={selectedTurmoilId}
+              showHazardsOnMap={showWeatherDisruptions}
+              showOceanContoursOnMap={showOceanWaves}
+              onSelectEvent={handleLocateDisruption}
+              onSelectTurmoil={handleLocateTurmoil}
+              onWatchDisruptionNews={(ev) => openYouTubeForDisruption(ev, 'floating')}
+              onWatchTurmoilNews={(ev) => openYouTubeForTurmoil(ev, 'floating')}
+              onToggleHazardsOnMap={() => handleToggleViewVisibility('hazards')}
+              onToggleOceanContoursOnMap={() => handleToggleViewVisibility('oceanContours')}
+              onRefresh={() => {
+                void loadWeatherDisruptions(true);
+                void loadOceanTurmoil(true);
+              }}
+              onClose={() => setWeatherPanelOpen(false)}
+            />
+          </Suspense>
+        )}
 
         {/* Interactive Trade Channel Commodity & Annual Value Inspector */}
         {viewVisibility.tradeInspector && (
@@ -2179,28 +2238,30 @@ export default function App() {
         {/* Toggleable Bottom Country Live Feed Ticker */}
         <AnimatePresence>
           {!focusMode && viewVisibility.countryLiveFeed && (
-            <CountryLiveFeedBar
-              key="atlas-live-feed"
-              country={selectedCountry}
-              items={mergedCountryLiveFeed}
-              loading={Boolean(
-                selectedIso3 &&
-                  (loadingLiveFeedIso3[selectedIso3] || loadingOfficialStatsIso3[selectedIso3])
-              )}
-              onSelectFeedItem={handleSelectLiveFeedItem}
-              onOpenCountryOverview={() => {
-                if (selectedCountry) {
-                  openCountryWithTarget(selectedCountry, 'overview', 'all');
-                }
-              }}
-              onRefresh={() => {
-                if (selectedCountry) {
-                  void ensureCountryLiveFeed(selectedCountry, true);
-                  void ensureCountryOfficialStats(selectedCountry, true);
-                }
-              }}
-              onHideFeed={() => handleToggleViewVisibility('countryLiveFeed')}
-            />
+            <Suspense fallback={null}>
+              <CountryLiveFeedBar
+                key="atlas-live-feed"
+                country={selectedCountry}
+                items={mergedCountryLiveFeed}
+                loading={Boolean(
+                  selectedIso3 &&
+                    (loadingLiveFeedIso3[selectedIso3] || loadingOfficialStatsIso3[selectedIso3])
+                )}
+                onSelectFeedItem={handleSelectLiveFeedItem}
+                onOpenCountryOverview={() => {
+                  if (selectedCountry) {
+                    openCountryWithTarget(selectedCountry, 'overview', 'all');
+                  }
+                }}
+                onRefresh={() => {
+                  if (selectedCountry) {
+                    void ensureCountryLiveFeed(selectedCountry, true);
+                    void ensureCountryOfficialStats(selectedCountry, true);
+                  }
+                }}
+                onHideFeed={() => handleToggleViewVisibility('countryLiveFeed')}
+              />
+            </Suspense>
           )}
         </AnimatePresence>
 
@@ -2268,6 +2329,13 @@ export default function App() {
         workforceErrors={workforceErrorByKey}
         weatherDisruptions={weatherDisruptionsPayload?.events ?? []}
         lastSyncedAt={selectedIso3 ? lastCountrySyncByIso3[selectedIso3] ?? null : null}
+        hasTopModalOpen={
+          compareOpen ||
+          sourcesOpen ||
+          flowPopup.open ||
+          researchWindow.open ||
+          (youtubeOpen && youtubeMode === 'fullscreen')
+        }
         onClose={() => {
           setDrawerOpen(false);
           setSelectedIso3(null);
@@ -2311,52 +2379,64 @@ export default function App() {
       )}
 
       {/* Interactive Visual Metric Breakdown Flow Pop-up (GDP, Population, AI, Labor Flows) */}
-      <MetricFlowPopup
-        open={flowPopup.open && Boolean(selectedCountry)}
-        country={selectedCountry}
-        metric={flowPopup.metric}
-        visualTheme={visualTheme}
-        indicators={selectedIso3 ? indicatorsByIso3[selectedIso3] ?? null : null}
-        overview={selectedIso3 ? overviewByIso3[selectedIso3] : undefined}
-        isLoadingIndicators={Boolean(selectedIso3 && loadingIndicatorsIso3[selectedIso3])}
-        aiIntel={selectedIso3 ? aiIntelByIso3[selectedIso3] ?? null : null}
-        workforceProfiles={workforceByKey}
-        onChangeMetric={(m) => setFlowPopup((prev) => ({ ...prev, metric: m }))}
-        onOpenDrawerTab={(tab) => {
-          setFlowPopup((prev) => ({ ...prev, open: false }));
-          setActiveDrawerTab(tab);
-          setDrawerOpen(true);
-          if (youtubeOpen && youtubeMode === 'minimized') {
-            setYoutubeMode('floating');
-          }
-        }}
-        onOpenResearchWindow={(c, src) => {
-          setFlowPopup((prev) => ({ ...prev, open: false }));
-          handleOpenResearchWindow(c, src);
-        }}
-        onOpenYouTubeNews={(c) => {
-          setFlowPopup((prev) => ({ ...prev, open: false }));
-          openYouTubeForContext(buildCountryYouTubeContext(c), 'floating');
-        }}
-        onClose={() => setFlowPopup((prev) => ({ ...prev, open: false }))}
-      />
+      {flowPopup.open && Boolean(selectedCountry) && (
+        <Suspense fallback={null}>
+          <MetricFlowPopup
+            open={flowPopup.open && Boolean(selectedCountry)}
+            country={selectedCountry}
+            metric={flowPopup.metric}
+            visualTheme={visualTheme}
+            indicators={selectedIso3 ? indicatorsByIso3[selectedIso3] ?? null : null}
+            overview={selectedIso3 ? overviewByIso3[selectedIso3] : undefined}
+            isLoadingIndicators={Boolean(selectedIso3 && loadingIndicatorsIso3[selectedIso3])}
+            aiIntel={selectedIso3 ? aiIntelByIso3[selectedIso3] ?? null : null}
+            workforceProfiles={workforceByKey}
+            onChangeMetric={(m) => setFlowPopup((prev) => ({ ...prev, metric: m }))}
+            onOpenDrawerTab={(tab) => {
+              setFlowPopup((prev) => ({ ...prev, open: false }));
+              setActiveDrawerTab(tab);
+              setDrawerOpen(true);
+              if (youtubeOpen && youtubeMode === 'minimized') {
+                setYoutubeMode('floating');
+              }
+            }}
+            onOpenResearchWindow={(c, src) => {
+              setFlowPopup((prev) => ({ ...prev, open: false }));
+              handleOpenResearchWindow(c, src);
+            }}
+            onOpenYouTubeNews={(c) => {
+              setFlowPopup((prev) => ({ ...prev, open: false }));
+              openYouTubeForContext(buildCountryYouTubeContext(c), 'floating');
+            }}
+            onClose={() => setFlowPopup((prev) => ({ ...prev, open: false }))}
+          />
+        </Suspense>
+      )}
 
       {/* Draggable, Minimizable, Fullscreenable YouTube Area News & Local Channels Mini Player */}
-      <YouTubeMiniPlayer
-        open={!focusMode && youtubeOpen}
-        mode={youtubeMode}
-        context={youtubeContext}
-        onChangeMode={setYoutubeMode}
-        onClose={() => setYoutubeOpen(false)}
-      />
+      {!focusMode && youtubeOpen && (
+        <Suspense fallback={null}>
+          <YouTubeMiniPlayer
+            open={!focusMode && youtubeOpen}
+            mode={youtubeMode}
+            context={youtubeContext}
+            onChangeMode={setYoutubeMode}
+            onClose={() => setYoutubeOpen(false)}
+          />
+        </Suspense>
+      )}
 
       {/* In-App Floating Grokipedia & Wikipedia Historical Deep-Dive Window */}
-      <InAppResearchWindow
-        open={researchWindow.open}
-        country={researchWindow.country}
-        initialSource={researchWindow.source}
-        onClose={() => setResearchWindow((prev) => ({ ...prev, open: false }))}
-      />
+      {researchWindow.open && (
+        <Suspense fallback={null}>
+          <InAppResearchWindow
+            open={researchWindow.open}
+            country={researchWindow.country}
+            initialSource={researchWindow.source}
+            onClose={() => setResearchWindow((prev) => ({ ...prev, open: false }))}
+          />
+        </Suspense>
+      )}
 
       {/* Side-by-Side Country (up to 3) & 2-Sector Comparison Modal */}
       {compareOpen && (
@@ -2386,7 +2466,11 @@ export default function App() {
       )}
 
         {/* Data Sources & Methodology Modal */}
-        <SourcesModal isOpen={sourcesOpen} onClose={() => setSourcesOpen(false)} />
+        {sourcesOpen && (
+          <Suspense fallback={null}>
+            <SourcesModal isOpen={sourcesOpen} onClose={() => setSourcesOpen(false)} />
+          </Suspense>
+        )}
       </div>
     </MotionConfig>
   );

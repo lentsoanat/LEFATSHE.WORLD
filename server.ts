@@ -411,7 +411,20 @@ function getGeminiClient(): GoogleGenAI | null {
   });
 }
 
-// Lightweight in-memory server cache for briefings (1 hour TTL) and country metadata (12 hour TTL)
+// Bounded LRU server cache helper to prevent unbounded memory growth on long-running instances
+function setBoundedCache<K, V>(map: Map<K, V>, key: K, value: V, maxEntries = 260): void {
+  if (map.has(key)) {
+    map.delete(key);
+  } else if (map.size >= maxEntries) {
+    const oldestKey = map.keys().next().value;
+    if (oldestKey !== undefined) {
+      map.delete(oldestKey);
+    }
+  }
+  map.set(key, value);
+}
+
+// Lightweight in-memory server cache for briefings (10 min TTL) and country metadata (12 hour TTL)
 const briefingCache = new Map<
   string,
   { content: string; sources: Array<{ title: string; uri: string }>; generatedAt: string; ts: number }
@@ -1027,6 +1040,7 @@ export async function createExpressApp(options?: { withFrontend?: boolean }) {
   const overviewMetricsCache = {
     data: null as Awaited<ReturnType<typeof loadWorldBankOverviewFromUpstream>> | null,
     ts: 0,
+    inflight: null as ReturnType<typeof loadWorldBankOverviewFromUpstream> | null,
   };
   const OVERVIEW_METRICS_TTL = 1000 * 60 * 30;
 
@@ -1041,7 +1055,20 @@ export async function createExpressApp(options?: { withFrontend?: boolean }) {
         res.json(overviewMetricsCache.data);
         return;
       }
-      const data = await loadWorldBankOverviewFromUpstream();
+      if (!force && overviewMetricsCache.inflight) {
+        res.json(await overviewMetricsCache.inflight);
+        return;
+      }
+      const pending = loadWorldBankOverviewFromUpstream();
+      if (!force) overviewMetricsCache.inflight = pending;
+      let data: Awaited<ReturnType<typeof loadWorldBankOverviewFromUpstream>>;
+      try {
+        data = await pending;
+      } finally {
+        if (overviewMetricsCache.inflight === pending) {
+          overviewMetricsCache.inflight = null;
+        }
+      }
       if (data.failedCodes.length === 0) {
         overviewMetricsCache.data = data;
         overviewMetricsCache.ts = Date.now();
@@ -1091,20 +1118,34 @@ export async function createExpressApp(options?: { withFrontend?: boolean }) {
   app.get('/api/preview', (req, res) => {
     const country = String(req.query.country || 'the atlas').replace(/[<>&"]/g, '').slice(0, 60);
     const metric = String(req.query.metric || 'GDP').replace(/[<>&"]/g, '').slice(0, 40);
+    const protoHeader = String(req.headers['x-forwarded-proto'] || '').split(',')[0].trim();
+    const proto = protoHeader === 'http' || protoHeader === 'https' ? protoHeader : IS_PROD ? 'https' : 'http';
+    const rawHost = String(req.headers['x-forwarded-host'] || req.headers.host || 'lefatshe.world')
+      .split(',')[0]
+      .trim()
+      .replace(/[^a-zA-Z0-9.:-]/g, '');
+    const origin = `${proto}://${rawHost || 'lefatshe.world'}`;
+    const querySuffix = req.url?.includes('?') ? req.url.slice(req.url.indexOf('?')) : '';
+    const canonicalUrl = `${origin}/atlas${querySuffix}`.replace(/[<>&"]/g, '');
     const title = `${country} · ${metric} — LEFATSHE.WORLD`;
     const description = `Open this ${metric} view of ${country} on the Africa-first public atlas.`;
-    const image = `/api/og?country=${encodeURIComponent(country)}&metric=${encodeURIComponent(metric)}`;
+    const image = `${origin}/api/og?country=${encodeURIComponent(country)}&metric=${encodeURIComponent(metric)}`;
     res.setHeader('Content-Type', 'text/html; charset=utf-8');
-    res.setHeader('Cache-Control', 'public, max-age=60');
+    res.setHeader('Cache-Control', 'public, max-age=60, s-maxage=300');
     res.send(`<!doctype html><html><head>
 <meta charset="utf-8"/>
 <title>${title}</title>
 <meta name="description" content="${description}"/>
+<meta property="og:type" content="website"/>
+<meta property="og:url" content="${canonicalUrl}"/>
 <meta property="og:title" content="${title}"/>
 <meta property="og:description" content="${description}"/>
 <meta property="og:image" content="${image}"/>
 <meta name="twitter:card" content="summary_large_image"/>
-</head><body><p><a href="/atlas${req.url?.includes('?') ? req.url.slice(req.url.indexOf('?')) : ''}">Open the atlas</a></p></body></html>`);
+<meta name="twitter:title" content="${title}"/>
+<meta name="twitter:description" content="${description}"/>
+<meta name="twitter:image" content="${image}"/>
+</head><body><p><a href="/atlas${querySuffix.replace(/[<>&"]/g, '')}">Open the atlas</a></p></body></html>`);
   });
 
   app.get('/api/health', (_req, res) => {
@@ -1359,7 +1400,8 @@ export async function createExpressApp(options?: { withFrontend?: boolean }) {
       fetchedAt: new Date().toISOString(),
     };
 
-    dossierCache.set(iso3, { data: payload, ts: Date.now() });
+    dossierCache.delete(iso3);
+    setBoundedCache(dossierCache, iso3, { data: payload, ts: Date.now() }, 260);
     res.json(payload);
   });
 
@@ -1392,12 +1434,12 @@ export async function createExpressApp(options?: { withFrontend?: boolean }) {
       }
 
       const published = await buildCountryBriefing({ iso3, countryName, subregion, capital });
-      briefingCache.set(iso3, {
+      setBoundedCache(briefingCache, iso3, {
         content: published.content,
         sources: published.sources,
         generatedAt: published.generatedAt,
         ts: Date.now(),
-      });
+      }, 220);
       res.json(published);
       return;
 
@@ -1585,7 +1627,7 @@ export async function createExpressApp(options?: { withFrontend?: boolean }) {
         sources: publishedSector.sources,
         generatedAt: publishedSector.generatedAt,
       };
-      sectorCache.set(cacheKey, { ...sectorPayload, ts: Date.now() });
+      setBoundedCache(sectorCache, cacheKey, { ...sectorPayload, ts: Date.now() }, 300);
       res.json(sectorPayload);
       return;
 
@@ -1667,7 +1709,7 @@ export async function createExpressApp(options?: { withFrontend?: boolean }) {
         internetPct: typeof body.internetPct === 'number' ? body.internetPct : null,
         baseline: base,
       });
-      aiIntelCache.set(iso3, { data: publishedAi, ts: Date.now() });
+      setBoundedCache(aiIntelCache, iso3, { data: publishedAi, ts: Date.now() }, 260);
       res.json(publishedAi);
       return;
 
@@ -1788,7 +1830,7 @@ export async function createExpressApp(options?: { withFrontend?: boolean }) {
         filteredNews,
       });
 
-      trendsCache.set(cacheKey, { data: fallbackPayload, ts: Date.now() });
+      setBoundedCache(trendsCache, cacheKey, { data: fallbackPayload, ts: Date.now() }, 300);
       res.json(fallbackPayload);
       return;
 
@@ -2005,7 +2047,7 @@ export async function createExpressApp(options?: { withFrontend?: boolean }) {
         fetchedAt: new Date().toISOString(),
       };
 
-      humanInterestCache.set(iso3, { data: payload, ts: Date.now() });
+      setBoundedCache(humanInterestCache, iso3, { data: payload, ts: Date.now() }, 260);
       res.json(payload);
     } catch (err) {
       console.error('[TerraPulse /api/human-interest error]', err);
@@ -2083,7 +2125,7 @@ export async function createExpressApp(options?: { withFrontend?: boolean }) {
         seriesYear: anchors.yearLabel,
         generatedAt: new Date().toISOString(),
       });
-      workforceCache.set(cacheKey, { data: publishedWorkforce, ts: Date.now() });
+      setBoundedCache(workforceCache, cacheKey, { data: publishedWorkforce, ts: Date.now() }, 300);
       res.json(publishedWorkforce);
       return;
 
@@ -2185,6 +2227,10 @@ export async function createExpressApp(options?: { withFrontend?: boolean }) {
     string,
     { ts: number; series: Record<string, Record<string, number>> }
   >();
+  const imfSeriesInflight = new Map<
+    string,
+    Promise<Record<string, Record<string, number>> | null>
+  >();
 
   async function fetchImfMetric(params: {
     iso3: string;
@@ -2214,22 +2260,38 @@ export async function createExpressApp(options?: { withFrontend?: boolean }) {
       const cachedSeries = imfSeriesCache.get(params.code);
       let series = cachedSeries && Date.now() - cachedSeries.ts < 1000 * 60 * 60 * 12 ? cachedSeries.series : null;
       if (!series) {
-        const url = `https://www.imf.org/external/datamapper/api/v1/${encodeURIComponent(params.code)}`;
-        const res = await fetch(url, {
-          signal: AbortSignal.timeout(12000),
-          headers: {
-            Accept: 'application/json',
-            'User-Agent': 'Mozilla/5.0 (compatible; LEFATSHE.WORLD/1.0; +https://lefatshe.world)',
-          },
-        });
-        if (!res.ok) return baseMetric;
-        const text = await res.text();
-        if (!text.trim().startsWith('{')) return baseMetric;
-        const json = JSON.parse(text) as {
-          values?: Record<string, Record<string, Record<string, number>>>;
-        };
-        series = json.values?.[params.code] ?? null;
-        if (series) imfSeriesCache.set(params.code, { ts: Date.now(), series });
+        let pending = imfSeriesInflight.get(params.code);
+        if (!pending) {
+          pending = (async () => {
+            const url = `https://www.imf.org/external/datamapper/api/v1/${encodeURIComponent(params.code)}`;
+            const res = await fetch(url, {
+              signal: AbortSignal.timeout(12000),
+              headers: {
+                Accept: 'application/json',
+                'User-Agent': 'Mozilla/5.0 (compatible; LEFATSHE.WORLD/1.0; +https://lefatshe.world)',
+              },
+            });
+            if (!res.ok) return null;
+            const text = await res.text();
+            if (!text.trim().startsWith('{')) return null;
+            const json = JSON.parse(text) as {
+              values?: Record<string, Record<string, Record<string, number>>>;
+            };
+            const fetched = json.values?.[params.code] ?? null;
+            if (fetched) {
+              setBoundedCache(imfSeriesCache, params.code, { ts: Date.now(), series: fetched }, 24);
+            }
+            return fetched;
+          })();
+          imfSeriesInflight.set(params.code, pending);
+        }
+        try {
+          series = await pending;
+        } finally {
+          if (imfSeriesInflight.get(params.code) === pending) {
+            imfSeriesInflight.delete(params.code);
+          }
+        }
       }
       const countrySeries = series?.[params.iso3];
       if (!countrySeries || typeof countrySeries !== 'object') return baseMetric;
@@ -2563,7 +2625,7 @@ export async function createExpressApp(options?: { withFrontend?: boolean }) {
         metrics: [...whoMetrics, ...imfMetrics, ...unsdMetrics],
       };
 
-      officialStatsCache.set(rawIso3, { data: payload, ts: Date.now() });
+      setBoundedCache(officialStatsCache, rawIso3, { data: payload, ts: Date.now() }, 260);
       res.json(payload);
     } catch (err) {
       console.error('[LEFATSHE /api/official-stats error]', err);
@@ -2704,7 +2766,7 @@ export async function createExpressApp(options?: { withFrontend?: boolean }) {
         items,
       };
 
-      countryLiveFeedCache.set(rawIso3, { data: payload, ts: Date.now() });
+      setBoundedCache(countryLiveFeedCache, rawIso3, { data: payload, ts: Date.now() }, 260);
       res.json(payload);
     } catch (err) {
       console.error('[LEFATSHE /api/country-live-feed error]', err);
@@ -2838,12 +2900,19 @@ export async function createExpressApp(options?: { withFrontend?: boolean }) {
       }
 
       const placeFilter =
-        kind === 'country' || kind === 'region'
+        (kind === 'country' || kind === 'region') && !rawChannelId
           ? (item: YouTubeVideoItem) => titleMatchesNewsArea(item.title, areaName || query, iso3)
           : () => true;
       const relevantSearch = searchVideos.filter(placeFilter);
       const relevantChannels = channelVideos.filter(placeFilter);
-      const videos = relevantSearch.length > 0 ? relevantSearch : relevantChannels.slice(0, 8);
+      const effectiveChannelVideos =
+        relevantChannels.length > 0 ? relevantChannels : channelVideos;
+      const videos =
+        relevantSearch.length > 0
+          ? relevantSearch
+          : searchVideos.length > 0
+            ? searchVideos.slice(0, 8)
+            : effectiveChannelVideos.slice(0, 8);
 
       const payload: YouTubeNewsPayload = {
         contextKey,
@@ -2851,12 +2920,12 @@ export async function createExpressApp(options?: { withFrontend?: boolean }) {
         kind,
         query,
         videos,
-        channelVideos: relevantChannels.slice(0, 10),
+        channelVideos: effectiveChannelVideos.slice(0, 10),
         channels: combinedChannels,
         fetchedAt: new Date().toISOString(),
       };
 
-      youtubeNewsCache.set(contextKey, { data: payload, ts: Date.now() });
+      setBoundedCache(youtubeNewsCache, contextKey, { data: payload, ts: Date.now() }, 220);
       res.json(payload);
     } catch (err) {
       console.error('[LEFATSHE /api/youtube/news error]', err);

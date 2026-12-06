@@ -60,6 +60,7 @@
   body,
   #root {
     height: 100%;
+    height: 100dvh;
     margin: 0;
     padding: 0;
     background-color: var(--canvas-bg);
@@ -67,6 +68,7 @@
     font-family: var(--font-sans);
     letter-spacing: 0.01em;
     overflow: hidden;
+    overscroll-behavior: none;
   }
 
   h1, h2, h3, h4, h5, h6 {
@@ -378,12 +380,10 @@
 @keyframes country-border-glow-pulse {
   0%,
   100% {
-    stroke-opacity: 0.48;
-    filter: drop-shadow(0 0 6px rgba(34, 211, 238, 0.55));
+    stroke-opacity: 0.28;
   }
   50% {
-    stroke-opacity: 0.98;
-    filter: drop-shadow(0 0 14px rgba(56, 189, 248, 0.95));
+    stroke-opacity: 0.88;
   }
 }
 

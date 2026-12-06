@@ -20,7 +20,6 @@ import type {
   YouTubeVideoItem,
 } from '../types/atlas';
 import { fetchYouTubeAreaNews } from '../services/dataService';
-import { useDismissOverlay } from './FloatingOverlay';
 import { PanelErrorBoundary } from './PanelErrorBoundary';
 import {
   buildYouTubeChannelUrl,
@@ -187,21 +186,20 @@ export function YouTubeMiniPlayer({
   }, [mode, panelDimensions]);
 
   const floatingRef = useRef<HTMLElement>(null);
-  useDismissOverlay(open && mode !== 'fullscreen', onClose, floatingRef, 'youtube');
 
-  // Escape closes the player from either floating or fullscreen.
+  // Escape exits fullscreen theater mode without hijacking Escape when docked as a floating/minimized PiP player.
   useEffect(() => {
-    if (!open) return;
+    if (!open || mode !== 'fullscreen') return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         e.preventDefault();
         e.stopPropagation();
-        onClose();
+        onChangeMode('floating');
       }
     };
     window.addEventListener('keydown', onKey, true);
     return () => window.removeEventListener('keydown', onKey, true);
-  }, [open, onClose]);
+  }, [open, mode, onChangeMode]);
 
   const effectiveContext = useMemo<YouTubeNewsContext | null>(() => {
     if (!context) return null;
@@ -747,7 +745,7 @@ export function YouTubeMiniPlayer({
             transform: `translate3d(${position.x}px, ${position.y}px, 0)`,
             width: mode === 'minimized' ? MINIMIZED_WIDTH : FLOATING_WIDTH,
           }}
-          className="fixed left-0 top-0 z-50 max-w-[calc(100vw-24px)] will-change-transform"
+          className="fixed left-0 top-0 z-30 max-w-[calc(100vw-24px)] will-change-transform"
         >
           <motion.div
             initial={{ opacity: 0, scale: 0.94 }}

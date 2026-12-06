@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   ArrowRight,
@@ -59,14 +59,26 @@ import {
 } from '../utils/atlasMath';
 import { CountryFlag } from './CountryFlag';
 import { PanelErrorBoundary } from './PanelErrorBoundary';
-import { useDismissOverlay } from './FloatingOverlay';
-import { AiTrendsTab } from './AiTrendsTab';
-import { HumanInterestTab } from './HumanInterestTab';
-import { IndustryDeepDive } from './IndustryDeepDive';
-import { MacroSocietyTab } from './MacroSocietyTab';
-import { CountryDossierTab } from './CountryDossierTab';
-import { TrendSimulatorTab } from './TrendSimulatorTab';
 import { LABOR_SEGMENT_META, computeLaborDynamics } from '../utils/laborDynamics';
+
+const AiTrendsTab = lazy(() =>
+  import('./AiTrendsTab').then((m) => ({ default: m.AiTrendsTab }))
+);
+const HumanInterestTab = lazy(() =>
+  import('./HumanInterestTab').then((m) => ({ default: m.HumanInterestTab }))
+);
+const IndustryDeepDive = lazy(() =>
+  import('./IndustryDeepDive').then((m) => ({ default: m.IndustryDeepDive }))
+);
+const MacroSocietyTab = lazy(() =>
+  import('./MacroSocietyTab').then((m) => ({ default: m.MacroSocietyTab }))
+);
+const CountryDossierTab = lazy(() =>
+  import('./CountryDossierTab').then((m) => ({ default: m.CountryDossierTab }))
+);
+const TrendSimulatorTab = lazy(() =>
+  import('./TrendSimulatorTab').then((m) => ({ default: m.TrendSimulatorTab }))
+);
 import {
   findOfficialMetric,
   formatSourceCredit,
@@ -127,6 +139,7 @@ interface CountryDrawerProps {
   workforceErrors: Record<string, string | null>;
   weatherDisruptions: WeatherDisruptionEvent[];
   lastSyncedAt: number | null;
+  hasTopModalOpen?: boolean;
   onClose: () => void;
   onCopyShareLink: () => Promise<boolean>;
   onOpenResearchWindow: (country: CountryMetadata, source: EncyclopediaSourceId) => void;
@@ -237,6 +250,7 @@ export function CountryDrawer({
   workforceErrors,
   weatherDisruptions,
   lastSyncedAt,
+  hasTopModalOpen = false,
   onClose,
   onCopyShareLink,
   onOpenResearchWindow,
@@ -261,7 +275,6 @@ export function CountryDrawer({
   const [gdpChartMode, setGdpChartMode] = useState<'nominal' | 'perCapita'>('nominal');
   const tabPanelRef = useRef<HTMLDivElement>(null);
   const drawerRef = useRef<HTMLElement>(null);
-  useDismissOverlay(Boolean(country), onClose, drawerRef);
 
   const isLight = visualTheme === 'light';
 
@@ -293,10 +306,11 @@ export function CountryDrawer({
   const demographicsSlots = getTabMetricSlotIds('demographics');
   const laborSlots = getTabMetricSlotIds('labor');
 
-  // Keyboard navigation: Escape to close, [ / ] to step ranked nations
+  // Keyboard navigation: Escape to close (unless a higher-z modal is open), [ / ] to step ranked nations
   useEffect(() => {
     if (!country) return;
     const onKeyDown = (e: KeyboardEvent) => {
+      if (hasTopModalOpen) return;
       const target = e.target as HTMLElement | null;
       const tag = target?.tagName?.toLowerCase();
       const inInput =
@@ -313,7 +327,7 @@ export function CountryDrawer({
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [country, hasPrevNext, onClose, onStepCountry]);
+  }, [country, hasTopModalOpen, hasPrevNext, onClose, onStepCountry]);
 
   // Derived time-series data for interactive zoomable charts
   const gdpHistory = useMemo(
@@ -468,12 +482,16 @@ export function CountryDrawer({
           aria-label={`${country.name} country intelligence drawer`}
           ref={drawerRef}
           data-testid="country-drawer"
-          className={`fixed right-0 top-0 z-40 flex flex-col liquid-glass modal-luminous-shell border-l border-slate-900/12 dark:border-white/15 ${
-            liveFeedVisible ? 'bottom-10' : 'bottom-0'
-          } ${expanded ? 'left-0 w-full' : 'w-full sm:w-[540px] lg:w-[620px]'}`}
+          className={`fixed flex flex-col overflow-hidden liquid-glass modal-luminous-shell border-slate-900/12 dark:border-white/15 ${
+            expanded
+              ? `inset-0 z-50 border-l ${liveFeedVisible ? 'bottom-10' : 'bottom-0'}`
+              : `right-0 top-0 z-40 w-full border-l sm:right-3 sm:top-[4.35rem] sm:w-[520px] sm:rounded-2xl sm:border lg:w-[600px] ${
+                  liveFeedVisible ? 'bottom-10 sm:bottom-12' : 'bottom-0 sm:bottom-3'
+                }`
+          }`}
         >
       {/* Drawer Header */}
-      <div className="shrink-0 flex items-start justify-between gap-3 border-b border-slate-900/10 dark:border-white/10 px-5 py-4">
+      <div className="shrink-0 flex items-start justify-between gap-2 sm:gap-3 border-b border-slate-900/10 dark:border-white/10 px-3.5 pt-[max(0.85rem,env(safe-area-inset-top))] pb-3 sm:px-5 sm:py-4">
         <div className="flex items-center gap-3.5 min-w-0">
           <CountryFlag
             svgUrl={country.flagSvg}
@@ -597,7 +615,7 @@ export function CountryDrawer({
             aria-label="Share this country view"
             title={linkCopied ? 'Link copied' : 'Share this country, tab, and map view'}
             data-testid="share-deep-link-btn"
-            className={`glass-interactive hidden sm:flex h-8 items-center gap-1 rounded-lg border px-2 text-[11px] font-medium whitespace-nowrap ${
+            className={`glass-interactive flex h-8 items-center gap-1 rounded-lg border px-2 text-[11px] font-medium whitespace-nowrap ${
               linkCopied
                 ? 'border-emerald-500/45 bg-emerald-500/15 text-emerald-800 dark:text-emerald-200'
                 : 'border-slate-900/12 dark:border-white/10 bg-white/70 dark:bg-white/[0.05] text-slate-600 dark:text-slate-300 hover:bg-slate-900/10 dark:hover:bg-white/10 hover:text-slate-950 dark:hover:text-white'
@@ -681,7 +699,7 @@ export function CountryDrawer({
         ref={tabPanelRef}
         layoutScroll
         role="tabpanel"
-        className={`flex-1 min-h-0 overflow-y-auto px-5 py-5 atlas-scroll ${
+        className={`flex-1 min-h-0 overflow-y-auto px-3.5 sm:px-5 pt-4 pb-[max(1.5rem,env(safe-area-inset-bottom))] atlas-scroll ${
           expanded ? 'mx-auto w-full max-w-5xl' : ''
         }`}
       >
@@ -689,6 +707,7 @@ export function CountryDrawer({
           title="Country profile"
           resetKey={`${country.cca3}:${activeTab}:${selectedSector ?? ''}`}
         >
+        <Suspense fallback={<DrawerSkeleton />}>
         {/* TAB 1: OVERVIEW */}
         {activeTab === 'overview' && (
           <div className="space-y-5">
@@ -1906,6 +1925,7 @@ export function CountryDrawer({
             onRequestBriefing={onRequestBriefing}
           />
         )}
+        </Suspense>
         </PanelErrorBoundary>
       </motion.div>
       </LayoutGroup>

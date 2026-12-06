@@ -47,10 +47,14 @@ function loadBlueMarbleTexture(): Promise<EarthTextureData> {
         };
         resolve(cachedTexture);
       } catch (err) {
+        texturePromise = null;
         reject(err);
       }
     };
-    img.onerror = () => reject(new Error('Unable to load NASA Blue Marble texture'));
+    img.onerror = () => {
+      texturePromise = null;
+      reject(new Error('Unable to load NASA Blue Marble texture'));
+    };
     img.src = BLUE_MARBLE_URL;
   });
 

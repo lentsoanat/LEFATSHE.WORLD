@@ -76,7 +76,9 @@ export function ContinentalSummaryBar({
       exit="exit"
       aria-label="Continental economic summary and discovery dock"
       className={`pointer-events-none fixed inset-x-0 z-20 px-3 sm:px-5 transition-[bottom] duration-200 ${
-        liveFeedVisible ? 'bottom-12 sm:bottom-12' : 'bottom-3 sm:bottom-4'
+        liveFeedVisible
+          ? 'bottom-[calc(3rem+env(safe-area-inset-bottom,0px))]'
+          : 'bottom-[max(0.75rem,env(safe-area-inset-bottom,0px))] sm:bottom-4'
       }`}
     >
       <div className="pointer-events-none mx-auto flex max-w-5xl flex-col items-center gap-2">
@@ -178,7 +180,64 @@ export function ContinentalSummaryBar({
               </AnimatePresence>
 
               {/* Primary Floating Bottom Bar */}
-              <div className="flex flex-col gap-2 rounded-2xl liquid-glass px-4 py-2.5 sm:flex-row sm:items-center sm:justify-between sm:gap-4">
+              <div className="flex flex-col gap-2 rounded-2xl liquid-glass px-3.5 py-2 sm:px-4 sm:py-2.5 sm:flex-row sm:items-center sm:justify-between sm:gap-4">
+                {/* Mobile Scope + Quick Actions Header (gives phones full Top 5, Discover, TV & Tuck controls) */}
+                <div className="flex items-center justify-between gap-2 border-b border-slate-900/8 dark:border-white/8 pb-1.5 sm:hidden">
+                  <span className="truncate font-display text-[11px] font-semibold text-slate-900 dark:text-slate-100">
+                    {scopeLabel}
+                  </span>
+                  <div className="flex items-center gap-1 shrink-0">
+                    {topFive.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => setLeadersOpen((v) => !v)}
+                        aria-expanded={leadersOpen}
+                        className={`glass-interactive flex h-7 items-center gap-1 rounded-lg border px-2 text-[11px] font-medium ${
+                          leadersOpen
+                            ? 'border-cyan-600/35 dark:border-cyan-400/35 bg-cyan-600/15 dark:bg-cyan-500/20 text-cyan-950 dark:text-cyan-100'
+                            : 'border-slate-900/10 dark:border-white/10 bg-slate-900/[0.04] dark:bg-white/[0.05] text-slate-700 dark:text-slate-200'
+                        }`}
+                      >
+                        <span>Top 5</span>
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={onExploreRandom}
+                      aria-label="Discover random country"
+                      className="glass-interactive flex h-7 w-7 items-center justify-center rounded-lg border border-cyan-600/35 dark:border-cyan-400/35 bg-cyan-600/12 dark:bg-cyan-500/16 text-cyan-950 dark:text-cyan-100"
+                    >
+                      <Shuffle className="h-3.5 w-3.5" aria-hidden="true" />
+                    </button>
+                    {onToggleYouTubePlayer && (
+                      <button
+                        type="button"
+                        onClick={onToggleYouTubePlayer}
+                        aria-pressed={youtubePlayerOpen}
+                        aria-label={youtubePlayerOpen ? 'Hide YouTube news player' : 'Open YouTube news player'}
+                        className={`glass-interactive flex h-7 w-7 items-center justify-center rounded-lg border ${
+                          youtubePlayerOpen
+                            ? 'border-rose-500/45 bg-rose-500/18 text-rose-800 dark:text-rose-200'
+                            : 'border-slate-900/10 dark:border-white/10 bg-slate-900/[0.04] dark:bg-white/[0.05] text-rose-600 dark:text-rose-400'
+                        }`}
+                      >
+                        <Tv className="h-3.5 w-3.5" aria-hidden="true" />
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setLeadersOpen(false);
+                        setTucked(true);
+                      }}
+                      aria-label="Tuck regional summary bar"
+                      className="glass-interactive flex h-7 w-7 items-center justify-center rounded-lg text-slate-500 dark:text-slate-400 hover:bg-slate-900/10 dark:hover:bg-white/10"
+                    >
+                      <ChevronDown className="h-4 w-4" />
+                    </button>
+                  </div>
+                </div>
+
                 {/* Scope Label */}
                 <div className="hidden lg:block shrink-0 border-r border-slate-900/10 dark:border-white/10 pr-4">
                   <div className="text-[10.5px] font-medium text-slate-500 dark:text-slate-400">

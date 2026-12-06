@@ -279,7 +279,10 @@ export function ParticleFlowsCanvas({
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
 
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const coarse =
+      typeof window !== 'undefined' &&
+      (window.matchMedia?.('(pointer: coarse)').matches || window.innerWidth < 768);
+    const dpr = Math.min(window.devicePixelRatio || 1, coarse ? 1.35 : 1.65);
     canvas.width = Math.max(1, Math.floor(width * dpr));
     canvas.height = Math.max(1, Math.floor(height * dpr));
 
@@ -288,6 +291,7 @@ export function ParticleFlowsCanvas({
       window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
 
     let rafId = 0;
+    const scratchPtsPool = new Map<string, Array<[number, number]>>();
 
     const drawFrame = (now: number) => {
       const {
@@ -316,13 +320,15 @@ export function ParticleFlowsCanvas({
         const basePts = route.basePts;
         if (basePts.length < 2) continue;
 
-        // Fast affine camera transform directly into screen space without tearing down rAF
-        const pts: Array<[number, number]> = new Array(basePts.length);
+        // Fast affine camera transform directly into screen space reusing scratch buffers (zero per-frame GC)
+        let pts = scratchPtsPool.get(route.id);
+        if (!pts || pts.length !== basePts.length) {
+          pts = Array.from({ length: basePts.length }, () => [0, 0] as [number, number]);
+          scratchPtsPool.set(route.id, pts);
+        }
         for (let i = 0; i < basePts.length; i++) {
-          pts[i] = [
-            cx + curPan.x + (basePts[i][0] - cx) * curZoom,
-            cy + curPan.y + (basePts[i][1] - cy) * curZoom,
-          ];
+          pts[i][0] = cx + curPan.x + (basePts[i][0] - cx) * curZoom;
+          pts[i][1] = cy + curPan.y + (basePts[i][1] - cy) * curZoom;
         }
 
         const visual = MODALITY_VISUALS[route.kind];
@@ -477,14 +483,24 @@ export function ParticleFlowsCanvas({
         }
       }
 
-      if (!prefersReduced) {
+      if (!prefersReduced && !document.hidden) {
+        rafId = window.requestAnimationFrame(drawFrame);
+      } else {
+        rafId = 0;
+      }
+    };
+
+    const onVisibilityChange = () => {
+      if (!document.hidden && !prefersReduced && rafId === 0) {
         rafId = window.requestAnimationFrame(drawFrame);
       }
     };
 
+    document.addEventListener('visibilitychange', onVisibilityChange);
     rafId = window.requestAnimationFrame(drawFrame);
     return () => {
-      window.cancelAnimationFrame(rafId);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+      if (rafId) window.cancelAnimationFrame(rafId);
     };
   }, [enabled, width, height]);
 

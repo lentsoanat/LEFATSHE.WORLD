@@ -1,6 +1,6 @@
 {
-  "name": "TerraPulse: Global Data Atlas",
-  "description": "Interactive geopolitical and economic intelligence atlas featuring live World Bank macroeconomic, demographic, and labor statistics, Africa-first focus with global view, 2D/3D projections, and grounded 2026 briefings.",
+  "name": "LEFATSHE.WORLD — Africa-first Live Data Atlas",
+  "description": "Africa-first interactive geopolitical and macroeconomic atlas built from public World Bank, WHO, IMF, UNSD, weather, hazard, and news feeds in 2D and 3D.",
   "requestFramePermissions": [],
   "majorCapabilities": [
     "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"

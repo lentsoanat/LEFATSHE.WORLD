@@ -5,7 +5,7 @@
   "outputDirectory": "dist",
   "rewrites": [
     {
-      "source": "/:path*",
+      "source": "/((?!api/)(?!assets/)(?!src/assets/)(?!landing/)(?!og\\.)(?!favicon).*)",
       "has": [
         {
           "type": "header",

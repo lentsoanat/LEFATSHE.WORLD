@@ -10,6 +10,7 @@ import {
   isValidYouTubeVideoId,
   parseYouTubeChannelRss,
   parseYouTubeInitialDataVideos,
+  titleMatchesNewsArea,
 } from './youtubeNews';
 
 test('validates YouTube video & channel IDs and builds safe youtube-nocookie embed URLs', () => {
@@ -169,4 +170,14 @@ test('clamps draggable mini-player position strictly inside safe viewport bounds
   const initial = computeInitialMiniPlayerPosition(viewport, panel, true);
   assert.ok(initial.x >= 12 && initial.x <= 1440 - 368 - 12);
   assert.ok(initial.y >= 68 && initial.y <= 900 - 340 - 12);
+});
+
+test('titleMatchesNewsArea matches country names, demonyms, capitals, and ISO3 aliases while rejecting unrelated titles', () => {
+  assert.equal(titleMatchesNewsArea('South Africa rand rallies on reform push', 'South Africa', 'ZAF'), true);
+  assert.equal(titleMatchesNewsArea('Eskom grid stability update from Johannesburg', 'South Africa', 'ZAF'), true);
+  assert.equal(titleMatchesNewsArea('DRC mining corridor investment rises in Kinshasa', 'DR Congo', 'COD'), true);
+  assert.equal(titleMatchesNewsArea('Ivory Coast cocoa harvest expands', "Côte d'Ivoire", 'CIV'), true);
+  assert.equal(titleMatchesNewsArea('Kenya tech startups raise new round', 'Kenya', 'KEN'), true);
+  assert.equal(titleMatchesNewsArea('Tokyo semiconductor export report', 'Kenya', 'KEN'), false);
+  assert.equal(titleMatchesNewsArea('Any global headline', 'Global View'), true);
 });

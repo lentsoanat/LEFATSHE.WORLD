@@ -254,6 +254,121 @@ export function getNewsChannelsForContext(params: {
   return scored.slice(0, limit).map((s) => s.ch);
 }
 
+const GENERIC_AREA_STOPWORDS = new Set([
+  'latest',
+  'breaking',
+  'news',
+  'today',
+  'economy',
+  'business',
+  'infrastructure',
+  'update',
+  'world',
+  'global',
+  'republic',
+  'democratic',
+  'kingdom',
+  'states',
+  'united',
+  'federation',
+  'islands',
+  'island',
+  'north',
+  'south',
+  'east',
+  'west',
+  'central',
+  'southern',
+  'northern',
+  'eastern',
+  'western',
+]);
+
+const ISO3_NEWS_ALIASES: Record<string, string[]> = {
+  ZAF: ['south africa', 'south african', 'pretoria', 'johannesburg', 'cape town', 'eskom', 'sabc'],
+  NGA: ['nigeria', 'nigerian', 'abuja', 'lagos'],
+  KEN: ['kenya', 'kenyan', 'nairobi', 'ruto'],
+  EGY: ['egypt', 'egyptian', 'cairo', 'suez'],
+  ETH: ['ethiopia', 'ethiopian', 'addis ababa'],
+  GHA: ['ghana', 'ghanaian', 'accra'],
+  COD: ['congo', 'drc', 'kinshasa', 'goma', 'congolese'],
+  COG: ['congo', 'brazzaville'],
+  CIV: ['ivory coast', 'cote d ivoire', 'abidjan', 'ivorian'],
+  MAR: ['morocco', 'moroccan', 'rabat', 'casablanca'],
+  TZA: ['tanzania', 'tanzanian', 'dar es salaam', 'dodoma'],
+  RWA: ['rwanda', 'rwandan', 'kigali'],
+  UGA: ['uganda', 'ugandan', 'kampala'],
+  SEN: ['senegal', 'senegalese', 'dakar'],
+  DZA: ['algeria', 'algerian', 'algiers'],
+  TUN: ['tunisia', 'tunisian', 'tunis'],
+  BWA: ['botswana', 'gaborone'],
+  NAM: ['namibia', 'namibian', 'windhoek'],
+  ZMB: ['zambia', 'zambian', 'lusaka'],
+  ZWE: ['zimbabwe', 'zimbabwean', 'harare'],
+  MOZ: ['mozambique', 'mozambican', 'maputo'],
+  AGO: ['angola', 'angolan', 'luanda'],
+  LSO: ['lesotho', 'maseru', 'basotho'],
+  SWZ: ['eswatini', 'swaziland', 'mbabane'],
+  USA: ['united states', 'u s', 'usa', 'american', 'washington'],
+  GBR: ['united kingdom', 'uk', 'britain', 'british', 'london'],
+  ARE: ['uae', 'emirates', 'dubai', 'abu dhabi'],
+  CHN: ['china', 'chinese', 'beijing'],
+  IND: ['india', 'indian', 'new delhi', 'mumbai'],
+  JPN: ['japan', 'japanese', 'tokyo'],
+  DEU: ['germany', 'german', 'berlin'],
+  FRA: ['france', 'french', 'paris'],
+  BRA: ['brazil', 'brazilian', 'brasilia'],
+};
+
+function normalizeMatchText(input: string): string {
+  return input
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim();
+}
+
+/**
+ * Checks whether a YouTube video headline plausibly relates to a country or region.
+ */
+export function titleMatchesNewsArea(
+  title: string,
+  areaName: string,
+  iso3?: string
+): boolean {
+  const normTitle = ` ${normalizeMatchText(title)} `;
+  if (normTitle.trim().length === 0) return false;
+
+  const normArea = normalizeMatchText(areaName);
+  if (!normArea || normArea === 'global' || normArea === 'global view' || normArea === 'world') {
+    return true;
+  }
+
+  if (normTitle.includes(` ${normArea} `)) {
+    return true;
+  }
+
+  const upperIso = (iso3 || '').trim().toUpperCase();
+  const aliases = upperIso ? ISO3_NEWS_ALIASES[upperIso] : undefined;
+  if (aliases?.some((alias) => normTitle.includes(` ${alias} `))) {
+    return true;
+  }
+
+  const meaningfulTokens = normArea
+    .split(' ')
+    .filter((tok) => tok.length >= 4 && !GENERIC_AREA_STOPWORDS.has(tok));
+
+  for (const token of meaningfulTokens) {
+    const stem = token.length >= 6 ? token.slice(0, -1) : token;
+    if (normTitle.includes(` ${token}`) || (stem.length >= 5 && normTitle.includes(` ${stem}`))) {
+      return true;
+    }
+  }
+
+  return false;
+}
+
 function readYtText(node: unknown): string {
   if (!node || typeof node !== 'object') return '';
   const rec = node as { simpleText?: unknown; runs?: Array<{ text?: unknown }> };

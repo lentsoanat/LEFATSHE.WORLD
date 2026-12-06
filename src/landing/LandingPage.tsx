@@ -1,7 +1,8 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type MouseEvent } from 'react';
 import { Moon, Satellite, Sun } from 'lucide-react';
 import { BuiltByCredit } from '../components/BuiltByCredit';
 import type { VisualTheme } from '../types/atlas';
+import { navigateClientRoute } from '../utils/atlasRoute';
 import { LandingAtlasBackdrop } from './LandingAtlasBackdrop';
 
 const THEME_STORAGE_KEY = 'terrapulse_visual_theme_v1';
@@ -82,12 +83,20 @@ export default function LandingPage() {
   const light = theme === 'light';
 
   useEffect(() => {
+    document.documentElement.classList.toggle('dark', !light);
+    document.documentElement.setAttribute('data-theme', theme);
     try {
       localStorage.setItem(THEME_STORAGE_KEY, theme);
     } catch {
       // Ignore storage write errors.
     }
-  }, [theme]);
+  }, [theme, light]);
+
+  const handleSpaClick = (href: string) => (e: MouseEvent<HTMLAnchorElement>) => {
+    if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+    e.preventDefault();
+    navigateClientRoute(href);
+  };
 
   useEffect(() => {
     document.documentElement.dataset.page = 'landing';
@@ -127,19 +136,38 @@ export default function LandingPage() {
     return () => controller.abort();
   }, []);
 
+  const primaryHref = atlasHref(theme);
+  const drcHref = atlasHref(
+    theme,
+    'country=COD&tab=ai-trends&metric=population&region=global&projection=3d'
+  );
+
   return (
-    <div className="min-h-screen bg-[#070B14] text-slate-100">
+    <div
+      className={`min-h-[100dvh] transition-colors duration-300 ${
+        light ? 'bg-[#EEF4FB] text-slate-900' : 'bg-[#070B14] text-slate-100'
+      }`}
+    >
       <main>
         <section className="relative min-h-[100svh]">
           <LandingAtlasBackdrop theme={theme} />
           <div className="pointer-events-none relative z-10 flex min-h-[100svh] flex-col">
             <header className="pointer-events-auto mx-auto flex w-full max-w-6xl items-center justify-between gap-3 px-5 py-5">
-              <a href="/" className={`font-display text-sm font-bold tracking-wide ${light ? 'text-slate-950' : 'text-white'}`}>
-                LEFATSHE<span className="text-cyan-600 dark:text-cyan-300">.WORLD</span>
+              <a
+                href="/"
+                onClick={handleSpaClick('/')}
+                className={`font-display text-sm font-bold tracking-wide ${light ? 'text-slate-950' : 'text-white'}`}
+              >
+                LEFATSHE<span className={light ? 'text-cyan-700' : 'text-cyan-300'}>.WORLD</span>
               </a>
               <a
-                href={atlasHref(theme)}
-                className="rounded-full border border-cyan-700/30 bg-cyan-400/20 px-4 py-2 text-sm font-semibold text-slate-950 hover:bg-cyan-300/40 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cyan-300"
+                href={primaryHref}
+                onClick={handleSpaClick(primaryHref)}
+                className={`rounded-full border px-4 py-2 text-sm font-semibold transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cyan-300 ${
+                  light
+                    ? 'border-cyan-700/35 bg-cyan-500/20 text-slate-950 hover:bg-cyan-400/35'
+                    : 'border-cyan-300/35 bg-cyan-400/18 text-cyan-50 hover:bg-cyan-400/28'
+                }`}
               >
                 Open the atlas
               </a>
@@ -158,17 +186,19 @@ export default function LandingPage() {
               </p>
               <div className="mt-6 flex flex-wrap items-center gap-3">
                 <a
-                  href={atlasHref(theme)}
-                  className="rounded-full bg-cyan-300 px-5 py-2.5 text-sm font-semibold text-slate-950 hover:bg-cyan-200 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cyan-200"
+                  href={primaryHref}
+                  onClick={handleSpaClick(primaryHref)}
+                  className="rounded-full bg-cyan-300 px-5 py-2.5 text-sm font-semibold text-slate-950 transition-colors hover:bg-cyan-200 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cyan-200"
                 >
                   Open the atlas
                 </a>
                 <a
-                  href={atlasHref(theme, 'country=COD&tab=ai-trends&metric=population&region=global&projection=3d')}
-                  className={`rounded-full border px-5 py-2.5 text-sm font-semibold focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cyan-300 ${
+                  href={drcHref}
+                  onClick={handleSpaClick(drcHref)}
+                  className={`rounded-full border px-5 py-2.5 text-sm font-semibold transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cyan-300 ${
                     light
-                      ? 'border-slate-900/20 bg-white/70 text-slate-900 hover:border-cyan-700/40'
-                      : 'border-white/20 bg-slate-950/40 text-slate-100 hover:border-cyan-300/50'
+                      ? 'border-slate-900/20 bg-white/75 text-slate-900 hover:border-cyan-700/40 hover:bg-white'
+                      : 'border-white/20 bg-slate-950/45 text-slate-100 hover:border-cyan-300/50 hover:bg-slate-900/60'
                   }`}
                 >
                   DR Congo, 3D
@@ -179,7 +209,7 @@ export default function LandingPage() {
                 aria-label="Map appearance"
                 data-testid="landing-appearance"
                 className={`mt-6 inline-flex w-fit rounded-full border p-1 ${
-                  light ? 'border-slate-900/15 bg-white/75' : 'border-white/15 bg-slate-950/55'
+                  light ? 'border-slate-900/15 bg-white/80' : 'border-white/15 bg-slate-950/60'
                 }`}
                 onKeyDown={(event) => {
                   if (event.key !== 'ArrowRight' && event.key !== 'ArrowLeft') return;
@@ -226,69 +256,117 @@ export default function LandingPage() {
             ['Compare on the same scale', 'World Bank units stay next to the year they were observed.'],
             ['Read a sourced brief', 'Headlines, indicators, and a Wikipedia lead. Not a generated essay.'],
           ].map(([title, body]) => (
-            <article key={title} className="rounded-2xl border border-white/10 bg-white/[0.03] p-4">
-              <h2 className="font-display text-base font-semibold text-white">{title}</h2>
-              <p className="mt-2 text-sm leading-relaxed text-slate-300">{body}</p>
+            <article
+              key={title}
+              className={`rounded-2xl border p-4 ${
+                light
+                  ? 'border-slate-900/10 bg-white/80 shadow-sm'
+                  : 'border-white/10 bg-white/[0.03]'
+              }`}
+            >
+              <h2 className={`font-display text-base font-semibold ${light ? 'text-slate-950' : 'text-white'}`}>
+                {title}
+              </h2>
+              <p className={`mt-2 text-sm leading-relaxed ${light ? 'text-slate-700' : 'text-slate-300'}`}>
+                {body}
+              </p>
             </article>
           ))}
         </section>
 
         <section className="mx-auto max-w-6xl px-5 pb-14" aria-label="Live public snapshot">
-          <h2 className="font-display text-2xl font-semibold text-white">Live snapshot</h2>
-          <p className="mt-1 text-sm text-slate-400">
+          <h2 className={`font-display text-2xl font-semibold ${light ? 'text-slate-950' : 'text-white'}`}>
+            Live snapshot
+          </h2>
+          <p className={`mt-1 text-sm ${light ? 'text-slate-600' : 'text-slate-400'}`}>
             World totals are the World Bank aggregate. Headlines are the latest Google News RSS items for an Africa economy query.
           </p>
           <div className="mt-4 grid gap-4 md:grid-cols-3">
-            <article className="rounded-2xl border border-white/10 bg-slate-950/60 p-4">
-              <p className="text-xs uppercase tracking-wide text-slate-400">World population</p>
+            <article
+              className={`rounded-2xl border p-4 ${
+                light ? 'border-slate-900/10 bg-white/85 shadow-sm' : 'border-white/10 bg-slate-950/60'
+              }`}
+            >
+              <p className={`text-xs uppercase tracking-wide ${light ? 'text-slate-500' : 'text-slate-400'}`}>
+                World population
+              </p>
               {pulse?.population ? (
                 <>
-                  <p className="mt-2 font-mono text-2xl text-cyan-100">{formatCount(pulse.population.value)}</p>
-                  <p className="mt-1 text-xs text-slate-400">World Bank SP.POP.TOTL · {pulse.population.year}</p>
+                  <p className={`mt-2 font-mono text-2xl ${light ? 'text-cyan-800' : 'text-cyan-100'}`}>
+                    {formatCount(pulse.population.value)}
+                  </p>
+                  <p className={`mt-1 text-xs ${light ? 'text-slate-600' : 'text-slate-400'}`}>
+                    World Bank SP.POP.TOTL · {pulse.population.year}
+                  </p>
                 </>
               ) : (
-                <p className="mt-3 h-8 animate-pulse rounded bg-white/10" aria-busy="true" />
+                <p className={`mt-3 h-8 animate-pulse rounded ${light ? 'bg-slate-900/10' : 'bg-white/10'}`} aria-busy="true" />
               )}
             </article>
-            <article className="rounded-2xl border border-white/10 bg-slate-950/60 p-4">
-              <p className="text-xs uppercase tracking-wide text-slate-400">World GDP</p>
+            <article
+              className={`rounded-2xl border p-4 ${
+                light ? 'border-slate-900/10 bg-white/85 shadow-sm' : 'border-white/10 bg-slate-950/60'
+              }`}
+            >
+              <p className={`text-xs uppercase tracking-wide ${light ? 'text-slate-500' : 'text-slate-400'}`}>
+                World GDP
+              </p>
               {pulse?.gdp ? (
                 <>
-                  <p className="mt-2 font-mono text-2xl text-cyan-100">{formatCount(pulse.gdp.value, true)}</p>
-                  <p className="mt-1 text-xs text-slate-400">World Bank NY.GDP.MKTP.CD · {pulse.gdp.year}</p>
+                  <p className={`mt-2 font-mono text-2xl ${light ? 'text-cyan-800' : 'text-cyan-100'}`}>
+                    {formatCount(pulse.gdp.value, true)}
+                  </p>
+                  <p className={`mt-1 text-xs ${light ? 'text-slate-600' : 'text-slate-400'}`}>
+                    World Bank NY.GDP.MKTP.CD · {pulse.gdp.year}
+                  </p>
                 </>
               ) : (
-                <p className="mt-3 h-8 animate-pulse rounded bg-white/10" aria-busy="true" />
+                <p className={`mt-3 h-8 animate-pulse rounded ${light ? 'bg-slate-900/10' : 'bg-white/10'}`} aria-busy="true" />
               )}
             </article>
-            <article className="rounded-2xl border border-white/10 bg-slate-950/60 p-4">
-              <p className="text-xs uppercase tracking-wide text-slate-400">Headlines returned</p>
+            <article
+              className={`rounded-2xl border p-4 ${
+                light ? 'border-slate-900/10 bg-white/85 shadow-sm' : 'border-white/10 bg-slate-950/60'
+              }`}
+            >
+              <p className={`text-xs uppercase tracking-wide ${light ? 'text-slate-500' : 'text-slate-400'}`}>
+                Headlines returned
+              </p>
               {pulse ? (
                 <>
-                  <p className="mt-2 font-mono text-2xl text-cyan-100">{pulse.headlines.length}</p>
-                  <p className="mt-1 text-xs text-slate-400">
+                  <p className={`mt-2 font-mono text-2xl ${light ? 'text-cyan-800' : 'text-cyan-100'}`}>
+                    {pulse.headlines.length}
+                  </p>
+                  <p className={`mt-1 text-xs ${light ? 'text-slate-600' : 'text-slate-400'}`}>
                     Google News RSS items in this response
                     {pulse.fetchedAt ? ` · fetched ${new Date(pulse.fetchedAt).toLocaleString()}` : ''}
                   </p>
                 </>
               ) : (
-                <p className="mt-3 h-8 animate-pulse rounded bg-white/10" aria-busy="true" />
+                <p className={`mt-3 h-8 animate-pulse rounded ${light ? 'bg-slate-900/10' : 'bg-white/10'}`} aria-busy="true" />
               )}
             </article>
           </div>
-          {pulseError && <p className="mt-3 text-sm text-amber-200">{pulseError}</p>}
+          {pulseError && (
+            <p className={`mt-3 text-sm ${light ? 'text-amber-800' : 'text-amber-200'}`}>{pulseError}</p>
+          )}
           {pulse && pulse.headlines.length > 0 && (
             <ul className="mt-4 space-y-2">
               {pulse.headlines.map((item) => (
-                <li key={item.title} className="text-sm text-slate-200">
+                <li key={item.title} className={`text-sm ${light ? 'text-slate-800' : 'text-slate-200'}`}>
                   {item.link ? (
-                    <a href={item.link} target="_blank" rel="noopener noreferrer" className="hover:text-cyan-200 hover:underline">
+                    <a
+                      href={item.link}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className={`hover:underline ${light ? 'hover:text-cyan-700' : 'hover:text-cyan-200'}`}
+                    >
                       {item.title}
                     </a>
                   ) : (
                     item.title
                   )}
-                  <span className="text-slate-400">
+                  <span className={light ? 'text-slate-500' : 'text-slate-400'}>
                     {' '}
                     · {item.sourceName}
                     {item.publishedAt ? ` · ${item.publishedAt}` : ''}
@@ -300,28 +378,42 @@ export default function LandingPage() {
         </section>
 
         <section className="mx-auto max-w-6xl px-5 pb-16" aria-label="Data sources and freshness">
-          <h2 className="font-display text-2xl font-semibold text-white">Sources, and how fresh they are</h2>
-          <ul className="mt-4 divide-y divide-white/10 rounded-2xl border border-white/10">
+          <h2 className={`font-display text-2xl font-semibold ${light ? 'text-slate-950' : 'text-white'}`}>
+            Sources, and how fresh they are
+          </h2>
+          <ul
+            className={`mt-4 rounded-2xl border ${
+              light
+                ? 'divide-y divide-slate-900/10 border-slate-900/10 bg-white/80'
+                : 'divide-y divide-white/10 border-white/10'
+            }`}
+          >
             {SOURCES.map((source) => (
               <li key={source.name} className="grid gap-1 px-4 py-3 sm:grid-cols-[12rem_1fr] sm:gap-4">
-                <span className="font-medium text-cyan-100">{source.name}</span>
-                <span className="text-sm text-slate-300">{source.cadence}</span>
+                <span className={`font-medium ${light ? 'text-cyan-800' : 'text-cyan-100'}`}>
+                  {source.name}
+                </span>
+                <span className={`text-sm ${light ? 'text-slate-700' : 'text-slate-300'}`}>
+                  {source.cadence}
+                </span>
               </li>
             ))}
           </ul>
         </section>
       </main>
 
-      <footer className="border-t border-white/10 px-5 py-8">
+      <footer className={`border-t px-5 py-8 ${light ? 'border-slate-900/10' : 'border-white/10'}`}>
         <div className="mx-auto flex max-w-6xl flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <div>
-            <p className="font-display text-sm font-semibold text-white">LEFATSHE.WORLD</p>
-            <p className="mt-1 max-w-xl text-xs leading-relaxed text-slate-400">
+            <p className={`font-display text-sm font-semibold ${light ? 'text-slate-950' : 'text-white'}`}>
+              LEFATSHE.WORLD
+            </p>
+            <p className={`mt-1 max-w-xl text-xs leading-relaxed ${light ? 'text-slate-600' : 'text-slate-400'}`}>
               World Bank, Wikipedia, Google News RSS, Frankfurter, Open-Meteo, NASA EONET, GDACS, and USGS.
               AI readiness on the map is a bundled annual benchmark.
             </p>
           </div>
-          <BuiltByCredit />
+          <BuiltByCredit onLight={light} />
         </div>
       </footer>
     </div>

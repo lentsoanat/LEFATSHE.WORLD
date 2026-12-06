@@ -35,7 +35,10 @@ import { newestCatalogDate } from '../utils/dataVintage';
 import { normalizeNumericId } from '../utils/atlasMath';
 import { normalizeWorkforceProfile } from '../utils/workforceProfile';
 
-const WORLD_ATLAS_URL = 'https://cdn.jsdelivr.net/npm/world-atlas@2/countries-50m.json';
+const WORLD_ATLAS_URLS = [
+  'https://cdn.jsdelivr.net/npm/world-atlas@2/countries-50m.json',
+  'https://unpkg.com/world-atlas@2/countries-50m.json',
+];
 const WORLD_BANK_BASE = 'https://api.worldbank.org/v2';
 
 const CACHE_PREFIX = 'terrapulse_v1_';
@@ -111,13 +114,34 @@ export async function fetchWorldAtlasFeatures(): Promise<
   if (worldFeaturesPromise) return worldFeaturesPromise;
 
   worldFeaturesPromise = (async () => {
-    const res = await fetch(WORLD_ATLAS_URL);
-    if (!res.ok) {
-      throw new Error(`Failed to load World Atlas 50m geometry (${res.status})`);
+    const cachedTopo = readCache<Topology<{ countries: GeometryCollection<WorldFeatureProperties> }>>(
+      'world_atlas_50m',
+      1000 * 60 * 60 * 24 * 14
+    );
+    let topo = cachedTopo?.data ?? null;
+
+    if (!topo) {
+      let lastStatus = 0;
+      for (const url of WORLD_ATLAS_URLS) {
+        try {
+          const res = await fetch(url);
+          lastStatus = res.status;
+          if (res.ok) {
+            topo = (await res.json()) as Topology<{
+              countries: GeometryCollection<WorldFeatureProperties>;
+            }>;
+            writeCache('world_atlas_50m', topo);
+            break;
+          }
+        } catch {
+          // Try secondary CDN mirror
+        }
+      }
+      if (!topo) {
+        throw new Error(`Failed to load World Atlas 50m geometry (${lastStatus || 'network'})`);
+      }
     }
-    const topo = (await res.json()) as Topology<{
-      countries: GeometryCollection<WorldFeatureProperties>;
-    }>;
+
     const fc = feature(topo, topo.objects.countries) as FeatureCollection<
       Geometry,
       WorldFeatureProperties
@@ -139,7 +163,10 @@ export async function fetchWorldAtlasFeatures(): Promise<
         };
       }),
     };
-  })();
+  })().catch((err) => {
+    worldFeaturesPromise = null;
+    throw err;
+  });
 
   return worldFeaturesPromise;
 }
