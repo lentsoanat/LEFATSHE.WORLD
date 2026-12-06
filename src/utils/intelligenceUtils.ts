@@ -355,6 +355,9 @@ export function buildDeepLinkSearchParams(state: DeepLinkState): string {
   if (state.projection === '3d') {
     params.set('projection', '3d');
   }
+  if (state.theme === 'light') params.set('theme', 'light');
+  else if (state.theme === 'photoreal') params.set('theme', 'satellite');
+  else if (state.theme === 'dark') params.set('theme', 'dark');
   if (state.shipping) {
     params.set('shipping', '1');
   }
@@ -445,6 +448,10 @@ export function parseDeepLinkSearchParams(search: string): DeepLinkState {
   if (rawProj === '2d' || rawProj === '3d') {
     out.projection = rawProj as ProjectionMode;
   }
+
+  const rawTheme = params.get('theme')?.trim().toLowerCase();
+  if (rawTheme === 'dark' || rawTheme === 'light') out.theme = rawTheme;
+  else if (rawTheme === 'satellite' || rawTheme === 'photoreal') out.theme = 'photoreal';
 
   if (params.get('shipping') === '1') out.shipping = true;
   if (params.get('air') === '1') out.air = true;

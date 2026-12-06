@@ -414,23 +414,12 @@
   }
 }
 
-@keyframes landing-globe-spin {
-  from {
-    transform: rotate(0deg);
-  }
-  to {
-    transform: rotate(360deg);
-  }
-}
-
-.landing-globe-lines {
-  animation: landing-globe-spin 48s linear infinite;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .landing-globe-lines {
-    animation: none;
-  }
+html[data-page='landing'],
+html[data-page='landing'] body,
+html[data-page='landing'] #root {
+  height: auto;
+  min-height: 100%;
+  overflow: auto;
 }
 
 /* Custom subtle scrollbars for drawer and lists. scrollbar-width keeps a visible thumb when a menu is taller than the viewport. */

@@ -246,12 +246,17 @@ export default function App() {
     {}
   );
 
-  const [visualTheme, setVisualTheme] = useState<VisualTheme>(readInitialTheme);
+  const [visualTheme, setVisualTheme] = useState<VisualTheme>(
+    initialDeepLink.theme ?? readInitialTheme()
+  );
   const [reducedTransparency, setReducedTransparency] = useState<boolean>(
     readInitialReducedTransparency
   );
   const [photorealOverlayOpacity, setPhotorealOverlayOpacity] = useState(0.28);
-  const [globeAutoSpin, setGlobeAutoSpin] = useState(false);
+  const [globeAutoSpin, setGlobeAutoSpin] = useState(() => {
+    if (typeof window === 'undefined') return false;
+    return new URLSearchParams(window.location.search).get('spin') === '1';
+  });
   const [cinematicFlyover, setCinematicFlyover] = useState(false);
 
   const [regionFocus, setRegionFocus] = useState<RegionFocus>(
@@ -1214,6 +1219,7 @@ export default function App() {
       compare,
       panel,
       drawerClosed: Boolean(selectedIso3) && !drawerOpen,
+      theme: visualTheme,
     });
   }, [
     selectedIso3,
@@ -1231,6 +1237,7 @@ export default function App() {
     sourcesOpen,
     weatherPanelOpen,
     youtubeOpen,
+    visualTheme,
   ]);
 
   // Keep the address bar aligned with the open view, including the camera once the map has one.

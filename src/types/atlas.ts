@@ -516,6 +516,8 @@ export interface DeepLinkState {
   metric?: ChoroplethMetricKey;
   region?: RegionFocus;
   projection?: ProjectionMode;
+  /** Display appearance. `photoreal` is the Satellite mode. */
+  theme?: VisualTheme;
   shipping?: boolean;
   air?: boolean;
   rail?: boolean;

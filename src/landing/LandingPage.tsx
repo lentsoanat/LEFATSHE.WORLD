@@ -1,5 +1,40 @@
 import { useEffect, useState } from 'react';
+import { Moon, Satellite, Sun } from 'lucide-react';
 import { BuiltByCredit } from '../components/BuiltByCredit';
+import type { VisualTheme } from '../types/atlas';
+import { LandingAtlasBackdrop } from './LandingAtlasBackdrop';
+
+const THEME_STORAGE_KEY = 'terrapulse_visual_theme_v1';
+const APPEARANCE: Array<{
+  id: VisualTheme;
+  label: string;
+  Icon: typeof Moon;
+}> = [
+  { id: 'light', label: 'Light', Icon: Sun },
+  { id: 'dark', label: 'Dark', Icon: Moon },
+  { id: 'photoreal', label: 'Satellite', Icon: Satellite },
+];
+
+function readStoredTheme(): VisualTheme {
+  try {
+    const saved = localStorage.getItem(THEME_STORAGE_KEY);
+    if (saved === 'dark' || saved === 'light' || saved === 'photoreal') return saved;
+  } catch {
+    // Private mode can block storage.
+  }
+  return 'dark';
+}
+
+function themeParam(theme: VisualTheme): string {
+  return theme === 'photoreal' ? 'satellite' : theme;
+}
+
+function atlasHref(theme: VisualTheme, extra?: string): string {
+  const params = new URLSearchParams(extra ?? '');
+  params.set('theme', themeParam(theme));
+  const qs = params.toString();
+  return qs ? `/atlas?${qs}` : '/atlas';
+}
 
 interface PulsePoint {
   year: number;
@@ -43,6 +78,23 @@ function formatCount(value: number, money = false): string {
 export default function LandingPage() {
   const [pulse, setPulse] = useState<PublicPulse | null>(null);
   const [pulseError, setPulseError] = useState<string | null>(null);
+  const [theme, setTheme] = useState<VisualTheme>(readStoredTheme);
+  const light = theme === 'light';
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(THEME_STORAGE_KEY, theme);
+    } catch {
+      // Ignore storage write errors.
+    }
+  }, [theme]);
+
+  useEffect(() => {
+    document.documentElement.dataset.page = 'landing';
+    return () => {
+      delete document.documentElement.dataset.page;
+    };
+  }, []);
 
   useEffect(() => {
     document.title = 'LEFATSHE.WORLD — Africa-first live atlas';
@@ -77,53 +129,93 @@ export default function LandingPage() {
 
   return (
     <div className="min-h-screen bg-[#070B14] text-slate-100">
-      <header className="mx-auto flex max-w-6xl items-center justify-between gap-3 px-5 py-5">
-        <a href="/" className="font-display text-sm font-bold tracking-wide">
-          LEFATSHE<span className="text-cyan-300">.WORLD</span>
-        </a>
-        <a
-          href="/atlas"
-          className="rounded-full border border-cyan-300/40 bg-cyan-400/15 px-4 py-2 text-sm font-semibold text-cyan-50 hover:bg-cyan-400/25 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cyan-300"
-        >
-          Open the atlas
-        </a>
-      </header>
-
       <main>
-        <section className="mx-auto grid max-w-6xl items-center gap-10 px-5 pb-16 pt-6 md:grid-cols-[1.15fr_0.85fr] md:pt-10">
-          <div>
-            <p className="text-xs font-semibold uppercase tracking-[0.18em] text-cyan-300">
-              Africa-first public atlas
-            </p>
-            <h1 className="mt-3 max-w-xl font-display text-4xl font-bold leading-tight text-white sm:text-5xl">
-              A live map of countries, built from public data.
-            </h1>
-            <p className="mt-4 max-w-xl text-base leading-relaxed text-slate-300">
-              LEFATSHE.WORLD opens on Africa and reaches the rest of the world. Population, GDP,
-              labour, weather, hazards, and headlines come from public feeds. Briefings are
-              assembled from those sources, with the year and the link beside the number.
-            </p>
-            <div className="mt-6 flex flex-wrap items-center gap-3">
+        <section className="relative min-h-[100svh]">
+          <LandingAtlasBackdrop theme={theme} />
+          <div className="pointer-events-none relative z-10 flex min-h-[100svh] flex-col">
+            <header className="pointer-events-auto mx-auto flex w-full max-w-6xl items-center justify-between gap-3 px-5 py-5">
+              <a href="/" className={`font-display text-sm font-bold tracking-wide ${light ? 'text-slate-950' : 'text-white'}`}>
+                LEFATSHE<span className="text-cyan-600 dark:text-cyan-300">.WORLD</span>
+              </a>
               <a
-                href="/atlas"
-                className="rounded-full bg-cyan-300 px-5 py-2.5 text-sm font-semibold text-slate-950 hover:bg-cyan-200 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cyan-200"
+                href={atlasHref(theme)}
+                className="rounded-full border border-cyan-700/30 bg-cyan-400/20 px-4 py-2 text-sm font-semibold text-slate-950 hover:bg-cyan-300/40 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cyan-300"
               >
                 Open the atlas
               </a>
-              <a
-                href="/atlas?country=COD&tab=ai-trends&metric=population&region=global&projection=3d"
-                className="rounded-full border border-white/15 px-5 py-2.5 text-sm font-semibold text-slate-100 hover:border-cyan-300/50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cyan-300"
+            </header>
+            <div className="pointer-events-auto mx-auto flex w-full max-w-6xl flex-1 flex-col justify-center px-5 pb-16 pt-4">
+              <p className={`text-xs font-semibold uppercase tracking-[0.18em] ${light ? 'text-cyan-800' : 'text-cyan-300'}`}>
+                Africa-first public atlas
+              </p>
+              <h1 className={`mt-3 max-w-xl font-display text-4xl font-bold leading-tight sm:text-5xl ${light ? 'text-slate-950' : 'text-white'}`}>
+                A live map of countries, built from public data.
+              </h1>
+              <p className={`mt-4 max-w-xl text-base leading-relaxed ${light ? 'text-slate-800' : 'text-slate-200'}`}>
+                LEFATSHE.WORLD opens on Africa and reaches the rest of the world. Population, GDP,
+                labour, weather, hazards, and headlines come from public feeds. Briefings are
+                assembled from those sources, with the year and the link beside the number.
+              </p>
+              <div className="mt-6 flex flex-wrap items-center gap-3">
+                <a
+                  href={atlasHref(theme)}
+                  className="rounded-full bg-cyan-300 px-5 py-2.5 text-sm font-semibold text-slate-950 hover:bg-cyan-200 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cyan-200"
+                >
+                  Open the atlas
+                </a>
+                <a
+                  href={atlasHref(theme, 'country=COD&tab=ai-trends&metric=population&region=global&projection=3d')}
+                  className={`rounded-full border px-5 py-2.5 text-sm font-semibold focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cyan-300 ${
+                    light
+                      ? 'border-slate-900/20 bg-white/70 text-slate-900 hover:border-cyan-700/40'
+                      : 'border-white/20 bg-slate-950/40 text-slate-100 hover:border-cyan-300/50'
+                  }`}
+                >
+                  DR Congo, 3D
+                </a>
+              </div>
+              <div
+                role="radiogroup"
+                aria-label="Map appearance"
+                data-testid="landing-appearance"
+                className={`mt-6 inline-flex w-fit rounded-full border p-1 ${
+                  light ? 'border-slate-900/15 bg-white/75' : 'border-white/15 bg-slate-950/55'
+                }`}
+                onKeyDown={(event) => {
+                  if (event.key !== 'ArrowRight' && event.key !== 'ArrowLeft') return;
+                  event.preventDefault();
+                  const index = APPEARANCE.findIndex((item) => item.id === theme);
+                  const step = event.key === 'ArrowRight' ? 1 : -1;
+                  const next = APPEARANCE[(index + step + APPEARANCE.length) % APPEARANCE.length];
+                  setTheme(next.id);
+                }}
               >
-                DR Congo, 3D
-              </a>
-            </div>
-            <BuiltByCredit className="mt-5" />
-          </div>
-          <div className="flex justify-center" aria-hidden="true">
-            <div className="landing-globe relative h-64 w-64 sm:h-80 sm:w-80">
-              <div className="absolute inset-0 rounded-full bg-[radial-gradient(circle_at_32%_30%,#a5f3fc_0%,#0891b2_28%,#0f2744_58%,#070B14_78%)] shadow-[0_0_80px_rgba(34,211,238,0.22)]" />
-              <div className="landing-globe-lines absolute inset-3 rounded-full border border-cyan-100/20" />
-              <div className="absolute inset-0 rounded-full bg-[repeating-linear-gradient(90deg,transparent,transparent_18px,rgba(224,242,254,0.14)_19px),repeating-linear-gradient(0deg,transparent,transparent_18px,rgba(224,242,254,0.12)_19px)] opacity-70 [mask-image:radial-gradient(circle,black_60%,transparent_72%)]" />
+                {APPEARANCE.map((item) => {
+                  const selected = theme === item.id;
+                  const Icon = item.Icon;
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      role="radio"
+                      aria-checked={selected}
+                      data-testid={`landing-theme-${item.id}`}
+                      onClick={() => setTheme(item.id)}
+                      className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-semibold focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cyan-400 ${
+                        selected
+                          ? 'bg-cyan-300 text-slate-950'
+                          : light
+                            ? 'text-slate-800 hover:bg-slate-900/5'
+                            : 'text-slate-100 hover:bg-white/10'
+                      }`}
+                    >
+                      <Icon className="h-3.5 w-3.5" aria-hidden="true" />
+                      <span>{item.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+              <BuiltByCredit className="mt-5" onLight={light} />
             </div>
           </div>
         </section>
