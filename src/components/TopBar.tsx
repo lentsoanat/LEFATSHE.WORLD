@@ -46,6 +46,7 @@ import { parseUniversalSearchQuery } from '../utils/intelligenceUtils';
 import { popoverZoomVariants } from '../utils/motionPresets';
 import { CountryFlag } from './CountryFlag';
 import { BuiltByCredit } from './BuiltByCredit';
+import { FloatingOverlay, useFloatingBox } from './FloatingOverlay';
 
 interface TopBarProps {
   regionFocus: RegionFocus;
@@ -136,10 +137,10 @@ export function TopBar({
   const searchWrapRef = useRef<HTMLDivElement>(null);
   const regionMenuRef = useRef<HTMLDivElement>(null);
   const regionButtonRef = useRef<HTMLButtonElement>(null);
-  const [regionMenuBox, setRegionMenuBox] = useState({ top: 0, left: 0 });
   const displayMenuRef = useRef<HTMLDivElement>(null);
   const desktopSearchInputRef = useRef<HTMLInputElement>(null);
   const mobileSearchInputRef = useRef<HTMLInputElement>(null);
+  const mobileSearchPanelRef = useRef<HTMLDivElement>(null);
 
   const continentCounts = useMemo(() => {
     const counts: Record<ContinentId, number> = {
@@ -191,20 +192,31 @@ export function TopBar({
 
   useEffect(() => {
     const handleOutside = (e: MouseEvent) => {
-      if (searchWrapRef.current && !searchWrapRef.current.contains(e.target as Node)) {
+      const target = e.target;
+      const el = target instanceof Element ? target : null;
+      const inSearch =
+        Boolean(searchWrapRef.current?.contains(target as Node)) ||
+        Boolean(mobileSearchPanelRef.current?.contains(target as Node)) ||
+        Boolean(el?.closest('#atlas-search-results, [data-overlay-anchor="search"]'));
+      const inRegion =
+        Boolean(regionMenuRef.current?.contains(target as Node)) ||
+        Boolean(el?.closest('#atlas-region-menu'));
+      const inDisplay =
+        Boolean(displayMenuRef.current?.contains(target as Node)) ||
+        Boolean(el?.closest('[data-testid="display-settings-menu"]'));
+      if (!inSearch) {
         setDropdownOpen(false);
+        setMobileSearchOpen(false);
       }
-      if (regionMenuRef.current && !regionMenuRef.current.contains(e.target as Node)) {
-        setRegionMenuOpen(false);
-      }
-      if (displayMenuRef.current && !displayMenuRef.current.contains(e.target as Node)) {
-        setDisplayMenuOpen(false);
-      }
+      if (!inRegion) setRegionMenuOpen(false);
+      if (!inDisplay) setDisplayMenuOpen(false);
     };
     const handleEsc = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         setRegionMenuOpen(false);
         setDisplayMenuOpen(false);
+        setDropdownOpen(false);
+        setMobileSearchOpen(false);
       }
     };
     document.addEventListener('mousedown', handleOutside);
@@ -256,19 +268,16 @@ export function TopBar({
     setMobileSearchOpen(false);
   };
 
-  const placeRegionMenu = () => {
-    const rect = regionButtonRef.current?.getBoundingClientRect();
-    if (!rect) return;
-    const width = 290;
-    const left = Math.max(8, Math.min(rect.left, window.innerWidth - width - 8));
-    setRegionMenuBox({ top: rect.bottom + 8, left });
-  };
+  const regionBox = useFloatingBox(regionButtonRef, regionMenuOpen, 344);
+  const displayBox = useFloatingBox(displayMenuRef, displayMenuOpen, 312);
+  const searchBox = useFloatingBox(searchWrapRef, dropdownOpen, 448);
+  const mobileSearchBox = useFloatingBox(mobileSearchInputRef, mobileSearchOpen, 360);
 
   const formattedUpdated = lastUpdatedTs
     ? new Date(lastUpdatedTs).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
     : null;
 
-  const renderResultsList = () => (
+  const renderResultsList = (box: { top: number; left: number; width: number; maxHeight: number }) => (
     <motion.div
       variants={popoverZoomVariants}
       initial="hidden"
@@ -278,7 +287,9 @@ export function TopBar({
       role="listbox"
       aria-label="Universal intelligence search results"
       data-testid="search-results-listbox"
-      className="absolute left-0 right-0 top-[calc(100%+8px)] z-50 max-h-96 overflow-y-auto rounded-2xl liquid-glass modal-luminous-shell p-1.5 atlas-scroll"
+      data-floating-layer=""
+      style={{ top: box.top, left: box.left, width: box.width, maxHeight: box.maxHeight }}
+      className="fixed z-[80] overflow-y-auto rounded-2xl liquid-glass modal-luminous-shell p-1.5 atlas-scroll"
     >
       {quickJumpSuggestions.length > 0 && (
         <div className="mb-1.5 border-b border-slate-900/10 dark:border-white/10 pb-1.5">
@@ -430,10 +441,7 @@ export function TopBar({
               aria-expanded={regionMenuOpen}
               aria-controls="atlas-region-menu"
               title="Choose a continent or the global view"
-              onClick={() => {
-                placeRegionMenu();
-                setRegionMenuOpen((v) => !v);
-              }}
+              onClick={() => setRegionMenuOpen((v) => !v)}
               className={`glass-interactive flex items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-xs font-medium whitespace-nowrap ${
                 regionMenuOpen
                   ? 'border-cyan-500/45 bg-cyan-500/15 text-cyan-950 dark:text-cyan-50 glow-cyan'
@@ -456,6 +464,7 @@ export function TopBar({
 
             <AnimatePresence>
               {regionMenuOpen && (
+                <FloatingOverlay>
                 <motion.div
                   variants={popoverZoomVariants}
                   initial="hidden"
@@ -465,9 +474,11 @@ export function TopBar({
                   aria-label="Select region or continent focus"
                   id="atlas-region-menu"
                   data-testid="continent-selector-menu"
-                  style={{ top: regionMenuBox.top, left: regionMenuBox.left }}
-                  className="fixed z-[80] w-[290px] max-h-[min(380px,calc(100vh-5rem))] overflow-y-auto rounded-2xl liquid-glass modal-luminous-shell p-1.5 atlas-scroll"
+                  data-floating-layer=""
+                  style={{ top: regionBox.top, left: regionBox.left, width: regionBox.width, maxHeight: regionBox.maxHeight }}
+                  className="fixed z-[80] overflow-y-auto overscroll-contain rounded-2xl liquid-glass modal-luminous-shell p-1.5 atlas-scroll"
                 >
+                  <div className="grid grid-cols-2 gap-1 sm:grid-cols-1">
                   <button
                     type="button"
                     role="menuitemradio"
@@ -477,19 +488,19 @@ export function TopBar({
                       onChangeRegion('global');
                       setRegionMenuOpen(false);
                     }}
-                    className={`glass-interactive flex w-full items-center justify-between gap-2 rounded-xl px-2.5 py-2 text-left transition-colors ${
+                    className={`glass-interactive col-span-2 sm:col-span-1 flex w-full items-center justify-between gap-2 rounded-xl px-2 py-1.5 text-left transition-colors ${
                       regionFocus === 'global'
                         ? 'bg-cyan-600/16 dark:bg-cyan-500/22 text-slate-950 dark:text-white border border-cyan-600/35 dark:border-cyan-400/35'
                         : 'text-slate-800 dark:text-slate-200 hover:bg-slate-900/[0.06] dark:hover:bg-white/[0.07] border border-transparent'
                     }`}
                   >
-                    <div className="flex items-center gap-2 min-w-0">
-                      <Globe2 className="h-4 w-4 text-cyan-600 dark:text-cyan-400 shrink-0" aria-hidden="true" />
+                    <div className="flex items-center gap-1.5 min-w-0">
+                      <Globe2 className="h-3.5 w-3.5 text-cyan-600 dark:text-cyan-400 shrink-0" aria-hidden="true" />
                       <div className="min-w-0">
-                        <div className="text-xs font-semibold text-slate-950 dark:text-white">
+                        <div className="text-xs font-semibold leading-tight text-slate-950 dark:text-white">
                           Global View
                         </div>
-                        <div className="text-[10.5px] text-slate-600 dark:text-slate-400">
+                        <div className="hidden text-[10.5px] text-slate-600 dark:text-slate-400 sm:block">
                           All countries &amp; global corridors
                         </div>
                       </div>
@@ -499,12 +510,6 @@ export function TopBar({
                     )}
                   </button>
 
-                  <div className="my-1.5 border-t border-slate-900/10 dark:border-white/10" />
-                  <div className="px-2.5 pb-1 text-[10px] font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
-                    Continents
-                  </div>
-
-                  <div className="space-y-0.5">
                     {CONTINENT_CATALOG.map((continent) => {
                       const isActive = regionFocus === continent.id;
                       const count = continentCounts[continent.id];
@@ -519,30 +524,31 @@ export function TopBar({
                             onChangeRegion(continent.id);
                             setRegionMenuOpen(false);
                           }}
-                          className={`glass-interactive flex w-full items-start justify-between gap-2 rounded-xl px-2.5 py-2 text-left transition-colors ${
+                          className={`glass-interactive flex w-full items-center justify-between gap-1.5 rounded-xl px-2 py-1.5 text-left transition-colors sm:items-start sm:px-2.5 sm:py-2 ${
                             isActive
                               ? 'bg-cyan-600/16 dark:bg-cyan-500/22 text-slate-950 dark:text-white border border-cyan-600/35 dark:border-cyan-400/35'
                               : 'text-slate-800 dark:text-slate-200 hover:bg-slate-900/[0.06] dark:hover:bg-white/[0.07] border border-transparent'
                           }`}
                         >
                           <div className="min-w-0 flex-1">
-                            <div className="flex items-center gap-1.5">
-                              <span className="text-xs font-semibold text-slate-950 dark:text-white">
-                                {continent.label}
+                            <div className="flex items-center gap-1">
+                              <span className="truncate text-xs font-semibold leading-tight text-slate-950 dark:text-white">
+                                <span className="sm:hidden">{continent.shortLabel}</span>
+                                <span className="hidden sm:inline">{continent.label}</span>
                               </span>
                               {count > 0 && (
                                 <span className="font-mono text-[10px] text-slate-500 dark:text-slate-400 tabular-nums">
-                                  ({count})
+                                  {count}
                                 </span>
                               )}
                             </div>
-                            <p className="mt-0.5 text-[10.5px] leading-snug text-slate-600 dark:text-slate-400">
+                            <p className="mt-0.5 hidden text-[10.5px] leading-snug text-slate-600 dark:text-slate-400 sm:block">
                               {continent.tagline}
                             </p>
                           </div>
                           {isActive && (
                             <Check
-                              className="mt-0.5 h-3.5 w-3.5 shrink-0 text-cyan-700 dark:text-cyan-300"
+                              className="h-3.5 w-3.5 shrink-0 text-cyan-700 dark:text-cyan-300"
                               aria-hidden="true"
                             />
                           )}
@@ -551,13 +557,14 @@ export function TopBar({
                     })}
                   </div>
                 </motion.div>
+                </FloatingOverlay>
               )}
             </AnimatePresence>
           </div>
         </div>
 
         {/* Center: Universal Search */}
-        <div ref={searchWrapRef} className="relative hidden md:block flex-1 min-w-0 max-w-md">
+        <div ref={searchWrapRef} data-overlay-anchor="search" className="relative hidden md:block flex-1 min-w-0 max-w-md">
           <label htmlFor="atlas-country-search" className="sr-only">
             Search country by name, capital, or sector
           </label>
@@ -622,7 +629,11 @@ export function TopBar({
               /
             </kbd>
           )}
-          <AnimatePresence>{dropdownOpen && renderResultsList()}</AnimatePresence>
+          <AnimatePresence>
+            {dropdownOpen && (
+              <FloatingOverlay>{renderResultsList(searchBox)}</FloatingOverlay>
+            )}
+          </AnimatePresence>
         </div>
 
         {/* Right: Clean 3-Action Bar (Compare · Hide UI · Display) */}
@@ -630,6 +641,8 @@ export function TopBar({
           <button
             type="button"
             onClick={() => setMobileSearchOpen((v) => !v)}
+            data-testid="mobile-search-toggle"
+            data-overlay-anchor="search"
             aria-label="Toggle country search"
             aria-expanded={mobileSearchOpen}
             className="glass-interactive flex md:hidden h-8 w-8 items-center justify-center rounded-xl border border-slate-900/10 dark:border-white/10 bg-white/60 dark:bg-white/[0.05] text-slate-700 dark:text-slate-300 shrink-0"
@@ -714,6 +727,7 @@ export function TopBar({
 
             <AnimatePresence>
               {displayMenuOpen && (
+                <FloatingOverlay>
                 <motion.div
                   variants={popoverZoomVariants}
                   initial="hidden"
@@ -722,7 +736,9 @@ export function TopBar({
                   role="menu"
                   aria-label="Display and workspace settings"
                   data-testid="display-settings-menu"
-                  className="absolute right-0 top-[calc(100%+8px)] z-50 w-[min(312px,calc(100vw-1.5rem))] overflow-hidden rounded-2xl liquid-glass modal-luminous-shell p-3.5"
+                  data-floating-layer=""
+                  style={{ top: displayBox.top, left: displayBox.left, width: displayBox.width, maxHeight: displayBox.maxHeight }}
+                  className="fixed z-[80] overflow-y-auto rounded-2xl liquid-glass modal-luminous-shell p-3.5 atlas-scroll"
                 >
                   {/* Appearance Theme Segmented Switch */}
                   <div>
@@ -868,6 +884,7 @@ export function TopBar({
                         role="switch"
                         aria-checked={weatherPanelOpen}
                         data-testid="view-toggle-weatherPanel"
+                        data-overlay-anchor="weather"
                         onClick={onToggleWeatherPanel}
                         className="flex w-full items-center justify-between rounded-xl px-2.5 py-1.5 text-xs text-slate-700 dark:text-slate-200 hover:bg-slate-900/[0.06] dark:hover:bg-white/[0.06] transition-colors"
                       >
@@ -920,6 +937,7 @@ export function TopBar({
                     </button>
                   </div>
                 </motion.div>
+                </FloatingOverlay>
               )}
             </AnimatePresence>
           </div>
@@ -930,6 +948,8 @@ export function TopBar({
       <AnimatePresence>
         {mobileSearchOpen && (
           <motion.div
+            ref={mobileSearchPanelRef}
+            data-overlay-anchor="search"
             variants={popoverZoomVariants}
             initial="hidden"
             animate="visible"
@@ -973,7 +993,7 @@ export function TopBar({
                 <X className="h-3.5 w-3.5" />
               </button>
             </div>
-            {renderResultsList()}
+            <FloatingOverlay>{renderResultsList(mobileSearchBox)}</FloatingOverlay>
           </motion.div>
         )}
       </AnimatePresence>

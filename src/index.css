@@ -414,7 +414,11 @@
   }
 }
 
-/* Custom subtle scrollbars for drawer and lists */
+/* Custom subtle scrollbars for drawer and lists. scrollbar-width keeps a visible thumb when a menu is taller than the viewport. */
+.atlas-scroll {
+  scrollbar-width: thin;
+  scrollbar-color: var(--scroll-thumb) transparent;
+}
 .atlas-scroll::-webkit-scrollbar {
   width: 6px;
   height: 6px;
