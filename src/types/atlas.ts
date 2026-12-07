@@ -41,6 +41,7 @@ export type TimeHorizon = '24h' | '7d' | '30d' | '1y' | '5y';
 
 export type DrawerTab =
   | 'overview'
+  | 'radio'
   | 'ai-trends'
   | 'sectors'
   | 'simulator'
@@ -505,7 +506,7 @@ export interface CountryHumanInterestData {
 
 export interface UniversalSearchSuggestion {
   id: string;
-  kind: 'country' | 'sector' | 'ai' | 'trends' | 'human-interest' | 'simulator' | 'industry-explorer';
+  kind: 'country' | 'sector' | 'ai' | 'trends' | 'human-interest' | 'simulator' | 'industry-explorer' | 'radio';
   title: string;
   subtitle: string;
   country: CountryMetadata;
@@ -515,7 +516,7 @@ export interface UniversalSearchSuggestion {
   badgeText?: string;
 }
 
-export type SharePanel = 'compare' | 'sources' | 'weather' | 'tv' | 'industries';
+export type SharePanel = 'compare' | 'sources' | 'weather' | 'tv' | 'industries' | 'radio';
 
 export interface DeepLinkState {
   country?: string | null;
@@ -875,6 +876,45 @@ export interface IndustrySnapshotsPayload {
   failedCodes: WorldBankIndicatorCode[];
   fetchedAt: string;
 }
+
+export interface RadioStation {
+  id: string;
+  rank: number;
+  name: string;
+  streamUrl: string;
+  homepageUrl: string | null;
+  faviconUrl: string | null;
+  countryCode: string;
+  countryName: string;
+  state: string | null;
+  language: string | null;
+  codec: string;
+  bitrateKbps: number | null;
+  tags: string[];
+  votes: number;
+  clickCount: number;
+  isHttps: boolean;
+  needsProxy: boolean;
+}
+
+export interface CountryRadioPayload {
+  iso2: string;
+  iso3: string;
+  countryName: string;
+  stations: RadioStation[];
+  source: 'radio-browser' | 'curated-fallback';
+  fetchedAt: string;
+}
+
+export type RadioPlaybackStatus =
+  | 'idle'
+  | 'loading'
+  | 'connecting'
+  | 'buffering'
+  | 'playing'
+  | 'paused'
+  | 'error';
+
 
 
 

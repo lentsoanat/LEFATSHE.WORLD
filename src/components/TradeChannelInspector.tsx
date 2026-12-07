@@ -26,11 +26,17 @@ import {
   summarizeActiveCorridors,
 } from '../utils/corridorAnalytics';
 import { floatingPanelVariants } from '../utils/motionPresets';
+import { MobileBottomSheet } from './MobileBottomSheet';
 
 interface TradeChannelInspectorProps {
   particleLayers: MapParticleLayers;
   selectedCorridorId: string | null;
   hiddenByDrawer: boolean;
+  isMobile?: boolean;
+  mobileSheetOpen?: boolean;
+  liveFeedVisible?: boolean;
+  onOpenMobileSheet?: () => void;
+  onCloseMobileSheet?: () => void;
   onSelectCorridor: (corridorId: string | null) => void;
   onWatchCorridorNews?: (corridor: FlowCorridor) => void;
   onDisableAllFlows: () => void;
@@ -89,6 +95,11 @@ export function TradeChannelInspector({
   particleLayers,
   selectedCorridorId,
   hiddenByDrawer,
+  isMobile = false,
+  mobileSheetOpen = false,
+  liveFeedVisible = false,
+  onOpenMobileSheet,
+  onCloseMobileSheet,
   onSelectCorridor,
   onWatchCorridorNews,
   onDisableAllFlows,
@@ -132,90 +143,11 @@ export function TradeChannelInspector({
     (k) => summary.byModality[k].count > 0
   );
 
-  return (
-    <AnimatePresence>
-      {isVisible && (
-        <motion.aside
-          key="trade-inspector-shell"
-          variants={floatingPanelVariants}
-          initial="hidden"
-          animate="visible"
-          exit="exit"
-          aria-label="Global trade and travel channel commodity inspector"
-          data-testid="trade-channel-inspector"
-          className="pointer-events-none fixed right-16 bottom-24 z-20 flex flex-col items-end sm:right-20 sm:bottom-24"
-        >
-          <AnimatePresence initial={false} mode="popLayout">
-            {collapsed ? (
-              <motion.button
-                key="trade-collapsed"
-                variants={floatingPanelVariants}
-                initial="hidden"
-                animate="visible"
-                exit="exit"
-                type="button"
-                onClick={() => setCollapsed(false)}
-                data-testid="expand-channel-inspector-btn"
-                className="pointer-events-auto glass-interactive flex items-center gap-2 rounded-xl liquid-glass px-3.5 py-2 text-xs font-medium text-slate-900 dark:text-slate-100"
-              >
-                <Package className="h-3.5 w-3.5 text-amber-500" aria-hidden="true" />
-                <span>
-                  {summary.totalChannels} Trade Channels ·{' '}
-                  <strong className="font-mono tabular-nums">
-                    {formatTradeBillions(summary.totalAnnualTradeBillions)}
-                  </strong>
-                </span>
-                <ChevronUp className="h-3.5 w-3.5 text-slate-500" aria-hidden="true" />
-              </motion.button>
-            ) : (
-              <motion.div
-                key="trade-expanded"
-                variants={floatingPanelVariants}
-                initial="hidden"
-                animate="visible"
-                exit="exit"
-                className="pointer-events-auto w-[340px] max-w-[calc(100vw-5rem)] max-h-[calc(100vh-18rem)] flex flex-col overflow-hidden rounded-2xl liquid-glass modal-luminous-shell"
-              >
-          {/* Header */}
-          <div className="shrink-0 flex items-center justify-between gap-2 border-b border-slate-900/10 dark:border-white/10 px-3.5 py-2.5">
-            <div className="min-w-0">
-              <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-950 dark:text-white">
-                <Layers className="h-3.5 w-3.5 text-amber-500 shrink-0" aria-hidden="true" />
-                <span className="truncate">Trade Channel &amp; Commodity Atlas</span>
-              </div>
-              <div className="mt-0.5 flex items-center gap-1.5 text-[11px] text-slate-600 dark:text-slate-400">
-                <span className="font-mono font-semibold text-cyan-800 dark:text-cyan-300 tabular-nums">
-                  {formatTradeBillions(summary.totalAnnualTradeBillions)}
-                </span>
-                <span>·</span>
-                <span>{summary.totalChannels} active corridors</span>
-              </div>
-            </div>
-            <div className="flex items-center gap-1 shrink-0">
-              <button
-                type="button"
-                onClick={() => setCollapsed(true)}
-                aria-label="Minimize trade channel inspector"
-                title="Minimize"
-                className="flex h-7 w-7 items-center justify-center rounded-lg text-slate-500 dark:text-slate-400 hover:bg-slate-900/10 dark:hover:bg-white/10 hover:text-slate-950 dark:hover:text-white transition-colors"
-              >
-                <ChevronDown className="h-3.5 w-3.5" />
-              </button>
-              <button
-                type="button"
-                onClick={onDisableAllFlows}
-                aria-label="Turn off all trade flow overlays"
-                title="Turn off all flow layers"
-                className="flex h-7 w-7 items-center justify-center rounded-lg text-slate-500 dark:text-slate-400 hover:bg-slate-900/10 dark:hover:bg-white/10 hover:text-slate-950 dark:hover:text-white transition-colors"
-              >
-                <X className="h-3.5 w-3.5" />
-              </button>
-            </div>
-          </div>
-
-          {/* Modality Filter Row (when 2+ modalities are active) */}
-          {activeModalities.length > 1 && (
-            <div className="shrink-0 flex items-center gap-1 overflow-x-auto border-b border-slate-900/10 dark:border-white/10 px-3 py-1.5 atlas-scroll">
+  const inspectorInner = (
+    <>
+      {/* Modality Filter Row (when 2+ modalities are active) */}
+      {activeModalities.length > 1 && (
+        <div className="shrink-0 flex items-center gap-1 overflow-x-auto border-b border-slate-900/10 dark:border-white/10 px-3 py-1.5 atlas-scroll">
               <button
                 type="button"
                 aria-pressed={filterKind === 'all'}
@@ -412,6 +344,150 @@ export function TradeChannelInspector({
               </div>
             )}
           </div>
+    </>
+  );
+
+  if (isMobile) {
+    return (
+      <>
+        <AnimatePresence>
+          {isVisible && !mobileSheetOpen && onOpenMobileSheet && (
+            <motion.button
+              key="mobile-trade-trigger"
+              variants={floatingPanelVariants}
+              initial="hidden"
+              animate="visible"
+              exit="exit"
+              type="button"
+              onClick={onOpenMobileSheet}
+              data-testid="expand-channel-inspector-btn"
+              className={`fixed left-3 z-20 glass-interactive flex min-h-[40px] items-center gap-2 rounded-2xl liquid-glass px-3.5 py-2 text-xs font-semibold text-slate-900 dark:text-slate-100 transition-[bottom] duration-200 ${
+                liveFeedVisible
+                  ? 'bottom-[calc(7.1rem+env(safe-area-inset-bottom,0px))]'
+                  : 'bottom-[calc(4.75rem+env(safe-area-inset-bottom,0px))]'
+              }`}
+            >
+              <Package className="h-4 w-4 text-amber-500 shrink-0" aria-hidden="true" />
+              <span>
+                {summary.totalChannels} Trade Channels ·{' '}
+                <strong className="font-mono tabular-nums">
+                  {formatTradeBillions(summary.totalAnnualTradeBillions)}
+                </strong>
+              </span>
+            </motion.button>
+          )}
+        </AnimatePresence>
+
+        <MobileBottomSheet
+          open={isVisible && mobileSheetOpen}
+          title="Trade Channel Atlas"
+          subtitle={`${formatTradeBillions(summary.totalAnnualTradeBillions)} · ${summary.totalChannels} active corridors`}
+          icon={<Layers className="h-5 w-5 text-amber-500" aria-hidden="true" />}
+          testId="trade-channel-inspector"
+          closeLabel="Close trade channel inspector"
+          headerActions={
+            <button
+              type="button"
+              onClick={() => {
+                onDisableAllFlows();
+                onCloseMobileSheet?.();
+              }}
+              aria-label="Turn off all trade flow overlays"
+              className="flex h-10 items-center rounded-xl border border-slate-900/10 dark:border-white/12 px-2.5 text-xs font-semibold text-slate-600 dark:text-slate-300"
+            >
+              Clear
+            </button>
+          }
+          onClose={() => onCloseMobileSheet?.()}
+        >
+          <div className="-mx-4 -my-3.5 flex flex-col">{inspectorInner}</div>
+        </MobileBottomSheet>
+      </>
+    );
+  }
+
+  return (
+    <AnimatePresence>
+      {isVisible && (
+        <motion.aside
+          key="trade-inspector-shell"
+          variants={floatingPanelVariants}
+          initial="hidden"
+          animate="visible"
+          exit="exit"
+          aria-label="Global trade and travel channel commodity inspector"
+          data-testid="trade-channel-inspector"
+          className="pointer-events-none fixed right-[4.75rem] bottom-24 z-30 flex flex-col items-end"
+        >
+          <AnimatePresence initial={false} mode="popLayout">
+            {collapsed ? (
+              <motion.button
+                key="trade-collapsed"
+                variants={floatingPanelVariants}
+                initial="hidden"
+                animate="visible"
+                exit="exit"
+                type="button"
+                onClick={() => setCollapsed(false)}
+                data-testid="expand-channel-inspector-btn"
+                className="pointer-events-auto glass-interactive flex items-center gap-2 rounded-xl liquid-glass px-3.5 py-2 text-xs font-medium text-slate-900 dark:text-slate-100"
+              >
+                <Package className="h-3.5 w-3.5 text-amber-500" aria-hidden="true" />
+                <span>
+                  {summary.totalChannels} Trade Channels ·{' '}
+                  <strong className="font-mono tabular-nums">
+                    {formatTradeBillions(summary.totalAnnualTradeBillions)}
+                  </strong>
+                </span>
+                <ChevronUp className="h-3.5 w-3.5 text-slate-500" aria-hidden="true" />
+              </motion.button>
+            ) : (
+              <motion.div
+                key="trade-expanded"
+                variants={floatingPanelVariants}
+                initial="hidden"
+                animate="visible"
+                exit="exit"
+                className="pointer-events-auto w-[340px] max-w-[calc(100vw-6rem)] max-h-[calc(100vh-18rem)] flex flex-col overflow-hidden rounded-2xl liquid-glass modal-luminous-shell"
+              >
+                {/* Header */}
+                <div className="shrink-0 flex items-center justify-between gap-2 border-b border-slate-900/10 dark:border-white/10 px-3.5 py-2.5">
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-950 dark:text-white">
+                      <Layers className="h-3.5 w-3.5 text-amber-500 shrink-0" aria-hidden="true" />
+                      <span className="truncate">Trade Channel &amp; Commodity Atlas</span>
+                    </div>
+                    <div className="mt-0.5 flex items-center gap-1.5 text-[11px] text-slate-600 dark:text-slate-400">
+                      <span className="font-mono font-semibold text-cyan-800 dark:text-cyan-300 tabular-nums">
+                        {formatTradeBillions(summary.totalAnnualTradeBillions)}
+                      </span>
+                      <span>·</span>
+                      <span>{summary.totalChannels} active corridors</span>
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-1 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => setCollapsed(true)}
+                      aria-label="Minimize trade channel inspector"
+                      title="Minimize"
+                      className="flex h-7 w-7 items-center justify-center rounded-lg text-slate-500 dark:text-slate-400 hover:bg-slate-900/10 dark:hover:bg-white/10 hover:text-slate-950 dark:hover:text-white transition-colors"
+                    >
+                      <ChevronDown className="h-3.5 w-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={onDisableAllFlows}
+                      aria-label="Turn off all trade flow overlays"
+                      title="Turn off all flow layers"
+                      className="flex h-7 w-7 items-center justify-center rounded-lg text-slate-500 dark:text-slate-400 hover:bg-slate-900/10 dark:hover:bg-white/10 hover:text-slate-950 dark:hover:text-white transition-colors"
+                    >
+                      <X className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                </div>
+
+                {inspectorInner}
               </motion.div>
             )}
           </AnimatePresence>

@@ -87,6 +87,7 @@ import {
   featureCountryCcn3,
   isPrimaryAtlasFeature,
 } from '../utils/atlasFeatureIds';
+import { detectWebGLCapability } from '../utils/webglSupport';
 
 const ThreeEarthCanvas = lazy(() =>
   import('./ThreeEarthCanvas').then((module) => ({ default: module.ThreeEarthCanvas }))
@@ -251,7 +252,9 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
   // 3D orthographic rotation [lambda, phi, gamma] and zoom multiplier
   const [rotation3d, setRotation3d] = useState<[number, number, number]>([-19, -2, 0]);
   const [zoom3d, setZoom3d] = useState(1);
-  const [webglFallback, setWebglFallback] = useState(false);
+  const [webglFallback, setWebglFallback] = useState<boolean>(
+    () => !detectWebGLCapability().supported
+  );
 
   const [hovered, setHovered] = useState<HoverState | null>(null);
   const hoveredRef = useRef<HoverState | null>(null);
@@ -1933,6 +1936,7 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
       data-metric={activeMetric}
       data-subregion={subregion}
       data-visual-theme={visualTheme}
+      data-webgl-fallback={webglFallback ? 'on' : 'off'}
       data-cinematic-flyover={cinematicFlyover ? 'on' : 'off'}
       data-orbit-target={orbitAnchor.label}
       data-camera-pose={
@@ -1948,8 +1952,8 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
         className="pointer-events-none absolute inset-0 ocean-ambient-glow"
       />
 
-      {/* Orbital starfield backdrop in 2D Photorealism Mode (3D uses WebGL starfield) */}
-      {isPhotoreal && projectionMode === '2d' && (
+      {/* Orbital starfield backdrop in Photorealism Mode whenever WebGL starfield is inactive */}
+      {isPhotoreal && !useThreeGlobe && (
         <svg
           aria-hidden="true"
           className="pointer-events-none absolute inset-0 z-[1] h-full w-full"

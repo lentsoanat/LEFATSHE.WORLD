@@ -8,6 +8,7 @@ import {
   Factory,
   GitCompareArrows,
   Globe2,
+  HardDriveDownload,
   Info,
   Link2,
   MapPin,
@@ -18,6 +19,7 @@ import {
   SlidersHorizontal,
   Sparkles,
   Sun,
+  WifiOff,
   X,
 } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
@@ -44,11 +46,17 @@ import {
   matchesRegionFocus,
 } from '../utils/atlasMath';
 import { parseUniversalSearchQuery } from '../utils/intelligenceUtils';
+import type { TopBarPopoverId } from '../utils/atlasPanels';
 import { popoverZoomVariants } from '../utils/motionPresets';
 import { CountryFlag } from './CountryFlag';
 import { BuiltByCredit } from './BuiltByCredit';
 import { FloatingOverlay, useFloatingBox } from './FloatingOverlay';
+import { PWAInstallButton } from './PWAInstallButton';
 import { navigateClientRoute } from '../utils/atlasRoute';
+import {
+  summarizeOfflineReadiness,
+  type OfflineAtlasCacheStatus,
+} from '../utils/offlineAtlasCache';
 
 interface TopBarProps {
   regionFocus: RegionFocus;
@@ -59,11 +67,14 @@ interface TopBarProps {
   weatherPanelOpen: boolean;
   focusMode: boolean;
   legendVisible: boolean;
+  activePopover: TopBarPopoverId;
   countries: CountryMetadata[];
   overviewByIso3: Record<string, CountryOverviewMetrics>;
   compareCount: number;
   lastUpdatedTs: number | null;
   isRefreshing: boolean;
+  onTogglePopover: (popover: Exclude<TopBarPopoverId, 'none'>) => void;
+  onClosePopovers: () => void;
   onChangeRegion: (region: RegionFocus) => void;
   onChangeVisualTheme: (theme: VisualTheme) => void;
   onToggleReducedTransparency: () => void;
@@ -81,6 +92,10 @@ interface TopBarProps {
   onOpenSources: () => void;
   onCopyShareLink: () => Promise<boolean>;
   freshnessLabel: string;
+  isOnline: boolean;
+  offlineCacheStatus: OfflineAtlasCacheStatus;
+  isWarmingOfflineCache: boolean;
+  onWarmOfflineCache: () => void;
 }
 
 const THEME_OPTIONS: Array<{
@@ -108,11 +123,14 @@ export function TopBar({
   weatherPanelOpen,
   focusMode,
   legendVisible,
+  activePopover,
   countries,
   overviewByIso3,
   compareCount,
   lastUpdatedTs,
   isRefreshing,
+  onTogglePopover,
+  onClosePopovers,
   onChangeRegion,
   onChangeVisualTheme,
   onToggleReducedTransparency,
@@ -130,15 +148,19 @@ export function TopBar({
   onOpenSources,
   onCopyShareLink,
   freshnessLabel,
+  isOnline,
+  offlineCacheStatus,
+  isWarmingOfflineCache,
+  onWarmOfflineCache,
 }: TopBarProps) {
   const [query, setQuery] = useState('');
-  const [dropdownOpen, setDropdownOpen] = useState(false);
   const [activeIndex, setActiveIndex] = useState(0);
-  const [mobileSearchOpen, setMobileSearchOpen] = useState(false);
-  const [regionMenuOpen, setRegionMenuOpen] = useState(false);
-  const [displayMenuOpen, setDisplayMenuOpen] = useState(false);
   const [linkCopied, setLinkCopied] = useState(false);
   const listboxId = 'atlas-search-results';
+
+  const regionMenuOpen = activePopover === 'region';
+  const displayMenuOpen = activePopover === 'display';
+  const searchOpen = activePopover === 'search';
 
   const searchWrapRef = useRef<HTMLDivElement>(null);
   const regionMenuRef = useRef<HTMLDivElement>(null);
@@ -197,6 +219,7 @@ export function TopBar({
   }, [query, regionFocus, subregion]);
 
   useEffect(() => {
+    if (activePopover === 'none') return;
     const handleOutside = (e: MouseEvent) => {
       const target = e.target;
       const el = target instanceof Element ? target : null;
@@ -210,19 +233,18 @@ export function TopBar({
       const inDisplay =
         Boolean(displayMenuRef.current?.contains(target as Node)) ||
         Boolean(el?.closest('[data-testid="display-settings-menu"]'));
-      if (!inSearch) {
-        setDropdownOpen(false);
-        setMobileSearchOpen(false);
+
+      if (
+        (activePopover === 'search' && !inSearch) ||
+        (activePopover === 'region' && !inRegion) ||
+        (activePopover === 'display' && !inDisplay)
+      ) {
+        onClosePopovers();
       }
-      if (!inRegion) setRegionMenuOpen(false);
-      if (!inDisplay) setDisplayMenuOpen(false);
     };
     const handleEsc = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
-        setRegionMenuOpen(false);
-        setDisplayMenuOpen(false);
-        setDropdownOpen(false);
-        setMobileSearchOpen(false);
+        onClosePopovers();
       }
     };
     document.addEventListener('mousedown', handleOutside);
@@ -231,7 +253,7 @@ export function TopBar({
       document.removeEventListener('mousedown', handleOutside);
       window.removeEventListener('keydown', handleEsc);
     };
-  }, []);
+  }, [activePopover, onClosePopovers]);
 
   // Global "/" shortcut to focus search instantly
   useEffect(() => {
@@ -243,41 +265,39 @@ export function TopBar({
         return;
       }
       e.preventDefault();
-      if (window.innerWidth < 768) {
-        setMobileSearchOpen(true);
-      } else {
+      if (activePopover !== 'search') {
+        onTogglePopover('search');
+      }
+      if (window.innerWidth >= 768) {
         desktopSearchInputRef.current?.focus();
-        setDropdownOpen(true);
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, []);
+  }, [activePopover, onTogglePopover]);
 
   useEffect(() => {
-    if (mobileSearchOpen) {
+    if (searchOpen && typeof window !== 'undefined' && window.innerWidth < 768) {
       mobileSearchInputRef.current?.focus();
     }
-  }, [mobileSearchOpen]);
+  }, [searchOpen]);
 
   const handleSelect = (country: CountryMetadata) => {
     onSelectCountry(country);
     setQuery('');
-    setDropdownOpen(false);
-    setMobileSearchOpen(false);
+    onClosePopovers();
   };
 
   const handleSelectQuickJump = (suggestion: UniversalSearchSuggestion) => {
     onSelectSuggestion(suggestion);
     setQuery('');
-    setDropdownOpen(false);
-    setMobileSearchOpen(false);
+    onClosePopovers();
   };
 
   const regionBox = useFloatingBox(regionButtonRef, regionMenuOpen, 344);
-  const displayBox = useFloatingBox(displayMenuRef, displayMenuOpen, 312);
-  const searchBox = useFloatingBox(searchWrapRef, dropdownOpen, 448);
-  const mobileSearchBox = useFloatingBox(mobileSearchInputRef, mobileSearchOpen, 360);
+  const displayBox = useFloatingBox(displayMenuRef, displayMenuOpen, 316);
+  const searchBox = useFloatingBox(searchWrapRef, searchOpen, 448);
+  const mobileSearchBox = useFloatingBox(mobileSearchInputRef, searchOpen, 368);
 
   const formattedUpdated = lastUpdatedTs
     ? new Date(lastUpdatedTs).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
@@ -301,7 +321,7 @@ export function TopBar({
         <div className="mb-1.5 border-b border-slate-900/10 dark:border-white/10 pb-1.5">
           <div className="flex items-center gap-1.5 px-2.5 pt-1 pb-1 text-[10px] font-semibold uppercase tracking-wide text-cyan-700 dark:text-cyan-300">
             <Sparkles className="h-3 w-3" aria-hidden="true" />
-            <span>Direct Intelligence Jump</span>
+            <span>Direct Jump</span>
           </div>
           {quickJumpSuggestions.map((s, idx) => (
             <button
@@ -312,7 +332,7 @@ export function TopBar({
               aria-selected={idx === activeIndex}
               data-testid={`quick-jump-${idx}`}
               onClick={() => handleSelectQuickJump(s)}
-              className={`glass-interactive flex w-full items-center justify-between gap-2.5 rounded-xl px-2.5 py-2 text-left ${
+              className={`glass-interactive flex min-h-[42px] w-full items-center justify-between gap-2.5 rounded-xl px-2.5 py-2 text-left ${
                 idx === activeIndex
                   ? 'bg-cyan-600/15 dark:bg-cyan-500/20 text-slate-950 dark:text-white'
                   : 'text-slate-800 dark:text-slate-200 hover:bg-slate-900/[0.06] dark:hover:bg-white/[0.06]'
@@ -351,7 +371,7 @@ export function TopBar({
       )}
       {results.length === 0 && quickJumpSuggestions.length === 0 ? (
         <div className="px-3 py-4 text-center text-xs text-slate-500 dark:text-slate-400">
-          No matching countries or sectors. Try &ldquo;South Africa Healthcare&rdquo; or &ldquo;Kenya AI&rdquo;.
+          No matching countries or sectors. Try &ldquo;Japan Tech&rdquo; or &ldquo;Kenya AI&rdquo;.
         </div>
       ) : (
         results.map((c, idx) => {
@@ -365,7 +385,7 @@ export function TopBar({
               role="option"
               aria-selected={itemIdx === activeIndex}
               onClick={() => handleSelect(c)}
-              className={`glass-interactive flex w-full items-center justify-between gap-2.5 rounded-xl px-2.5 py-2 text-left ${
+              className={`glass-interactive flex min-h-[42px] w-full items-center justify-between gap-2.5 rounded-xl px-2.5 py-2 text-left ${
                 itemIdx === activeIndex
                   ? 'bg-cyan-600/15 dark:bg-cyan-500/18 text-slate-950 dark:text-white'
                   : 'text-slate-800 dark:text-slate-200 hover:bg-slate-900/[0.06] dark:hover:bg-white/[0.06]'
@@ -406,15 +426,36 @@ export function TopBar({
     </motion.div>
   );
 
+  const handleSearchKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (e.key === 'Escape') {
+      onClosePopovers();
+      e.currentTarget.blur();
+    } else if (e.key === 'ArrowDown') {
+      e.preventDefault();
+      setActiveIndex((i) => Math.min(Math.max(0, totalDropdownItems - 1), i + 1));
+    } else if (e.key === 'ArrowUp') {
+      e.preventDefault();
+      setActiveIndex((i) => Math.max(0, i - 1));
+    } else if (e.key === 'Enter') {
+      e.preventDefault();
+      if (activeIndex < quickJumpSuggestions.length) {
+        handleSelectQuickJump(quickJumpSuggestions[activeIndex]);
+      } else {
+        const c = results[activeIndex - quickJumpSuggestions.length];
+        if (c) handleSelect(c);
+      }
+    }
+  };
+
   return (
     <motion.header
       initial={{ opacity: 0, y: -14 }}
       animate={{ opacity: 1, y: 0 }}
       exit={{ opacity: 0, y: -18 }}
       transition={{ type: 'spring', stiffness: 420, damping: 34 }}
-      className="pointer-events-none fixed inset-x-0 top-0 z-30 px-3 pt-[max(0.75rem,env(safe-area-inset-top))] sm:px-5 sm:pt-3.5"
+      className="pointer-events-none fixed inset-x-0 top-0 z-30 px-3 pt-[max(0.65rem,env(safe-area-inset-top))] sm:px-5 sm:pt-3.5"
     >
-      <div className="pointer-events-auto relative mx-auto flex h-12 max-w-[1440px] items-center justify-between gap-1.5 overflow-visible rounded-2xl liquid-glass px-2 sm:gap-2.5 sm:px-4">
+      <div className="pointer-events-auto relative mx-auto flex h-12 max-w-[1440px] items-center justify-between gap-2 overflow-visible rounded-2xl liquid-glass px-2.5 sm:gap-3 sm:px-4">
         {/* Left: Brand Wordmark + Unified Region Switcher */}
         <div className="flex items-center gap-2 sm:gap-2.5 shrink-0">
           <a
@@ -424,16 +465,16 @@ export function TopBar({
               e.preventDefault();
               navigateClientRoute('/');
             }}
-            className="flex items-center gap-2 shrink-0 rounded-xl focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cyan-400"
+            className="flex min-h-[36px] items-center gap-2 shrink-0 rounded-xl focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cyan-400"
             aria-label="LEFATSHE.WORLD home"
             title="LEFATSHE.WORLD — Back to overview"
           >
-            <span className="relative flex h-7 w-7 items-center justify-center rounded-xl bg-cyan-500/12 border border-cyan-500/25">
+            <span className="relative flex h-8 w-8 sm:h-7 sm:w-7 items-center justify-center rounded-xl bg-cyan-500/12 border border-cyan-500/25">
               <Compass className="h-4 w-4 text-cyan-600 dark:text-cyan-400" aria-hidden="true" />
             </span>
-            <h1 className="font-display text-[11px] font-bold tracking-[0.03em] text-slate-900 dark:text-white whitespace-nowrap sm:text-sm sm:tracking-[0.04em]">
+            <h1 className="font-display text-xs font-bold tracking-[0.03em] text-slate-900 dark:text-white whitespace-nowrap sm:text-sm sm:tracking-[0.04em]">
               <span className="sr-only">LEFATSHE.WORLD</span>
-              <span aria-hidden="true" className="hidden min-[520px]:inline sm:hidden">
+              <span aria-hidden="true" className="hidden min-[440px]:inline sm:hidden">
                 LEFATSHE
               </span>
               <span aria-hidden="true" className="hidden sm:inline">
@@ -457,8 +498,8 @@ export function TopBar({
               aria-expanded={regionMenuOpen}
               aria-controls="atlas-region-menu"
               title="Choose a continent or the global view"
-              onClick={() => setRegionMenuOpen((v) => !v)}
-              className={`glass-interactive flex items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-xs font-medium whitespace-nowrap ${
+              onClick={() => onTogglePopover('region')}
+              className={`glass-interactive flex h-9 sm:h-8 items-center gap-1.5 rounded-xl border px-3 sm:px-2.5 text-xs font-semibold whitespace-nowrap ${
                 regionMenuOpen
                   ? 'border-cyan-500/45 bg-cyan-500/15 text-cyan-950 dark:text-cyan-50 glow-cyan'
                   : 'border-slate-900/10 dark:border-white/10 bg-slate-900/[0.04] dark:bg-white/[0.05] text-slate-800 dark:text-slate-100 hover:bg-slate-900/[0.08] dark:hover:bg-white/[0.09]'
@@ -471,7 +512,7 @@ export function TopBar({
               )}
               <span>{activeRegionShortLabel}</span>
               <ChevronDown
-                className={`h-3 w-3 text-slate-500 dark:text-slate-400 transition-transform duration-200 ${
+                className={`h-3.5 w-3.5 text-slate-500 dark:text-slate-400 transition-transform duration-200 ${
                   regionMenuOpen ? 'rotate-180' : ''
                 }`}
                 aria-hidden="true"
@@ -481,106 +522,115 @@ export function TopBar({
             <AnimatePresence>
               {regionMenuOpen && (
                 <FloatingOverlay>
-                <motion.div
-                  variants={popoverZoomVariants}
-                  initial="hidden"
-                  animate="visible"
-                  exit="exit"
-                  role="menu"
-                  aria-label="Select region or continent focus"
-                  id="atlas-region-menu"
-                  data-testid="continent-selector-menu"
-                  data-floating-layer=""
-                  style={{ top: regionBox.top, left: regionBox.left, width: regionBox.width, maxHeight: regionBox.maxHeight }}
-                  className="fixed z-[80] overflow-y-auto overscroll-contain rounded-2xl liquid-glass modal-luminous-shell p-1.5 atlas-scroll"
-                >
-                  <div className="grid grid-cols-2 gap-1 sm:grid-cols-1">
-                  <button
-                    type="button"
-                    role="menuitemradio"
-                    aria-checked={regionFocus === 'global'}
-                    data-testid="region-global-btn"
-                    onClick={() => {
-                      onChangeRegion('global');
-                      setRegionMenuOpen(false);
+                  <motion.div
+                    variants={popoverZoomVariants}
+                    initial="hidden"
+                    animate="visible"
+                    exit="exit"
+                    role="menu"
+                    aria-label="Select region or continent focus"
+                    id="atlas-region-menu"
+                    data-testid="continent-selector-menu"
+                    data-floating-layer=""
+                    style={{
+                      top: regionBox.top,
+                      left: regionBox.left,
+                      width: regionBox.width,
+                      maxHeight: regionBox.maxHeight,
                     }}
-                    className={`glass-interactive col-span-2 sm:col-span-1 flex w-full items-center justify-between gap-2 rounded-xl px-2 py-1.5 text-left transition-colors ${
-                      regionFocus === 'global'
-                        ? 'bg-cyan-600/16 dark:bg-cyan-500/22 text-slate-950 dark:text-white border border-cyan-600/35 dark:border-cyan-400/35'
-                        : 'text-slate-800 dark:text-slate-200 hover:bg-slate-900/[0.06] dark:hover:bg-white/[0.07] border border-transparent'
-                    }`}
+                    className="fixed z-[80] overflow-y-auto overscroll-contain rounded-2xl liquid-glass modal-luminous-shell p-2 atlas-scroll"
                   >
-                    <div className="flex items-center gap-1.5 min-w-0">
-                      <Globe2 className="h-3.5 w-3.5 text-cyan-600 dark:text-cyan-400 shrink-0" aria-hidden="true" />
-                      <div className="min-w-0">
-                        <div className="text-xs font-semibold leading-tight text-slate-950 dark:text-white">
-                          Global View
-                        </div>
-                        <div className="hidden text-[10.5px] text-slate-600 dark:text-slate-400 sm:block">
-                          All countries &amp; global corridors
-                        </div>
-                      </div>
-                    </div>
-                    {regionFocus === 'global' && (
-                      <Check className="h-3.5 w-3.5 shrink-0 text-cyan-700 dark:text-cyan-300" aria-hidden="true" />
-                    )}
-                  </button>
-
-                    {CONTINENT_CATALOG.map((continent) => {
-                      const isActive = regionFocus === continent.id;
-                      const count = continentCounts[continent.id];
-                      return (
-                        <button
-                          key={continent.id}
-                          type="button"
-                          role="menuitemradio"
-                          aria-checked={isActive}
-                          data-testid={`continent-option-${continent.id}`}
-                          onClick={() => {
-                            onChangeRegion(continent.id);
-                            setRegionMenuOpen(false);
-                          }}
-                          className={`glass-interactive flex w-full items-center justify-between gap-1.5 rounded-xl px-2 py-1.5 text-left transition-colors sm:items-start sm:px-2.5 sm:py-2 ${
-                            isActive
-                              ? 'bg-cyan-600/16 dark:bg-cyan-500/22 text-slate-950 dark:text-white border border-cyan-600/35 dark:border-cyan-400/35'
-                              : 'text-slate-800 dark:text-slate-200 hover:bg-slate-900/[0.06] dark:hover:bg-white/[0.07] border border-transparent'
-                          }`}
-                        >
-                          <div className="min-w-0 flex-1">
-                            <div className="flex items-center gap-1">
-                              <span className="truncate text-xs font-semibold leading-tight text-slate-950 dark:text-white">
-                                <span className="sm:hidden">{continent.shortLabel}</span>
-                                <span className="hidden sm:inline">{continent.label}</span>
-                              </span>
-                              {count > 0 && (
-                                <span className="font-mono text-[10px] text-slate-500 dark:text-slate-400 tabular-nums">
-                                  {count}
-                                </span>
-                              )}
+                    <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-1">
+                      <button
+                        type="button"
+                        role="menuitemradio"
+                        aria-checked={regionFocus === 'global'}
+                        data-testid="region-global-btn"
+                        onClick={() => {
+                          onChangeRegion('global');
+                          onClosePopovers();
+                        }}
+                        className={`glass-interactive col-span-2 sm:col-span-1 flex min-h-[42px] w-full items-center justify-between gap-2 rounded-xl px-2.5 py-2 text-left transition-colors ${
+                          regionFocus === 'global'
+                            ? 'bg-cyan-600/16 dark:bg-cyan-500/22 text-slate-950 dark:text-white border border-cyan-600/35 dark:border-cyan-400/35'
+                            : 'text-slate-800 dark:text-slate-200 hover:bg-slate-900/[0.06] dark:hover:bg-white/[0.07] border border-transparent'
+                        }`}
+                      >
+                        <div className="flex items-center gap-2 min-w-0">
+                          <Globe2 className="h-4 w-4 text-cyan-600 dark:text-cyan-400 shrink-0" aria-hidden="true" />
+                          <div className="min-w-0">
+                            <div className="text-xs font-semibold leading-tight text-slate-950 dark:text-white">
+                              Global View
                             </div>
-                            <p className="mt-0.5 hidden text-[10.5px] leading-snug text-slate-600 dark:text-slate-400 sm:block">
-                              {continent.tagline}
-                            </p>
+                            <div className="text-[10.5px] text-slate-600 dark:text-slate-400">
+                              All countries &amp; global corridors
+                            </div>
                           </div>
-                          {isActive && (
-                            <Check
-                              className="h-3.5 w-3.5 shrink-0 text-cyan-700 dark:text-cyan-300"
-                              aria-hidden="true"
-                            />
-                          )}
-                        </button>
-                      );
-                    })}
-                  </div>
-                </motion.div>
+                        </div>
+                        {regionFocus === 'global' && (
+                          <Check className="h-4 w-4 shrink-0 text-cyan-700 dark:text-cyan-300" aria-hidden="true" />
+                        )}
+                      </button>
+
+                      {CONTINENT_CATALOG.map((continent) => {
+                        const isActive = regionFocus === continent.id;
+                        const count = continentCounts[continent.id];
+                        return (
+                          <button
+                            key={continent.id}
+                            type="button"
+                            role="menuitemradio"
+                            aria-checked={isActive}
+                            data-testid={`continent-option-${continent.id}`}
+                            onClick={() => {
+                              onChangeRegion(continent.id);
+                              onClosePopovers();
+                            }}
+                            className={`glass-interactive flex min-h-[42px] w-full items-center justify-between gap-1.5 rounded-xl px-2.5 py-2 text-left transition-colors sm:items-start ${
+                              isActive
+                                ? 'bg-cyan-600/16 dark:bg-cyan-500/22 text-slate-950 dark:text-white border border-cyan-600/35 dark:border-cyan-400/35'
+                                : 'text-slate-800 dark:text-slate-200 hover:bg-slate-900/[0.06] dark:hover:bg-white/[0.07] border border-transparent'
+                            }`}
+                          >
+                            <div className="min-w-0 flex-1">
+                              <div className="flex items-center gap-1.5">
+                                <span className="truncate text-xs font-semibold leading-tight text-slate-950 dark:text-white">
+                                  <span className="sm:hidden">{continent.shortLabel}</span>
+                                  <span className="hidden sm:inline">{continent.label}</span>
+                                </span>
+                                {count > 0 && (
+                                  <span className="font-mono text-[10px] text-slate-500 dark:text-slate-400 tabular-nums">
+                                    {count}
+                                  </span>
+                                )}
+                              </div>
+                              <p className="mt-0.5 hidden text-[10.5px] leading-snug text-slate-600 dark:text-slate-400 sm:block">
+                                {continent.tagline}
+                              </p>
+                            </div>
+                            {isActive && (
+                              <Check
+                                className="h-3.5 w-3.5 shrink-0 text-cyan-700 dark:text-cyan-300"
+                                aria-hidden="true"
+                              />
+                            )}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </motion.div>
                 </FloatingOverlay>
               )}
             </AnimatePresence>
           </div>
         </div>
 
-        {/* Center: Universal Search */}
-        <div ref={searchWrapRef} data-overlay-anchor="search" className="relative hidden md:block flex-1 min-w-0 max-w-md">
+        {/* Center: Universal Search (Desktop / Tablet) */}
+        <div
+          ref={searchWrapRef}
+          data-overlay-anchor="search"
+          className="relative hidden md:block flex-1 min-w-0 max-w-md"
+        >
           <label htmlFor="atlas-country-search" className="sr-only">
             Search country by name, capital, or sector
           </label>
@@ -594,38 +644,21 @@ export function TopBar({
             type="text"
             role="combobox"
             aria-autocomplete="list"
-            aria-expanded={dropdownOpen}
+            aria-expanded={searchOpen}
             aria-controls={listboxId}
             aria-activedescendant={
-              dropdownOpen && totalDropdownItems > 0 ? `atlas-search-option-${activeIndex}` : undefined
+              searchOpen && totalDropdownItems > 0 ? `atlas-search-option-${activeIndex}` : undefined
             }
             value={query}
-            onFocus={() => setDropdownOpen(true)}
+            onFocus={() => {
+              if (!searchOpen) onTogglePopover('search');
+            }}
             onChange={(e) => {
               setQuery(e.target.value);
-              setDropdownOpen(true);
+              if (!searchOpen) onTogglePopover('search');
             }}
-            onKeyDown={(e) => {
-              if (e.key === 'Escape') {
-                setDropdownOpen(false);
-                desktopSearchInputRef.current?.blur();
-              } else if (e.key === 'ArrowDown') {
-                e.preventDefault();
-                setActiveIndex((i) => Math.min(Math.max(0, totalDropdownItems - 1), i + 1));
-              } else if (e.key === 'ArrowUp') {
-                e.preventDefault();
-                setActiveIndex((i) => Math.max(0, i - 1));
-              } else if (e.key === 'Enter') {
-                e.preventDefault();
-                if (activeIndex < quickJumpSuggestions.length) {
-                  handleSelectQuickJump(quickJumpSuggestions[activeIndex]);
-                } else {
-                  const c = results[activeIndex - quickJumpSuggestions.length];
-                  if (c) handleSelect(c);
-                }
-              }
-            }}
-            placeholder="Search country, sector, AI, or trends…"
+            onKeyDown={handleSearchKeyDown}
+            placeholder="Search country, radio, sector, or AI…"
             className="w-full rounded-xl border border-slate-900/10 dark:border-white/10 bg-white/75 dark:bg-slate-950/55 py-1.5 pl-8 pr-8 text-xs text-slate-900 dark:text-slate-100 placeholder:text-slate-500 focus:border-cyan-500/60 focus:bg-white dark:focus:bg-slate-950/85 focus:outline-none transition-colors"
           />
           {query ? (
@@ -646,24 +679,78 @@ export function TopBar({
             </kbd>
           )}
           <AnimatePresence>
-            {dropdownOpen && (
+            {searchOpen && (
               <FloatingOverlay>{renderResultsList(searchBox)}</FloatingOverlay>
             )}
           </AnimatePresence>
         </div>
 
-        {/* Right: Clean 3-Action Bar (Compare · Hide UI · Display) */}
+        {/* Right: Clean Responsive Actions (Mobile: Search + Display; Desktop: Full Action Bar) */}
         <div className="flex items-center gap-1.5 shrink-0">
+          {/* Mobile Search Toggle */}
           <button
             type="button"
-            onClick={() => setMobileSearchOpen((v) => !v)}
+            onClick={() => onTogglePopover('search')}
             data-testid="mobile-search-toggle"
             data-overlay-anchor="search"
-            aria-label="Toggle country search"
-            aria-expanded={mobileSearchOpen}
-            className="glass-interactive flex md:hidden h-8 w-8 items-center justify-center rounded-xl border border-slate-900/10 dark:border-white/10 bg-white/60 dark:bg-white/[0.05] text-slate-700 dark:text-slate-300 shrink-0"
+            aria-label={searchOpen ? 'Close country search' : 'Search countries and sectors'}
+            aria-expanded={searchOpen}
+            className={`glass-interactive flex md:hidden h-9 w-9 items-center justify-center rounded-xl border shrink-0 ${
+              searchOpen
+                ? 'border-cyan-500/45 bg-cyan-500/18 text-cyan-950 dark:text-cyan-50'
+                : 'border-slate-900/10 dark:border-white/10 bg-white/60 dark:bg-white/[0.05] text-slate-700 dark:text-slate-200'
+            }`}
           >
-            <Search className="h-3.5 w-3.5" aria-hidden="true" />
+            {searchOpen ? (
+              <X className="h-4 w-4" aria-hidden="true" />
+            ) : (
+              <Search className="h-4 w-4" aria-hidden="true" />
+            )}
+          </button>
+
+          {/* Desktop / Tablet Studio & Utility Buttons */}
+          {onOpenIndustries && (
+            <button
+              type="button"
+              onClick={onOpenIndustries}
+              data-testid="open-industries-btn"
+              aria-label="Open Industry and Industrialization Deep-Dive Studio"
+              title="Explore 16 industries, top sales & export performers, value chains, and country truth (Press I)"
+              className={`glass-interactive hidden md:flex h-8 items-center gap-1.5 rounded-xl border px-2.5 text-xs font-medium whitespace-nowrap shrink-0 ${
+                industriesOpen
+                  ? 'border-cyan-500/50 bg-cyan-500/18 text-cyan-950 dark:text-cyan-50 glow-cyan'
+                  : 'border-cyan-500/25 dark:border-cyan-400/25 bg-cyan-500/[0.08] dark:bg-cyan-500/[0.10] text-cyan-950 dark:text-cyan-100 hover:bg-cyan-500/[0.15] dark:hover:bg-cyan-500/[0.18]'
+              }`}
+            >
+              <Factory
+                className="h-3.5 w-3.5 text-cyan-600 dark:text-cyan-400"
+                aria-hidden="true"
+              />
+              <span>Industries</span>
+            </button>
+          )}
+
+          <button
+            type="button"
+            onClick={onOpenCompare}
+            data-testid="open-compare-btn"
+            aria-label={compareCount > 0 ? `Compare (${compareCount} selected)` : 'Compare countries'}
+            className={`glass-interactive hidden md:flex h-8 items-center gap-1.5 rounded-xl border px-2.5 text-xs font-medium whitespace-nowrap shrink-0 ${
+              compareCount > 0
+                ? 'border-amber-500/45 bg-amber-500/15 text-amber-900 dark:text-amber-100 glow-amber'
+                : 'border-slate-900/10 dark:border-white/10 bg-slate-900/[0.04] dark:bg-white/[0.05] text-slate-800 dark:text-slate-200 hover:bg-slate-900/[0.08] dark:hover:bg-white/[0.09]'
+            }`}
+          >
+            <GitCompareArrows
+              className="h-3.5 w-3.5 text-amber-600 dark:text-amber-400"
+              aria-hidden="true"
+            />
+            <span>Compare</span>
+            {compareCount > 0 && (
+              <span className="font-mono text-[10.5px] text-amber-800 dark:text-amber-200 tabular-nums">
+                {compareCount}
+              </span>
+            )}
           </button>
 
           <button
@@ -678,54 +765,10 @@ export function TopBar({
             }}
             aria-label={linkCopied ? 'Link copied' : 'Copy shareable link to this view'}
             title={linkCopied ? 'Link copied' : 'Copy link to this country, tab, metric, and projection'}
-            className="glass-interactive flex h-8 items-center gap-1.5 rounded-xl border border-slate-900/10 dark:border-white/10 bg-slate-900/[0.04] dark:bg-white/[0.05] px-2.5 text-xs font-medium text-slate-800 dark:text-slate-200 hover:bg-slate-900/[0.08] dark:hover:bg-white/[0.09] whitespace-nowrap shrink-0"
+            className="glass-interactive hidden md:flex h-8 items-center gap-1.5 rounded-xl border border-slate-900/10 dark:border-white/10 bg-slate-900/[0.04] dark:bg-white/[0.05] px-2.5 text-xs font-medium text-slate-800 dark:text-slate-200 hover:bg-slate-900/[0.08] dark:hover:bg-white/[0.09] whitespace-nowrap shrink-0"
           >
             <Link2 className="h-3.5 w-3.5 text-cyan-600 dark:text-cyan-400" aria-hidden="true" />
             <span className="hidden lg:inline">{linkCopied ? 'Copied' : 'Share'}</span>
-          </button>
-
-          {onOpenIndustries && (
-            <button
-              type="button"
-              onClick={onOpenIndustries}
-              data-testid="open-industries-btn"
-              aria-label="Open Industry and Industrialization Deep-Dive Studio"
-              title="Explore 16 industries, top sales & export performers, value chains, and country truth (Press I)"
-              className={`glass-interactive flex h-8 items-center gap-1.5 rounded-xl border px-2.5 text-xs font-medium whitespace-nowrap shrink-0 ${
-                industriesOpen
-                  ? 'border-cyan-500/50 bg-cyan-500/18 text-cyan-950 dark:text-cyan-50 glow-cyan'
-                  : 'border-cyan-500/25 dark:border-cyan-400/25 bg-cyan-500/[0.08] dark:bg-cyan-500/[0.10] text-cyan-950 dark:text-cyan-100 hover:bg-cyan-500/[0.15] dark:hover:bg-cyan-500/[0.18]'
-              }`}
-            >
-              <Factory
-                className="h-3.5 w-3.5 text-cyan-600 dark:text-cyan-400"
-                aria-hidden="true"
-              />
-              <span className="hidden sm:inline">Industries</span>
-            </button>
-          )}
-
-          <button
-            type="button"
-            onClick={onOpenCompare}
-            data-testid="open-compare-btn"
-            aria-label={compareCount > 0 ? `Compare (${compareCount} selected)` : 'Compare countries'}
-            className={`glass-interactive flex h-8 items-center gap-1.5 rounded-xl border px-2.5 text-xs font-medium whitespace-nowrap shrink-0 ${
-              compareCount > 0
-                ? 'border-amber-500/45 bg-amber-500/15 text-amber-900 dark:text-amber-100 glow-amber'
-                : 'border-slate-900/10 dark:border-white/10 bg-slate-900/[0.04] dark:bg-white/[0.05] text-slate-800 dark:text-slate-200 hover:bg-slate-900/[0.08] dark:hover:bg-white/[0.09]'
-            }`}
-          >
-            <GitCompareArrows
-              className="h-3.5 w-3.5 text-amber-600 dark:text-amber-400"
-              aria-hidden="true"
-            />
-            <span className="hidden sm:inline">Compare</span>
-            {compareCount > 0 && (
-              <span className="font-mono text-[10.5px] text-amber-800 dark:text-amber-200 tabular-nums">
-                {compareCount}
-              </span>
-            )}
           </button>
 
           <button
@@ -734,11 +777,13 @@ export function TopBar({
             data-testid="toggle-focus-mode"
             aria-pressed={focusMode}
             title="Hide all menus for unobstructed map exploration (Press H)"
-            className="glass-interactive hidden h-8 min-[420px]:flex items-center gap-1.5 rounded-xl border border-slate-900/10 dark:border-white/10 bg-slate-900/[0.04] dark:bg-white/[0.05] px-2.5 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-900/[0.08] dark:hover:bg-white/[0.09] hover:text-slate-950 dark:hover:text-white whitespace-nowrap shrink-0"
+            className="glass-interactive hidden md:flex h-8 items-center gap-1.5 rounded-xl border border-slate-900/10 dark:border-white/10 bg-slate-900/[0.04] dark:bg-white/[0.05] px-2.5 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-900/[0.08] dark:hover:bg-white/[0.09] hover:text-slate-950 dark:hover:text-white whitespace-nowrap shrink-0"
           >
             <EyeOff className="h-3.5 w-3.5 text-slate-500 dark:text-slate-400" aria-hidden="true" />
-            <span className="hidden lg:inline">Hide UI</span>
+            <span className="hidden xl:inline">Hide UI</span>
           </button>
+
+          <PWAInstallButton variant="compact" className="hidden lg:flex" />
 
           {/* Consolidated Display & Workspace Settings Popover */}
           <div ref={displayMenuRef} className="relative">
@@ -747,16 +792,17 @@ export function TopBar({
               data-testid="display-settings-trigger"
               aria-haspopup="menu"
               aria-expanded={displayMenuOpen}
-              onClick={() => setDisplayMenuOpen((v) => !v)}
+              aria-label="Display and appearance settings"
+              onClick={() => onTogglePopover('display')}
               title="Appearance, workspace panels, refresh, and data sources"
-              className={`glass-interactive flex h-8 items-center gap-1.5 rounded-xl border px-2.5 text-xs font-medium whitespace-nowrap shrink-0 ${
+              className={`glass-interactive flex h-9 sm:h-8 items-center gap-1.5 rounded-xl border px-2.5 text-xs font-medium whitespace-nowrap shrink-0 ${
                 displayMenuOpen
                   ? 'border-cyan-500/45 bg-cyan-500/18 text-cyan-950 dark:text-cyan-50 glow-cyan'
                   : 'border-slate-900/10 dark:border-white/10 bg-slate-900/[0.04] dark:bg-white/[0.05] text-slate-800 dark:text-slate-200 hover:bg-slate-900/[0.08] dark:hover:bg-white/[0.09]'
               }`}
             >
               <SlidersHorizontal
-                className="h-3.5 w-3.5 text-cyan-600 dark:text-cyan-400"
+                className="h-4 w-4 sm:h-3.5 sm:w-3.5 text-cyan-600 dark:text-cyan-400"
                 aria-hidden="true"
               />
               <span className="hidden sm:inline">Display</span>
@@ -765,215 +811,288 @@ export function TopBar({
             <AnimatePresence>
               {displayMenuOpen && (
                 <FloatingOverlay>
-                <motion.div
-                  variants={popoverZoomVariants}
-                  initial="hidden"
-                  animate="visible"
-                  exit="exit"
-                  role="menu"
-                  aria-label="Display and workspace settings"
-                  data-testid="display-settings-menu"
-                  data-floating-layer=""
-                  style={{ top: displayBox.top, left: displayBox.left, width: displayBox.width, maxHeight: displayBox.maxHeight }}
-                  className="fixed z-[80] overflow-y-auto rounded-2xl liquid-glass modal-luminous-shell p-3.5 atlas-scroll"
-                >
-                  {/* Appearance Theme Segmented Switch */}
-                  <div>
-                    <div className="mb-2 flex items-center justify-between">
-                      <span className="text-[11px] font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
-                        Appearance
-                      </span>
-                      <span className="font-mono text-[10px] text-slate-500">Key: T</span>
+                  <motion.div
+                    variants={popoverZoomVariants}
+                    initial="hidden"
+                    animate="visible"
+                    exit="exit"
+                    role="menu"
+                    aria-label="Display and workspace settings"
+                    data-testid="display-settings-menu"
+                    data-floating-layer=""
+                    style={{
+                      top: displayBox.top,
+                      left: displayBox.left,
+                      width: displayBox.width,
+                      maxHeight: displayBox.maxHeight,
+                    }}
+                    className="fixed z-[80] overflow-y-auto rounded-2xl liquid-glass modal-luminous-shell p-3.5 atlas-scroll"
+                  >
+                    {/* Appearance Theme Segmented Switch */}
+                    <div>
+                      <div className="mb-2 flex items-center justify-between">
+                        <span className="text-[11px] font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
+                          Map Style
+                        </span>
+                        <span className="hidden sm:inline font-mono text-[10px] text-slate-500">
+                          Key: T
+                        </span>
+                      </div>
+                      <div
+                        role="group"
+                        aria-label="Visual display mode"
+                        data-testid="theme-switcher"
+                        className="grid grid-cols-3 gap-1 rounded-xl bg-slate-900/[0.06] dark:bg-slate-950/65 p-1 border border-slate-900/10 dark:border-white/10"
+                      >
+                        {THEME_OPTIONS.map(({ id, label, title, Icon }) => {
+                          const active = visualTheme === id;
+                          return (
+                            <button
+                              key={id}
+                              type="button"
+                              onClick={() => onChangeVisualTheme(id)}
+                              aria-pressed={active}
+                              title={title}
+                              data-testid={`theme-btn-${id}`}
+                              className={`glass-interactive flex min-h-[36px] items-center justify-center gap-1.5 rounded-lg py-1.5 text-[11.5px] font-medium transition-colors ${
+                                active
+                                  ? id === 'photoreal'
+                                    ? 'bg-sky-500/25 text-sky-950 dark:text-sky-100 border border-sky-400/45'
+                                    : 'bg-cyan-600/18 dark:bg-cyan-500/22 text-cyan-950 dark:text-cyan-50 border border-cyan-600/35 dark:border-cyan-400/40'
+                                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-950 dark:hover:text-white border border-transparent'
+                              }`}
+                            >
+                              <Icon className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                              <span>{label}</span>
+                            </button>
+                          );
+                        })}
+                      </div>
+
+                      <button
+                        type="button"
+                        role="switch"
+                        aria-checked={reducedTransparency}
+                        data-testid="toggle-reduced-transparency"
+                        onClick={onToggleReducedTransparency}
+                        className="mt-2 flex min-h-[38px] w-full items-center justify-between rounded-xl px-2.5 py-1.5 text-xs text-slate-700 dark:text-slate-200 hover:bg-slate-900/[0.06] dark:hover:bg-white/[0.06] transition-colors"
+                      >
+                        <span className="flex items-center gap-2">
+                          <Contrast className="h-3.5 w-3.5 text-slate-500 dark:text-slate-400" aria-hidden="true" />
+                          <span>High Contrast Glass</span>
+                        </span>
+                        <span
+                          className={`font-mono text-[10px] font-semibold ${
+                            reducedTransparency
+                              ? 'text-cyan-700 dark:text-cyan-300'
+                              : 'text-slate-400 dark:text-slate-500'
+                          }`}
+                        >
+                          {reducedTransparency ? 'ON' : 'OFF'}
+                        </span>
+                      </button>
                     </div>
-                    <div
-                      role="group"
-                      aria-label="Visual display mode"
-                      data-testid="theme-switcher"
-                      className="grid grid-cols-3 gap-1 rounded-xl bg-slate-900/[0.06] dark:bg-slate-950/65 p-1 border border-slate-900/10 dark:border-white/10"
-                    >
-                      {THEME_OPTIONS.map(({ id, label, title, Icon }) => {
-                        const active = visualTheme === id;
-                        return (
-                          <button
-                            key={id}
-                            type="button"
-                            onClick={() => onChangeVisualTheme(id)}
-                            aria-pressed={active}
-                            title={title}
-                            data-testid={`theme-btn-${id}`}
-                            className={`glass-interactive flex items-center justify-center gap-1.5 rounded-lg py-1.5 text-[11.5px] font-medium transition-colors ${
-                              active
-                                ? id === 'photoreal'
-                                  ? 'bg-sky-500/25 text-sky-950 dark:text-sky-100 border border-sky-400/45'
-                                  : 'bg-cyan-600/18 dark:bg-cyan-500/22 text-cyan-950 dark:text-cyan-50 border border-cyan-600/35 dark:border-cyan-400/40'
-                                : 'text-slate-600 dark:text-slate-400 hover:text-slate-950 dark:hover:text-white border border-transparent'
+
+                    {/* Workspace Panels */}
+                    <div className="mt-3 border-t border-slate-900/10 dark:border-white/10 pt-3">
+                      <div className="mb-1.5 flex items-center justify-between">
+                        <span className="text-[11px] font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
+                          Workspace Panels
+                        </span>
+                        <button
+                          type="button"
+                          data-testid="view-reset-default-btn"
+                          onClick={onResetDefaultLayout}
+                          className="text-[11px] font-medium text-cyan-700 dark:text-cyan-300 hover:underline"
+                        >
+                          Reset
+                        </button>
+                      </div>
+                      <div className="space-y-1">
+                        <button
+                          type="button"
+                          role="switch"
+                          aria-checked={legendVisible}
+                          data-testid="view-toggle-mapLegend"
+                          onClick={onToggleLegendVisible}
+                          className="flex min-h-[36px] w-full items-center justify-between rounded-xl px-2.5 py-1.5 text-xs text-slate-700 dark:text-slate-200 hover:bg-slate-900/[0.06] dark:hover:bg-white/[0.06] transition-colors"
+                        >
+                          <span>Map Legend</span>
+                          <span
+                            className={`font-mono text-[10px] font-semibold ${
+                              legendVisible
+                                ? 'text-cyan-700 dark:text-cyan-300'
+                                : 'text-slate-400 dark:text-slate-500'
                             }`}
                           >
-                            <Icon className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                            <span>{label}</span>
-                          </button>
-                        );
-                      })}
+                            {legendVisible ? 'ON' : 'OFF'}
+                          </span>
+                        </button>
+
+                        <button
+                          type="button"
+                          role="switch"
+                          aria-checked={viewVisibility.bottomDock}
+                          data-testid="view-toggle-bottomDock"
+                          onClick={() => onToggleViewVisibility('bottomDock')}
+                          className="flex min-h-[36px] w-full items-center justify-between rounded-xl px-2.5 py-1.5 text-xs text-slate-700 dark:text-slate-200 hover:bg-slate-900/[0.06] dark:hover:bg-white/[0.06] transition-colors"
+                        >
+                          <span>Summary Dock</span>
+                          <span
+                            className={`font-mono text-[10px] font-semibold ${
+                              viewVisibility.bottomDock
+                                ? 'text-cyan-700 dark:text-cyan-300'
+                                : 'text-slate-400 dark:text-slate-500'
+                            }`}
+                          >
+                            {viewVisibility.bottomDock ? 'ON' : 'OFF'}
+                          </span>
+                        </button>
+
+                        <button
+                          type="button"
+                          role="switch"
+                          aria-checked={viewVisibility.countryLiveFeed}
+                          data-testid="view-toggle-countryLiveFeed"
+                          onClick={() => onToggleViewVisibility('countryLiveFeed')}
+                          className="flex min-h-[36px] w-full items-center justify-between rounded-xl px-2.5 py-1.5 text-xs text-slate-700 dark:text-slate-200 hover:bg-slate-900/[0.06] dark:hover:bg-white/[0.06] transition-colors"
+                        >
+                          <span>Country Live Feed Ticker</span>
+                          <span
+                            className={`font-mono text-[10px] font-semibold ${
+                              viewVisibility.countryLiveFeed
+                                ? 'text-cyan-700 dark:text-cyan-300'
+                                : 'text-slate-400 dark:text-slate-500'
+                            }`}
+                          >
+                            {viewVisibility.countryLiveFeed ? 'ON' : 'OFF'}
+                          </span>
+                        </button>
+
+                        <button
+                          type="button"
+                          role="switch"
+                          aria-checked={weatherPanelOpen}
+                          data-testid="view-toggle-weatherPanel"
+                          data-overlay-anchor="weather"
+                          onClick={() => {
+                            onToggleWeatherPanel();
+                            onClosePopovers();
+                          }}
+                          className="flex min-h-[36px] w-full items-center justify-between rounded-xl px-2.5 py-1.5 text-xs text-slate-700 dark:text-slate-200 hover:bg-slate-900/[0.06] dark:hover:bg-white/[0.06] transition-colors"
+                        >
+                          <span>Weather &amp; Ocean Watch</span>
+                          <span
+                            className={`font-mono text-[10px] font-semibold ${
+                              weatherPanelOpen
+                                ? 'text-cyan-700 dark:text-cyan-300'
+                                : 'text-slate-400 dark:text-slate-500'
+                            }`}
+                          >
+                            {weatherPanelOpen ? 'ON' : 'OFF'}
+                          </span>
+                        </button>
+                      </div>
                     </div>
 
-                    <button
-                      type="button"
-                      role="switch"
-                      aria-checked={reducedTransparency}
-                      data-testid="toggle-reduced-transparency"
-                      onClick={onToggleReducedTransparency}
-                      className="mt-2 flex w-full items-center justify-between rounded-xl px-2.5 py-1.5 text-xs text-slate-700 dark:text-slate-200 hover:bg-slate-900/[0.06] dark:hover:bg-white/[0.06] transition-colors"
-                    >
-                      <span className="flex items-center gap-2">
-                        <Contrast className="h-3.5 w-3.5 text-slate-500 dark:text-slate-400" aria-hidden="true" />
-                        <span>High Contrast Glass</span>
-                      </span>
-                      <span
-                        className={`font-mono text-[10px] font-semibold ${
-                          reducedTransparency
-                            ? 'text-cyan-700 dark:text-cyan-300'
-                            : 'text-slate-400 dark:text-slate-500'
-                        }`}
-                      >
-                        {reducedTransparency ? 'ON' : 'OFF'}
-                      </span>
-                    </button>
-                  </div>
+                    {/* Offline Atlas Cache & App Install */}
+                    {(() => {
+                      const offlineSummary = summarizeOfflineReadiness(offlineCacheStatus, isOnline);
+                      return (
+                        <div
+                          data-testid="offline-cache-status-panel"
+                          className="mt-3 border-t border-slate-900/10 dark:border-white/10 pt-3"
+                        >
+                          <div className="mb-1.5 flex items-center justify-between gap-2">
+                            <span className="text-[11px] font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
+                              Offline Map Cache
+                            </span>
+                            <span
+                              className={`font-mono text-[10px] font-semibold ${
+                                offlineSummary.tone === 'ready'
+                                  ? 'text-emerald-700 dark:text-emerald-300'
+                                  : offlineSummary.tone === 'offline'
+                                    ? 'text-amber-700 dark:text-amber-300'
+                                    : 'text-cyan-700 dark:text-cyan-300'
+                              }`}
+                            >
+                              {offlineSummary.label}
+                            </span>
+                          </div>
+                          <p className="text-[10.5px] leading-snug text-slate-600 dark:text-slate-400">
+                            {offlineSummary.detail}
+                          </p>
+                          <div className="mt-2 space-y-1.5">
+                            {isOnline && offlineCacheStatus.supported && (
+                              <button
+                                type="button"
+                                data-testid="warm-offline-cache-btn"
+                                disabled={isWarmingOfflineCache}
+                                onClick={onWarmOfflineCache}
+                                className="glass-interactive flex min-h-[36px] w-full items-center justify-center gap-1.5 rounded-xl border border-slate-900/10 dark:border-white/10 bg-slate-900/[0.04] dark:bg-white/[0.05] px-2.5 py-1.5 text-xs font-medium text-slate-800 dark:text-slate-200 hover:bg-slate-900/[0.08] dark:hover:bg-white/[0.09] disabled:opacity-50"
+                              >
+                                <HardDriveDownload
+                                  className={`h-3.5 w-3.5 text-cyan-600 dark:text-cyan-400 ${
+                                    isWarmingOfflineCache ? 'animate-pulse' : ''
+                                  }`}
+                                  aria-hidden="true"
+                                />
+                                <span>
+                                  {isWarmingOfflineCache
+                                    ? 'Updating Offline Atlas…'
+                                    : offlineCacheStatus.isReady
+                                      ? 'Refresh Offline Map Cache'
+                                      : 'Cache World Atlas Offline'}
+                                </span>
+                              </button>
+                            )}
+                            {!isOnline && (
+                              <div className="flex items-center gap-1.5 text-[10.5px] font-medium text-amber-700 dark:text-amber-300">
+                                <WifiOff className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                                <span>Offline — cached map stays interactive</span>
+                              </div>
+                            )}
+                            <PWAInstallButton variant="card" />
+                          </div>
+                        </div>
+                      );
+                    })()}
 
-                  {/* Workspace Panels */}
-                  <div className="mt-3 border-t border-slate-900/10 dark:border-white/10 pt-3">
-                    <div className="mb-1.5 flex items-center justify-between">
-                      <span className="text-[11px] font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
-                        Workspace Panels
-                      </span>
+                    {/* Data Sync & Provenance Footer */}
+                    <p className="mt-3 border-t border-slate-900/10 dark:border-white/10 pt-3 text-[10.5px] leading-snug text-slate-600 dark:text-slate-400">
+                      {freshnessLabel}
+                    </p>
+                    <BuiltByCredit className="mt-2" />
+                    <div className="mt-2.5 flex items-center gap-1.5">
                       <button
                         type="button"
-                        data-testid="view-reset-default-btn"
-                        onClick={onResetDefaultLayout}
-                        className="text-[10.5px] font-medium text-cyan-700 dark:text-cyan-300 hover:underline"
+                        onClick={() => {
+                          onRefreshLive();
+                          onClosePopovers();
+                        }}
+                        disabled={isRefreshing}
+                        className="glass-interactive flex min-h-[38px] flex-1 items-center justify-center gap-1.5 rounded-xl border border-slate-900/10 dark:border-white/10 bg-slate-900/[0.04] dark:bg-white/[0.05] px-2.5 py-1.5 text-xs font-medium text-slate-800 dark:text-slate-200 hover:bg-slate-900/[0.08] dark:hover:bg-white/[0.09] disabled:opacity-50"
                       >
-                        Reset
+                        <RefreshCw
+                          className={`h-3.5 w-3.5 ${isRefreshing ? 'animate-spin text-cyan-500' : ''}`}
+                          aria-hidden="true"
+                        />
+                        <span>{isRefreshing ? 'Syncing…' : formattedUpdated ? `Sync · ${formattedUpdated}` : 'Refresh'}</span>
+                      </button>
+                      <button
+                        type="button"
+                        data-testid="open-sources-btn"
+                        onClick={() => {
+                          onOpenSources();
+                          onClosePopovers();
+                        }}
+                        className="glass-interactive flex min-h-[38px] items-center justify-center gap-1.5 rounded-xl border border-slate-900/10 dark:border-white/10 bg-slate-900/[0.04] dark:bg-white/[0.05] px-3 py-1.5 text-xs font-medium text-slate-800 dark:text-slate-200 hover:bg-slate-900/[0.08] dark:hover:bg-white/[0.09]"
+                      >
+                        <Info className="h-3.5 w-3.5 text-cyan-600 dark:text-cyan-400" aria-hidden="true" />
+                        <span>Sources</span>
                       </button>
                     </div>
-                    <div className="space-y-1">
-                      <button
-                        type="button"
-                        role="switch"
-                        aria-checked={legendVisible}
-                        data-testid="view-toggle-mapLegend"
-                        onClick={onToggleLegendVisible}
-                        className="flex w-full items-center justify-between rounded-xl px-2.5 py-1.5 text-xs text-slate-700 dark:text-slate-200 hover:bg-slate-900/[0.06] dark:hover:bg-white/[0.06] transition-colors"
-                      >
-                        <span>Map Legend</span>
-                        <span
-                          className={`font-mono text-[10px] font-semibold ${
-                            legendVisible
-                              ? 'text-cyan-700 dark:text-cyan-300'
-                              : 'text-slate-400 dark:text-slate-500'
-                          }`}
-                        >
-                          {legendVisible ? 'ON' : 'OFF'}
-                        </span>
-                      </button>
-
-                      <button
-                        type="button"
-                        role="switch"
-                        aria-checked={viewVisibility.bottomDock}
-                        data-testid="view-toggle-bottomDock"
-                        onClick={() => onToggleViewVisibility('bottomDock')}
-                        className="flex w-full items-center justify-between rounded-xl px-2.5 py-1.5 text-xs text-slate-700 dark:text-slate-200 hover:bg-slate-900/[0.06] dark:hover:bg-white/[0.06] transition-colors"
-                      >
-                        <span>Summary Dock</span>
-                        <span
-                          className={`font-mono text-[10px] font-semibold ${
-                            viewVisibility.bottomDock
-                              ? 'text-cyan-700 dark:text-cyan-300'
-                              : 'text-slate-400 dark:text-slate-500'
-                          }`}
-                        >
-                          {viewVisibility.bottomDock ? 'ON' : 'OFF'}
-                        </span>
-                      </button>
-
-                      <button
-                        type="button"
-                        role="switch"
-                        aria-checked={viewVisibility.countryLiveFeed}
-                        data-testid="view-toggle-countryLiveFeed"
-                        onClick={() => onToggleViewVisibility('countryLiveFeed')}
-                        className="flex w-full items-center justify-between rounded-xl px-2.5 py-1.5 text-xs text-slate-700 dark:text-slate-200 hover:bg-slate-900/[0.06] dark:hover:bg-white/[0.06] transition-colors"
-                      >
-                        <span>Country Live Feed Ticker</span>
-                        <span
-                          className={`font-mono text-[10px] font-semibold ${
-                            viewVisibility.countryLiveFeed
-                              ? 'text-cyan-700 dark:text-cyan-300'
-                              : 'text-slate-400 dark:text-slate-500'
-                          }`}
-                        >
-                          {viewVisibility.countryLiveFeed ? 'ON' : 'OFF'}
-                        </span>
-                      </button>
-
-                      <button
-                        type="button"
-                        role="switch"
-                        aria-checked={weatherPanelOpen}
-                        data-testid="view-toggle-weatherPanel"
-                        data-overlay-anchor="weather"
-                        onClick={onToggleWeatherPanel}
-                        className="flex w-full items-center justify-between rounded-xl px-2.5 py-1.5 text-xs text-slate-700 dark:text-slate-200 hover:bg-slate-900/[0.06] dark:hover:bg-white/[0.06] transition-colors"
-                      >
-                        <span>Weather &amp; Ocean Watch</span>
-                        <span
-                          className={`font-mono text-[10px] font-semibold ${
-                            weatherPanelOpen
-                              ? 'text-cyan-700 dark:text-cyan-300'
-                              : 'text-slate-400 dark:text-slate-500'
-                          }`}
-                        >
-                          {weatherPanelOpen ? 'ON' : 'OFF'}
-                        </span>
-                      </button>
-                    </div>
-                  </div>
-
-                  {/* Data Sync & Provenance Footer */}
-                  <p className="mt-3 border-t border-slate-900/10 dark:border-white/10 pt-3 text-[10.5px] leading-snug text-slate-600 dark:text-slate-400">
-                    {freshnessLabel}
-                  </p>
-                  <BuiltByCredit className="mt-2" />
-                  <div className="mt-2 flex items-center gap-1.5">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        onRefreshLive();
-                        setDisplayMenuOpen(false);
-                      }}
-                      disabled={isRefreshing}
-                      className="glass-interactive flex flex-1 items-center justify-center gap-1.5 rounded-xl border border-slate-900/10 dark:border-white/10 bg-slate-900/[0.04] dark:bg-white/[0.05] px-2.5 py-1.5 text-xs font-medium text-slate-800 dark:text-slate-200 hover:bg-slate-900/[0.08] dark:hover:bg-white/[0.09] disabled:opacity-50"
-                    >
-                      <RefreshCw
-                        className={`h-3.5 w-3.5 ${isRefreshing ? 'animate-spin text-cyan-500' : ''}`}
-                        aria-hidden="true"
-                      />
-                      <span>{isRefreshing ? 'Syncing…' : formattedUpdated ? `Sync · ${formattedUpdated}` : 'Refresh'}</span>
-                    </button>
-                    <button
-                      type="button"
-                      data-testid="open-sources-btn"
-                      onClick={() => {
-                        onOpenSources();
-                        setDisplayMenuOpen(false);
-                      }}
-                      className="glass-interactive flex items-center justify-center gap-1.5 rounded-xl border border-slate-900/10 dark:border-white/10 bg-slate-900/[0.04] dark:bg-white/[0.05] px-3 py-1.5 text-xs font-medium text-slate-800 dark:text-slate-200 hover:bg-slate-900/[0.08] dark:hover:bg-white/[0.09]"
-                    >
-                      <Info className="h-3.5 w-3.5 text-cyan-600 dark:text-cyan-400" aria-hidden="true" />
-                      <span>Sources</span>
-                    </button>
-                  </div>
-                </motion.div>
+                  </motion.div>
                 </FloatingOverlay>
               )}
             </AnimatePresence>
@@ -983,7 +1102,7 @@ export function TopBar({
 
       {/* Expandable Mobile Search Bar */}
       <AnimatePresence>
-        {mobileSearchOpen && (
+        {searchOpen && (
           <motion.div
             ref={mobileSearchPanelRef}
             data-overlay-anchor="search"
@@ -995,7 +1114,7 @@ export function TopBar({
           >
             <div className="relative rounded-2xl liquid-glass p-2">
               <Search
-                className="pointer-events-none absolute left-5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-500 dark:text-slate-400"
+                className="pointer-events-none absolute left-5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-500 dark:text-slate-400"
                 aria-hidden="true"
               />
               <input
@@ -1003,32 +1122,25 @@ export function TopBar({
                 type="text"
                 role="combobox"
                 aria-autocomplete="list"
-                aria-expanded={mobileSearchOpen}
+                aria-expanded={searchOpen}
                 aria-controls={listboxId}
-                aria-label="Search country by name, capital, or subregion"
+                aria-label="Search country, sector, AI, or trends"
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Escape') setMobileSearchOpen(false);
-                  else if (e.key === 'Enter') {
-                    if (quickJumpSuggestions[0]) handleSelectQuickJump(quickJumpSuggestions[0]);
-                    else if (results[0]) handleSelect(results[0]);
-                  }
-                }}
-                placeholder="Search country, sector, AI, or trends…"
-                className="w-full rounded-xl border border-slate-900/12 dark:border-white/10 bg-white/90 dark:bg-slate-950/90 py-2 pl-8 pr-8 text-base sm:text-xs text-slate-900 dark:text-slate-100 placeholder:text-slate-500 focus:border-cyan-500 focus:outline-none"
+                onKeyDown={handleSearchKeyDown}
+                placeholder="Search country, radio, sector, or AI…"
+                className="w-full rounded-xl border border-slate-900/10 dark:border-white/10 bg-white/85 dark:bg-slate-950/70 py-2.5 pl-9 pr-9 text-base text-slate-900 dark:text-slate-100 placeholder:text-slate-500 focus:border-cyan-500/60 focus:outline-none"
               />
-              <button
-                type="button"
-                aria-label="Close mobile search"
-                onClick={() => {
-                  setQuery('');
-                  setMobileSearchOpen(false);
-                }}
-                className="absolute right-4 top-1/2 -translate-y-1/2 text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white"
-              >
-                <X className="h-3.5 w-3.5" />
-              </button>
+              {query && (
+                <button
+                  type="button"
+                  aria-label="Clear search"
+                  onClick={() => setQuery('')}
+                  className="absolute right-4 top-1/2 -translate-y-1/2 p-1 text-slate-500 dark:text-slate-400"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              )}
             </div>
             <FloatingOverlay>{renderResultsList(mobileSearchBox)}</FloatingOverlay>
           </motion.div>

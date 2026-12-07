@@ -23,10 +23,12 @@ import {
 } from '../utils/weatherDisruptions';
 import { floatingPanelVariants } from '../utils/motionPresets';
 import { useDismissOverlay } from './FloatingOverlay';
+import { MobileBottomSheet } from './MobileBottomSheet';
 import { PanelErrorBoundary } from './PanelErrorBoundary';
 
 interface WeatherDisruptionsPanelProps {
   open: boolean;
+  isMobile?: boolean;
   payload: GlobalWeatherDisruptionsPayload | null;
   oceanTurmoil: OceanTurmoilPayload | null;
   loading: boolean;
@@ -58,6 +60,7 @@ const FILTER_ORDER: Array<'all' | WeatherDisruptionCategory> = [
 
 export function WeatherDisruptionsPanel({
   open,
+  isMobile = false,
   payload,
   oceanTurmoil,
   loading,
@@ -76,7 +79,7 @@ export function WeatherDisruptionsPanel({
   onClose,
 }: WeatherDisruptionsPanelProps) {
   const panelRef = useRef<HTMLElement>(null);
-  useDismissOverlay(open, onClose, panelRef, 'weather');
+  useDismissOverlay(open && !isMobile, onClose, panelRef, 'weather');
   const [activeTab, setActiveTab] = useState<'ocean' | 'hazards'>('ocean');
   const [categoryFilter, setCategoryFilter] = useState<'all' | WeatherDisruptionCategory>('all');
 
@@ -90,80 +93,14 @@ export function WeatherDisruptionsPanel({
 
   const severeCount = events.filter((e) => e.severity === 'red' || e.severity === 'orange').length;
   const isBusy = loading || loadingTurmoil;
+  const subtitleText = `${turmoilEvents.length} ocean 24–48h · ${events.length} hazards${
+    severeCount > 0 ? ` · ${severeCount} elevated` : ''
+  }`;
 
-  return (
-    <PanelErrorBoundary title="Weather watch" resetKey={String(open)}>
-    <AnimatePresence>
-      {open && (
-        <motion.aside
-          key="weather-watch-panel"
-          variants={floatingPanelVariants}
-          initial="hidden"
-          animate="visible"
-          exit="exit"
-          aria-label="Live ocean turmoil and global weather hazard watch"
-          ref={panelRef}
-          data-testid="weather-disruptions-panel"
-          className="pointer-events-auto fixed right-3 bottom-24 z-30 flex w-[min(372px,calc(100vw-1.5rem))] max-h-[min(64vh,540px)] flex-col overflow-hidden rounded-2xl liquid-glass modal-luminous-shell sm:right-20 sm:bottom-24"
-        >
-      {/* Header */}
-      <div className="flex items-start justify-between gap-2 border-b border-slate-900/10 dark:border-white/10 px-4 py-3">
-        <div className="min-w-0">
-          <div className="flex items-center gap-2">
-            {activeTab === 'ocean' ? (
-              <Waves
-                className="h-4 w-4 text-cyan-600 dark:text-cyan-400 shrink-0"
-                aria-hidden="true"
-              />
-            ) : (
-              <CloudLightning
-                className="h-4 w-4 text-sky-600 dark:text-sky-400 shrink-0"
-                aria-hidden="true"
-              />
-            )}
-            <h2 className="truncate font-display text-sm font-semibold text-slate-950 dark:text-white">
-              Weather &amp; Ocean Turmoil Watch
-            </h2>
-          </div>
-          <p className="mt-0.5 text-[11px] text-slate-600 dark:text-slate-400">
-            <span className="font-mono tabular-nums">{turmoilEvents.length}</span> ocean 24–48h
-            <span aria-hidden="true"> · </span>
-            <span className="font-mono tabular-nums">{events.length}</span> hazards
-            {severeCount > 0 && (
-              <>
-                <span aria-hidden="true"> · </span>
-                <span className="font-medium text-rose-700 dark:text-rose-300">
-                  {severeCount} elevated
-                </span>
-              </>
-            )}
-          </p>
-        </div>
-
-        <div className="flex items-center gap-1 shrink-0">
-          <button
-            type="button"
-            onClick={onRefresh}
-            disabled={isBusy}
-            aria-label="Refresh live weather and ocean turmoil feeds"
-            title="Refresh live global weather & 24–48h ocean turmoil"
-            className="glass-interactive flex h-7 w-7 items-center justify-center rounded-lg text-slate-600 dark:text-slate-300 hover:bg-slate-900/10 dark:hover:bg-white/10 hover:text-slate-950 dark:hover:text-white disabled:opacity-50"
-          >
-            <RefreshCw className={`h-3.5 w-3.5 ${isBusy ? 'animate-spin' : ''}`} />
-          </button>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Close weather and ocean watch panel"
-            className="glass-interactive flex h-7 w-7 items-center justify-center rounded-lg text-slate-600 dark:text-slate-300 hover:bg-slate-900/10 dark:hover:bg-white/10 hover:text-slate-950 dark:hover:text-white"
-          >
-            <X className="h-4 w-4" />
-          </button>
-        </div>
-      </div>
-
+  const watchContent = (
+    <div className="flex flex-1 min-h-0 flex-col">
       {/* Mode Tabs + Inline Map Visibility Switches */}
-      <div className="flex items-center justify-between gap-2 border-b border-slate-900/10 dark:border-white/10 px-3.5 py-2">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-900/10 dark:border-white/10 px-3.5 py-2 md:px-3.5">
         <div
           role="tablist"
           aria-label="Watch feed tabs"
@@ -483,9 +420,115 @@ export function WeatherDisruptionsPanel({
           </div>
         </>
       )}
-        </motion.aside>
+    </div>
+  );
+
+  return (
+    <PanelErrorBoundary title="Weather watch" resetKey={String(open)}>
+      {isMobile ? (
+        <MobileBottomSheet
+          open={open}
+          title="Weather & Ocean Watch"
+          subtitle={subtitleText}
+          icon={
+            activeTab === 'ocean' ? (
+              <Waves className="h-5 w-5 text-cyan-600 dark:text-cyan-400" aria-hidden="true" />
+            ) : (
+              <CloudLightning className="h-5 w-5 text-sky-600 dark:text-sky-400" aria-hidden="true" />
+            )
+          }
+          testId="weather-disruptions-panel"
+          closeLabel="Close weather and ocean watch"
+          headerActions={
+            <button
+              type="button"
+              onClick={onRefresh}
+              disabled={isBusy}
+              aria-label="Refresh live weather and ocean turmoil feeds"
+              className="flex h-10 w-10 items-center justify-center rounded-xl border border-slate-900/10 dark:border-white/12 bg-slate-900/[0.04] dark:bg-white/[0.06] text-slate-700 dark:text-slate-200 disabled:opacity-50"
+            >
+              <RefreshCw className={`h-4 w-4 ${isBusy ? 'animate-spin' : ''}`} />
+            </button>
+          }
+          onClose={onClose}
+        >
+          <div className="-mx-4 -my-3.5 flex flex-col">{watchContent}</div>
+        </MobileBottomSheet>
+      ) : (
+        <AnimatePresence>
+          {open && (
+            <motion.aside
+              key="weather-watch-panel"
+              variants={floatingPanelVariants}
+              initial="hidden"
+              animate="visible"
+              exit="exit"
+              aria-label="Live ocean turmoil and global weather hazard watch"
+              ref={panelRef}
+              data-testid="weather-disruptions-panel"
+              className="pointer-events-auto fixed right-[4.75rem] bottom-24 z-30 flex w-[372px] max-w-[calc(100vw-6rem)] max-h-[min(64vh,540px)] flex-col overflow-hidden rounded-2xl liquid-glass modal-luminous-shell"
+            >
+              {/* Desktop Header */}
+              <div className="flex items-start justify-between gap-2 border-b border-slate-900/10 dark:border-white/10 px-4 py-3">
+                <div className="min-w-0">
+                  <div className="flex items-center gap-2">
+                    {activeTab === 'ocean' ? (
+                      <Waves
+                        className="h-4 w-4 text-cyan-600 dark:text-cyan-400 shrink-0"
+                        aria-hidden="true"
+                      />
+                    ) : (
+                      <CloudLightning
+                        className="h-4 w-4 text-sky-600 dark:text-sky-400 shrink-0"
+                        aria-hidden="true"
+                      />
+                    )}
+                    <h2 className="truncate font-display text-sm font-semibold text-slate-950 dark:text-white">
+                      Weather &amp; Ocean Turmoil Watch
+                    </h2>
+                  </div>
+                  <p className="mt-0.5 text-[11px] text-slate-600 dark:text-slate-400">
+                    <span className="font-mono tabular-nums">{turmoilEvents.length}</span> ocean 24–48h
+                    <span aria-hidden="true"> · </span>
+                    <span className="font-mono tabular-nums">{events.length}</span> hazards
+                    {severeCount > 0 && (
+                      <>
+                        <span aria-hidden="true"> · </span>
+                        <span className="font-medium text-rose-700 dark:text-rose-300">
+                          {severeCount} elevated
+                        </span>
+                      </>
+                    )}
+                  </p>
+                </div>
+
+                <div className="flex items-center gap-1 shrink-0">
+                  <button
+                    type="button"
+                    onClick={onRefresh}
+                    disabled={isBusy}
+                    aria-label="Refresh live weather and ocean turmoil feeds"
+                    title="Refresh live global weather & 24–48h ocean turmoil"
+                    className="glass-interactive flex h-8 w-8 items-center justify-center rounded-lg text-slate-600 dark:text-slate-300 hover:bg-slate-900/10 dark:hover:bg-white/10 hover:text-slate-950 dark:hover:text-white disabled:opacity-50"
+                  >
+                    <RefreshCw className={`h-3.5 w-3.5 ${isBusy ? 'animate-spin' : ''}`} />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={onClose}
+                    aria-label="Close weather and ocean watch panel"
+                    className="glass-interactive flex h-8 w-8 items-center justify-center rounded-lg text-slate-600 dark:text-slate-300 hover:bg-slate-900/10 dark:hover:bg-white/10 hover:text-slate-950 dark:hover:text-white"
+                  >
+                    <X className="h-4 w-4" />
+                  </button>
+                </div>
+              </div>
+
+              {watchContent}
+            </motion.aside>
+          )}
+        </AnimatePresence>
       )}
-    </AnimatePresence>
     </PanelErrorBoundary>
   );
 }

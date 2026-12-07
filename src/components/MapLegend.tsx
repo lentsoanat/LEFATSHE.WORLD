@@ -1,5 +1,4 @@
-import { useState } from 'react';
-import { ChevronDown, ChevronUp, Map as MapIcon } from 'lucide-react';
+import { ChevronUp, Map as MapIcon, X } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
 import {
   CHOROPLETH_METRICS,
@@ -20,6 +19,7 @@ import {
 import { OCEAN_TURMOIL_META } from '../utils/oceanTurmoil';
 import { WEATHER_CATEGORY_META } from '../utils/weatherDisruptions';
 import { leftPanelVariants } from '../utils/motionPresets';
+import { MobileBottomSheet } from './MobileBottomSheet';
 
 interface MapLegendProps {
   activeMetric: ChoroplethMetricKey;
@@ -32,7 +32,12 @@ interface MapLegendProps {
   weatherDisruptionsCount: number;
   bottomDockVisible: boolean;
   liveFeedVisible: boolean;
+  radioTunerVisible?: boolean;
+  expanded: boolean;
+  isMobile?: boolean;
   freshnessLabel?: string;
+  onToggleExpanded: () => void;
+  onClose: () => void;
   onToggleParticleLayer?: (layer: keyof MapParticleLayers) => void;
 }
 
@@ -61,11 +66,14 @@ export function MapLegend({
   weatherDisruptionsCount,
   bottomDockVisible,
   liveFeedVisible,
+  radioTunerVisible = false,
+  expanded,
+  isMobile = false,
   freshnessLabel,
+  onToggleExpanded,
+  onClose,
   onToggleParticleLayer,
 }: MapLegendProps) {
-  const [expanded, setExpanded] = useState(false);
-
   const activeMeta =
     CHOROPLETH_METRICS.find((m) => m.key === activeMetric) ?? CHOROPLETH_METRICS[0];
   const minStop = choroplethScale.stops[0];
@@ -75,85 +83,18 @@ export function MapLegend({
 
   const sourceCredit = activeMeta.sourceCredit;
 
-  // Position dynamically above the bottom dock and/or live ticker so zero overlap occurs at any width
+  // Position dynamically above the desktop bottom dock and/or live ticker so zero overlap occurs
   const bottomOffsetClass =
     bottomDockVisible && liveFeedVisible
-      ? 'bottom-[calc(9.25rem+env(safe-area-inset-bottom,0px))] sm:bottom-[7.75rem]'
+      ? 'bottom-[7.75rem]'
       : bottomDockVisible
-        ? 'bottom-[calc(6.85rem+env(safe-area-inset-bottom,0px))] sm:bottom-[5.5rem]'
+        ? 'bottom-[5.5rem]'
         : liveFeedVisible
-          ? 'bottom-[calc(3rem+env(safe-area-inset-bottom,0px))] sm:bottom-12'
-          : 'bottom-[max(0.75rem,env(safe-area-inset-bottom,0px))] sm:bottom-4';
+          ? 'bottom-12'
+          : 'bottom-4';
 
-  return (
-    <aside
-      aria-label="Map choropleth scale and symbol legend"
-      className={`pointer-events-none fixed left-3 sm:left-5 z-20 flex flex-col items-start transition-[bottom] duration-200 ${bottomOffsetClass}`}
-    >
-      <AnimatePresence initial={false} mode="popLayout">
-        {!expanded ? (
-          <motion.button
-            key="legend-collapsed"
-            variants={leftPanelVariants}
-            initial="hidden"
-            animate="visible"
-            exit="exit"
-            type="button"
-            data-testid="map-legend-toggle"
-            aria-expanded={false}
-            onClick={() => setExpanded(true)}
-            title="Expand map legend (choropleth scale & symbols)"
-            className="pointer-events-auto glass-interactive flex items-center gap-2.5 rounded-2xl liquid-glass px-3.5 py-2 text-xs font-medium text-slate-800 dark:text-slate-100 hover:border-cyan-500/40"
-          >
-            <MapIcon className="h-3.5 w-3.5 text-cyan-600 dark:text-cyan-400 shrink-0" aria-hidden="true" />
-            <span className="font-semibold">Legend</span>
-            <span
-              aria-hidden="true"
-              className="flex h-2 w-14 overflow-hidden rounded-full ring-1 ring-slate-900/12 dark:ring-white/15"
-            >
-              {CHOROPLETH_PALETTE.map((hex) => (
-                <span key={hex} className="flex-1" style={{ backgroundColor: hex }} />
-              ))}
-            </span>
-            <span className="hidden sm:inline max-w-[9rem] truncate font-mono text-[10.5px] text-slate-600 dark:text-slate-300">
-              {freshnessLabel ? freshnessLabel.split(' · ')[0] : activeMeta.shortLabel}
-            </span>
-            <ChevronUp className="h-3.5 w-3.5 text-slate-400" aria-hidden="true" />
-          </motion.button>
-        ) : (
-          <motion.div
-            key="legend-expanded"
-            variants={leftPanelVariants}
-            initial="hidden"
-            animate="visible"
-            exit="exit"
-            data-testid="map-legend-panel"
-            className="pointer-events-auto w-[300px] max-w-[calc(100vw-1.5rem)] max-h-[min(70vh,550px)] flex flex-col overflow-hidden rounded-2xl liquid-glass modal-luminous-shell"
-          >
-            {/* Header */}
-            <div className="shrink-0 flex items-center justify-between gap-2 border-b border-slate-900/10 dark:border-white/10 px-3.5 py-2">
-              <div className="flex items-center gap-2 min-w-0">
-                <MapIcon className="h-3.5 w-3.5 text-cyan-600 dark:text-cyan-400 shrink-0" aria-hidden="true" />
-                <div className="min-w-0">
-                  <h2 className="font-display text-xs font-bold tracking-wide text-slate-950 dark:text-white truncate">
-                    Map Legend
-                  </h2>
-                </div>
-              </div>
-              <button
-                type="button"
-                data-testid="map-legend-collapse"
-                onClick={() => setExpanded(false)}
-                aria-label="Collapse map legend"
-                title="Collapse legend"
-                className="glass-interactive flex h-7 w-7 items-center justify-center rounded-lg text-slate-500 dark:text-slate-400 hover:bg-slate-900/10 dark:hover:bg-white/10 hover:text-slate-950 dark:hover:text-white"
-              >
-                <ChevronDown className="h-4 w-4" />
-              </button>
-            </div>
-
-            {/* Scrollable Body */}
-            <div className="flex-1 min-h-0 overflow-y-auto px-3.5 py-2.5 space-y-2.5 atlas-scroll">
+  const legendContent = (
+    <div className="space-y-3">
               {/* 1. Choropleth Heatmap Color Scale */}
               <section aria-label="Choropleth heatmap scale">
                 <div className="flex items-baseline justify-between gap-2">
@@ -434,6 +375,100 @@ export function MapLegend({
                   </div>
                 </div>
               </section>
+    </div>
+  );
+
+  if (isMobile) {
+    return (
+      <MobileBottomSheet
+        open={expanded}
+        title="Map Legend"
+        subtitle={activeMeta.label}
+        icon={<MapIcon className="h-5 w-5 text-cyan-600 dark:text-cyan-400" aria-hidden="true" />}
+        testId="map-legend-mobile-sheet"
+        closeLabel="Close map legend"
+        onClose={onClose}
+      >
+        {legendContent}
+      </MobileBottomSheet>
+    );
+  }
+
+  return (
+    <aside
+      data-testid="map-legend"
+      aria-label="Map choropleth scale and symbol legend"
+      className={`pointer-events-none fixed flex flex-col items-start transition-[bottom,left] duration-200 ${
+        radioTunerVisible ? 'left-[23.75rem]' : 'left-5'
+      } ${
+        expanded ? 'z-[25]' : 'z-20'
+      } ${bottomOffsetClass}`}
+    >
+      <AnimatePresence initial={false} mode="popLayout">
+        {!expanded ? (
+          <motion.button
+            key="legend-collapsed"
+            variants={leftPanelVariants}
+            initial="hidden"
+            animate="visible"
+            exit="exit"
+            type="button"
+            data-testid="map-legend-toggle"
+            aria-expanded={false}
+            onClick={onToggleExpanded}
+            title="Expand map legend (choropleth scale & symbols)"
+            className="pointer-events-auto glass-interactive flex items-center gap-2.5 rounded-2xl liquid-glass px-3.5 py-2 text-xs font-medium text-slate-800 dark:text-slate-100 hover:border-cyan-500/40"
+          >
+            <MapIcon className="h-3.5 w-3.5 text-cyan-600 dark:text-cyan-400 shrink-0" aria-hidden="true" />
+            <span className="font-semibold">Legend</span>
+            <span
+              aria-hidden="true"
+              className="flex h-2 w-14 overflow-hidden rounded-full ring-1 ring-slate-900/12 dark:ring-white/15"
+            >
+              {CHOROPLETH_PALETTE.map((hex) => (
+                <span key={hex} className="flex-1" style={{ backgroundColor: hex }} />
+              ))}
+            </span>
+            <span className="max-w-[9rem] truncate font-mono text-[10.5px] text-slate-600 dark:text-slate-300">
+              {freshnessLabel ? freshnessLabel.split(' · ')[0] : activeMeta.shortLabel}
+            </span>
+            <ChevronUp className="h-3.5 w-3.5 text-slate-400" aria-hidden="true" />
+          </motion.button>
+        ) : (
+          <motion.div
+            key="legend-expanded"
+            variants={leftPanelVariants}
+            initial="hidden"
+            animate="visible"
+            exit="exit"
+            data-testid="map-legend-panel"
+            className="pointer-events-auto w-[300px] max-w-[calc(100vw-2.5rem)] max-h-[min(70vh,550px)] flex flex-col overflow-hidden rounded-2xl liquid-glass modal-luminous-shell"
+          >
+            {/* Header */}
+            <div className="shrink-0 flex items-center justify-between gap-2 border-b border-slate-900/10 dark:border-white/10 px-3.5 py-2.5">
+              <div className="flex items-center gap-2 min-w-0">
+                <MapIcon className="h-3.5 w-3.5 text-cyan-600 dark:text-cyan-400 shrink-0" aria-hidden="true" />
+                <div className="min-w-0">
+                  <h2 className="font-display text-xs font-bold tracking-wide text-slate-950 dark:text-white truncate">
+                    Map Legend
+                  </h2>
+                </div>
+              </div>
+              <button
+                type="button"
+                data-testid="map-legend-collapse"
+                onClick={onClose}
+                aria-label="Close map legend"
+                title="Close legend"
+                className="glass-interactive flex h-8 w-8 items-center justify-center rounded-lg text-slate-500 dark:text-slate-400 hover:bg-slate-900/10 dark:hover:bg-white/10 hover:text-slate-950 dark:hover:text-white"
+              >
+                <X className="h-4 w-4" aria-hidden="true" />
+              </button>
+            </div>
+
+            {/* Scrollable Body */}
+            <div className="flex-1 min-h-0 overflow-y-auto px-3.5 py-2.5 atlas-scroll">
+              {legendContent}
             </div>
           </motion.div>
         )}

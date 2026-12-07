@@ -16,8 +16,12 @@ import {
   GitCompareArrows,
   History,
   Link2,
+  Loader2,
   Maximize2,
   Minimize2,
+  Pause,
+  Play,
+  Radio,
   Sparkles,
   Tv,
   Wind,
@@ -37,11 +41,14 @@ import type {
   CountryMetadata,
   CountryOfficialStatsPayload,
   CountryOverviewMetrics,
+  CountryRadioPayload,
   CountrySectorReport,
   CountryTrendsSentiment,
   DrawerTab,
   EncyclopediaSourceId,
   IndustrySectorId,
+  RadioPlaybackStatus,
+  RadioStation,
   RegionFocus,
   SectorWorkforceProfile,
   TimeHorizon,
@@ -60,6 +67,7 @@ import {
   formatYears,
 } from '../utils/atlasMath';
 import { CountryFlag } from './CountryFlag';
+import { CountryRadioTab } from './CountryRadioTab';
 import { PanelErrorBoundary } from './PanelErrorBoundary';
 import { LABOR_SEGMENT_META, computeLaborDynamics } from '../utils/laborDynamics';
 
@@ -171,10 +179,26 @@ interface CountryDrawerProps {
     sectorId: IndustrySectorId,
     forceRefresh?: boolean
   ) => void;
+  radioPayload?: CountryRadioPayload | null;
+  isLoadingRadio?: boolean;
+  radioError?: string | null;
+  isOnline?: boolean;
+  radioActiveCountryIso3?: string | null;
+  radioCurrentStationId?: string | null;
+  radioPlaybackStatus?: RadioPlaybackStatus;
+  radioPlaybackError?: string | null;
+  onPlayRadioStation?: (
+    station: RadioStation,
+    country: CountryMetadata,
+    list: RadioStation[]
+  ) => void;
+  onPlayNextRadioStation?: () => void;
+  onRefreshRadio?: () => void;
 }
 
 const TABS: Array<{ id: DrawerTab; label: string }> = [
   { id: 'overview', label: 'Overview' },
+  { id: 'radio', label: 'Live Radio' },
   { id: 'simulator', label: '10–20Y Simulator' },
   { id: 'ai-trends', label: 'AI & Trends' },
   { id: 'sectors', label: 'Sectors' },
@@ -275,6 +299,17 @@ export function CountryDrawer({
   onRequestBriefing,
   onRequestSectorReport,
   onRequestWorkforce,
+  radioPayload = null,
+  isLoadingRadio = false,
+  radioError = null,
+  isOnline = true,
+  radioActiveCountryIso3 = null,
+  radioCurrentStationId = null,
+  radioPlaybackStatus = 'idle',
+  radioPlaybackError = null,
+  onPlayRadioStation,
+  onPlayNextRadioStation,
+  onRefreshRadio,
 }: CountryDrawerProps) {
   const [expanded, setExpanded] = useState(false);
   const [heroImgFailed, setHeroImgFailed] = useState(false);
@@ -497,67 +532,92 @@ export function CountryDrawer({
                 }`
           }`}
         >
-      {/* Drawer Header */}
-      <div className="shrink-0 flex items-start justify-between gap-2 sm:gap-3 border-b border-slate-900/10 dark:border-white/10 px-3.5 pt-[max(0.85rem,env(safe-area-inset-top))] pb-3 sm:px-5 sm:py-4">
-        <div className="flex items-center gap-3.5 min-w-0">
-          <CountryFlag
-            svgUrl={country.flagSvg}
-            pngUrl={country.flagPng}
-            alt={country.flagAlt}
-            iso2={country.cca2}
-            size="lg"
-          />
-          <div className="min-w-0">
-            <h2 className="truncate font-display text-lg font-bold tracking-tight text-slate-950 dark:text-white">
-              {country.name}
-            </h2>
-            <p className="mt-0.5 truncate text-xs text-slate-600 dark:text-slate-400">
-              {africaRankInfo && (
-                <>
-                  <span className="font-mono font-semibold text-cyan-700 dark:text-cyan-300 tabular-nums">
-                    #{africaRankInfo.rank}
-                  </span>{' '}
-                  {africaRankInfo.metricShortLabel}
-                  <span aria-hidden="true"> · </span>
-                </>
-              )}
-              {country.capital}
-              <span aria-hidden="true"> · </span>
-              {country.africaSubregion ?? country.subregion}
-              <span aria-hidden="true"> · </span>
-              <span className="font-mono text-slate-700 dark:text-slate-300">{country.cca3}</span>
-            </p>
+      {/* Drawer Header — Row 1: Identity + Window Controls, Row 2: Quick Actions */}
+      <div className="shrink-0 flex flex-col gap-2.5 border-b border-slate-900/10 dark:border-white/10 px-3.5 pt-[max(0.85rem,env(safe-area-inset-top))] pb-3 sm:px-5 sm:py-3.5">
+        <div className="flex items-start justify-between gap-3">
+          <div className="flex items-center gap-3.5 min-w-0 flex-1">
+            <CountryFlag
+              svgUrl={country.flagSvg}
+              pngUrl={country.flagPng}
+              alt={country.flagAlt}
+              iso2={country.cca2}
+              size="lg"
+              waving
+            />
+            <div className="min-w-0 flex-1">
+              <h2 className="truncate font-display text-lg font-bold tracking-tight text-slate-950 dark:text-white">
+                {country.name}
+              </h2>
+              <p className="mt-0.5 truncate text-xs text-slate-600 dark:text-slate-400">
+                {africaRankInfo && (
+                  <>
+                    <span className="font-mono font-semibold text-cyan-700 dark:text-cyan-300 tabular-nums">
+                      #{africaRankInfo.rank}
+                    </span>{' '}
+                    {africaRankInfo.metricShortLabel}
+                    <span aria-hidden="true"> · </span>
+                  </>
+                )}
+                {country.capital}
+                <span aria-hidden="true"> · </span>
+                {country.africaSubregion ?? country.subregion}
+                <span aria-hidden="true"> · </span>
+                <span className="font-mono text-slate-700 dark:text-slate-300">{country.cca3}</span>
+              </p>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-1.5 shrink-0">
+            {hasPrevNext && (
+              <div
+                role="group"
+                aria-label="Browse ranked countries"
+                className="hidden sm:flex items-center overflow-hidden rounded-lg border border-slate-900/12 dark:border-white/10 bg-white/70 dark:bg-white/[0.04]"
+              >
+                <button
+                  type="button"
+                  onClick={() => onStepCountry(-1)}
+                  aria-label="Previous ranked country"
+                  title="Previous ranked nation (Press [)"
+                  className="flex h-8 w-7 items-center justify-center text-slate-600 dark:text-slate-300 hover:bg-slate-900/10 dark:hover:bg-white/10 hover:text-slate-950 dark:hover:text-white transition-colors border-r border-slate-900/10 dark:border-white/10"
+                >
+                  <ChevronLeft className="h-3.5 w-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onStepCountry(1)}
+                  aria-label="Next ranked country"
+                  title="Next ranked nation (Press ])"
+                  className="flex h-8 w-7 items-center justify-center text-slate-600 dark:text-slate-300 hover:bg-slate-900/10 dark:hover:bg-white/10 hover:text-slate-950 dark:hover:text-white transition-colors"
+                >
+                  <ChevronRight className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            )}
+
+            <button
+              type="button"
+              onClick={() => setExpanded((e) => !e)}
+              aria-label={expanded ? 'Exit full screen' : 'Expand full screen'}
+              className="glass-interactive hidden sm:flex h-8 w-8 items-center justify-center rounded-lg border border-slate-900/12 dark:border-white/10 bg-white/70 dark:bg-white/[0.05] text-slate-600 dark:text-slate-300 hover:bg-slate-900/10 dark:hover:bg-white/10 hover:text-slate-950 dark:hover:text-white"
+            >
+              {expanded ? <Minimize2 className="h-3.5 w-3.5" /> : <Maximize2 className="h-3.5 w-3.5" />}
+            </button>
+
+            <button
+              type="button"
+              onClick={onClose}
+              data-testid="close-country-drawer"
+              aria-label="Close country drawer"
+              className="glass-interactive flex h-8 w-8 items-center justify-center rounded-lg border border-slate-900/12 dark:border-white/10 bg-white/70 dark:bg-white/[0.05] text-slate-600 dark:text-slate-300 hover:bg-slate-900/10 dark:hover:bg-white/10 hover:text-slate-950 dark:hover:text-white"
+            >
+              <X className="h-4 w-4" />
+            </button>
           </div>
         </div>
 
-        <div className="flex items-center gap-1.5 shrink-0">
-          {hasPrevNext && (
-            <div
-              role="group"
-              aria-label="Browse ranked countries"
-              className="hidden sm:flex items-center overflow-hidden rounded-lg border border-slate-900/12 dark:border-white/10 bg-white/70 dark:bg-white/[0.04]"
-            >
-              <button
-                type="button"
-                onClick={() => onStepCountry(-1)}
-                aria-label="Previous ranked country"
-                title="Previous ranked nation (Press [)"
-                className="flex h-8 w-7 items-center justify-center text-slate-600 dark:text-slate-300 hover:bg-slate-900/10 dark:hover:bg-white/10 hover:text-slate-950 dark:hover:text-white transition-colors border-r border-slate-900/10 dark:border-white/10"
-              >
-                <ChevronLeft className="h-3.5 w-3.5" />
-              </button>
-              <button
-                type="button"
-                onClick={() => onStepCountry(1)}
-                aria-label="Next ranked country"
-                title="Next ranked nation (Press ])"
-                className="flex h-8 w-7 items-center justify-center text-slate-600 dark:text-slate-300 hover:bg-slate-900/10 dark:hover:bg-white/10 hover:text-slate-950 dark:hover:text-white transition-colors"
-              >
-                <ChevronRight className="h-3.5 w-3.5" />
-              </button>
-            </div>
-          )}
-
+        {/* Row 2: Contextual Action Bar */}
+        <div className="flex flex-wrap items-center gap-1.5">
           <button
             type="button"
             data-testid="drawer-open-flow-btn"
@@ -567,7 +627,26 @@ export function CountryDrawer({
             className="glass-interactive flex h-8 items-center gap-1.5 rounded-lg border border-cyan-600/35 dark:border-cyan-400/35 bg-cyan-600/12 dark:bg-cyan-500/15 px-2.5 text-xs font-semibold text-cyan-950 dark:text-cyan-100 hover:bg-cyan-600/20 dark:hover:bg-cyan-500/25 whitespace-nowrap"
           >
             <GitBranch className="h-3.5 w-3.5" aria-hidden="true" />
-            <span>Flow</span>
+            <span>Metric Flow</span>
+          </button>
+
+          <button
+            type="button"
+            data-testid="drawer-open-radio-btn"
+            onClick={() => onChangeTab('radio')}
+            aria-pressed={activeTab === 'radio'}
+            aria-label={`Open Top 10 Live Radio stations for ${country.name}`}
+            title={`Listen to Top 10 Live Radio broadcasts from ${country.name}`}
+            className={`glass-interactive flex h-8 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium whitespace-nowrap ${
+              activeTab === 'radio' ||
+              (radioActiveCountryIso3?.toUpperCase() === country.cca3.toUpperCase() &&
+                radioPlaybackStatus === 'playing')
+                ? 'border-cyan-500/50 bg-cyan-500/18 text-cyan-950 dark:text-cyan-100'
+                : 'border-cyan-500/25 bg-cyan-50/75 dark:bg-cyan-500/10 text-cyan-950 dark:text-cyan-100 hover:bg-cyan-500/18'
+            }`}
+          >
+            <Radio className="h-3.5 w-3.5 text-cyan-600 dark:text-cyan-400" aria-hidden="true" />
+            <span>Live Radio</span>
           </button>
 
           {onOpenYouTubeNews && (
@@ -579,14 +658,14 @@ export function CountryDrawer({
               aria-pressed={youtubePlayerOpen}
               aria-label={`Watch live YouTube news and channels for ${country.name}`}
               title={`Watch live YouTube news and channels for ${country.name}`}
-              className={`glass-interactive flex h-8 items-center gap-1.5 rounded-lg border px-2 text-xs font-medium whitespace-nowrap ${
+              className={`glass-interactive flex h-8 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium whitespace-nowrap ${
                 youtubePlayerOpen
                   ? 'border-rose-500/45 bg-rose-500/18 text-rose-900 dark:text-rose-100'
                   : 'border-rose-500/30 bg-rose-50/75 dark:bg-rose-500/10 text-rose-900 dark:text-rose-100 hover:bg-rose-500/18'
               }`}
             >
               <Tv className="h-3.5 w-3.5 text-rose-600 dark:text-rose-400" aria-hidden="true" />
-              <span className="hidden xl:inline">TV</span>
+              <span>News TV</span>
             </button>
           )}
 
@@ -596,21 +675,21 @@ export function CountryDrawer({
             aria-pressed={isPinnedForCompare}
             aria-label={isPinnedForCompare ? 'Unpin from comparison' : 'Pin country for comparison'}
             title={isPinnedForCompare ? 'Pinned for comparison' : 'Pin country for comparison'}
-            className={`glass-interactive flex h-8 items-center gap-1.5 rounded-lg border px-2 text-xs font-medium whitespace-nowrap ${
+            className={`glass-interactive flex h-8 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium whitespace-nowrap ${
               isPinnedForCompare
                 ? 'border-amber-500/45 bg-amber-500/18 text-amber-900 dark:text-amber-100'
                 : 'border-slate-900/12 dark:border-white/10 bg-white/70 dark:bg-white/[0.05] text-slate-700 dark:text-slate-300 hover:bg-slate-900/10 dark:hover:bg-white/10 hover:text-slate-950 dark:hover:text-white'
             }`}
           >
             <GitCompareArrows className="h-3.5 w-3.5" aria-hidden="true" />
-            <span className="hidden lg:inline">{isPinnedForCompare ? 'Pinned' : 'Compare'}</span>
+            <span>{isPinnedForCompare ? 'Pinned' : 'Compare'}</span>
           </button>
 
           {isPinnedForCompare && compareCount >= 2 && (
             <button
               type="button"
               onClick={onOpenCompare}
-              className="glass-interactive hidden sm:inline-flex items-center rounded-lg border border-cyan-600/35 dark:border-cyan-400/35 bg-cyan-600/15 dark:bg-cyan-500/20 px-2.5 py-1.5 text-xs font-medium text-cyan-900 dark:text-cyan-100 hover:bg-cyan-600/25 dark:hover:bg-cyan-500/30 whitespace-nowrap"
+              className="glass-interactive inline-flex h-8 items-center rounded-lg border border-cyan-600/35 dark:border-cyan-400/35 bg-cyan-600/15 dark:bg-cyan-500/20 px-2.5 text-xs font-medium text-cyan-900 dark:text-cyan-100 hover:bg-cyan-600/25 dark:hover:bg-cyan-500/30 whitespace-nowrap"
             >
               View Diff ({compareCount})
             </button>
@@ -622,7 +701,7 @@ export function CountryDrawer({
             aria-label="Share this country view"
             title={linkCopied ? 'Link copied' : 'Share this country, tab, and map view'}
             data-testid="share-deep-link-btn"
-            className={`glass-interactive flex h-8 items-center gap-1 rounded-lg border px-2 text-[11px] font-medium whitespace-nowrap ${
+            className={`glass-interactive ml-auto flex h-8 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium whitespace-nowrap ${
               linkCopied
                 ? 'border-emerald-500/45 bg-emerald-500/15 text-emerald-800 dark:text-emerald-200'
                 : 'border-slate-900/12 dark:border-white/10 bg-white/70 dark:bg-white/[0.05] text-slate-600 dark:text-slate-300 hover:bg-slate-900/10 dark:hover:bg-white/10 hover:text-slate-950 dark:hover:text-white'
@@ -634,27 +713,11 @@ export function CountryDrawer({
                 <span>Copied</span>
               </>
             ) : (
-              <Link2 className="h-3.5 w-3.5" aria-hidden="true" />
+              <>
+                <Link2 className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>Share</span>
+              </>
             )}
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setExpanded((e) => !e)}
-            aria-label={expanded ? 'Exit full screen' : 'Expand full screen'}
-            className="glass-interactive hidden sm:flex h-8 w-8 items-center justify-center rounded-lg border border-slate-900/12 dark:border-white/10 bg-white/70 dark:bg-white/[0.05] text-slate-600 dark:text-slate-300 hover:bg-slate-900/10 dark:hover:bg-white/10 hover:text-slate-950 dark:hover:text-white"
-          >
-            {expanded ? <Minimize2 className="h-3.5 w-3.5" /> : <Maximize2 className="h-3.5 w-3.5" />}
-          </button>
-
-          <button
-            type="button"
-            onClick={onClose}
-            data-testid="close-country-drawer"
-            aria-label="Close country drawer"
-            className="glass-interactive flex h-8 w-8 items-center justify-center rounded-lg border border-slate-900/12 dark:border-white/10 bg-white/70 dark:bg-white/[0.05] text-slate-600 dark:text-slate-300 hover:bg-slate-900/10 dark:hover:bg-white/10 hover:text-slate-950 dark:hover:text-white"
-          >
-            <X className="h-4 w-4" />
           </button>
         </div>
       </div>
@@ -718,90 +781,225 @@ export function CountryDrawer({
         {/* TAB 1: OVERVIEW */}
         {activeTab === 'overview' && (
           <div className="space-y-5">
-            {/* Photorealistic Wikimedia Country Hero Banner + Live Open-Meteo Weather */}
-            <div
-              data-testid="country-hero-banner"
-              className="relative overflow-hidden rounded-xl border border-slate-900/12 dark:border-white/12 bg-gradient-to-br from-slate-900 via-sky-950 to-slate-950 min-h-[148px]"
-            >
-              {heroPhotoUrl && (
-                <img
-                  src={heroPhotoUrl}
-                  alt={dossier?.wikipedia?.title || country.name}
-                  referrerPolicy="no-referrer"
-                  onError={() => setHeroImgFailed(true)}
-                  className="absolute inset-0 h-full w-full object-cover opacity-55"
-                />
-              )}
-              <div
-                aria-hidden="true"
-                className="absolute inset-0 bg-gradient-to-t from-slate-950/92 via-slate-950/55 to-slate-950/20"
-              />
-              <div className="relative z-10 flex h-full min-h-[148px] flex-col justify-between p-4">
-                <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-200/90">
-                  <span className="font-medium">
-                    {country.officialName}
-                  </span>
-                  {country.latlng && (
-                    <span className="font-mono text-[10.5px] text-sky-200/90 tabular-nums">
-                      {Math.abs(country.latlng[0]).toFixed(2)}°
-                      {country.latlng[0] >= 0 ? 'N' : 'S'},{' '}
-                      {Math.abs(country.latlng[1]).toFixed(2)}°
-                      {country.latlng[1] >= 0 ? 'E' : 'W'}
-                    </span>
-                  )}
-                </div>
+            {/* Photorealistic Wikimedia Country Hero Banner / Wind-Rippled Banner Flag + Live Weather */}
+            {(() => {
+              const isHeroFlagImage =
+                !heroPhotoUrl ||
+                /flag[_-]?of/i.test(heroPhotoUrl) ||
+                /flagcdn\.com/i.test(heroPhotoUrl);
+              const bannerFlagSrc = country.flagSvg || country.flagPng || heroPhotoUrl;
 
-                {/* Live Weather Strip from Open-Meteo */}
-                <div className="mt-4 flex flex-wrap items-end justify-between gap-3">
-                  <div className="min-w-0 flex-1">
-                    {dossier?.wikipedia?.description ? (
-                      <p className="line-clamp-2 text-xs text-slate-100/95">
-                        {dossier.wikipedia.description}
-                      </p>
-                    ) : (
-                      <p className="text-xs text-slate-200/85">
-                        {country.africaSubregion ?? country.subregion} · Capital: {country.capital}
-                      </p>
-                    )}
-                  </div>
-
-                  {liveWeather ? (
+              return (
+                <div
+                  data-testid="country-hero-banner"
+                  data-banner-flag-mode={isHeroFlagImage ? 'full-waving' : 'photo-with-flag'}
+                  className="relative overflow-hidden rounded-2xl border border-slate-900/14 dark:border-white/16 bg-gradient-to-br from-slate-900 via-sky-950 to-slate-950 min-h-[164px] shadow-[0_18px_36px_-18px_rgba(2,6,23,0.75)]"
+                >
+                  {isHeroFlagImage && bannerFlagSrc ? (
                     <div
-                      data-testid="live-weather-strip"
-                      className="flex flex-wrap items-center gap-2.5 rounded-lg bg-slate-950/72 px-3 py-1.5 text-[11px] text-slate-100 backdrop-blur-sm border border-white/15 shrink-0"
+                      data-testid="country-banner-flag"
+                      data-waving-flag="true"
+                      className="flag-wind-stage absolute inset-0 overflow-hidden"
                     >
-                      <span className="flex items-center gap-1.5 font-mono font-semibold text-amber-200 tabular-nums">
-                        <CloudSun className="h-3.5 w-3.5 text-amber-300" aria-hidden="true" />
-                        {liveWeather.temperatureC.toFixed(1)}°C
-                      </span>
-                      <span className="text-slate-200">
-                        {describeWmoWeatherCode(liveWeather.weatherCode)}
-                      </span>
-                      {liveWeather.humidityPct !== null && (
-                        <span className="hidden sm:inline-flex items-center gap-1 text-sky-200 font-mono tabular-nums">
-                          <Droplets className="h-3 w-3" aria-hidden="true" />
-                          {Math.round(liveWeather.humidityPct)}%
+                      <div className="flag-wind-banner-fabric relative h-full w-full">
+                        <img
+                          src={bannerFlagSrc}
+                          alt={country.flagAlt || country.name}
+                          referrerPolicy="no-referrer"
+                          onError={() => setHeroImgFailed(true)}
+                          className="h-full w-full scale-[1.08] object-cover opacity-72"
+                        />
+                        <span aria-hidden="true" className="flag-wind-sheen" />
+                        <span aria-hidden="true" className="flag-wind-hoist" />
+                      </div>
+                    </div>
+                  ) : heroPhotoUrl ? (
+                    <img
+                      src={heroPhotoUrl}
+                      alt={dossier?.wikipedia?.title || country.name}
+                      referrerPolicy="no-referrer"
+                      onError={() => setHeroImgFailed(true)}
+                      className="absolute inset-0 h-full w-full object-cover opacity-55"
+                    />
+                  ) : null}
+                  <div
+                    aria-hidden="true"
+                    className="absolute inset-0 bg-gradient-to-t from-slate-950/92 via-slate-950/52 to-slate-950/24"
+                  />
+                  <div className="relative z-10 flex h-full min-h-[164px] flex-col justify-between gap-3 p-4">
+                    <div className="flex items-start justify-between gap-3.5">
+                      <div className="min-w-0 flex-1 space-y-1">
+                        <span className="block text-xs font-semibold text-white/95 drop-shadow-[0_1px_2px_rgba(0,0,0,0.65)] leading-snug">
+                          {country.officialName}
                         </span>
-                      )}
-                      {liveWeather.windKmh !== null && (
-                        <span className="hidden sm:inline-flex items-center gap-1 text-slate-300 font-mono tabular-nums">
-                          <Wind className="h-3 w-3" aria-hidden="true" />
-                          {Math.round(liveWeather.windKmh)} km/h
-                        </span>
-                      )}
-                      {weatherWatch.level !== 'normal' && (
-                        <span className="inline-flex items-center gap-1 text-amber-300 font-semibold">
-                          <AlertTriangle className="h-3 w-3" aria-hidden="true" />
-                          {weatherWatch.level === 'warning' ? 'Alert' : 'Advisory'}
-                        </span>
+                        {country.latlng && (
+                          <span className="block font-mono text-[10.5px] text-sky-200/95 drop-shadow-[0_1px_2px_rgba(0,0,0,0.65)] tabular-nums">
+                            {Math.abs(country.latlng[0]).toFixed(2)}°
+                            {country.latlng[0] >= 0 ? 'N' : 'S'},{' '}
+                            {Math.abs(country.latlng[1]).toFixed(2)}°
+                            {country.latlng[1] >= 0 ? 'E' : 'W'}
+                          </span>
+                        )}
+                      </div>
+
+                      {!isHeroFlagImage && (
+                        <div data-testid="country-banner-flag" className="shrink-0">
+                          <CountryFlag
+                            svgUrl={country.flagSvg}
+                            pngUrl={country.flagPng}
+                            alt={country.flagAlt}
+                            iso2={country.cca2}
+                            size="banner"
+                            waving
+                          />
+                        </div>
                       )}
                     </div>
-                  ) : isLoadingDossier ? (
-                    <span className="text-[11px] text-slate-300/80">Syncing live weather…</span>
-                  ) : null}
+
+                    {/* Live Weather Strip from Open-Meteo */}
+                    <div className="mt-1 flex flex-wrap items-end justify-between gap-3">
+                      <div className="min-w-0 flex-1">
+                        {dossier?.wikipedia?.description ? (
+                          <p className="line-clamp-2 text-xs text-slate-100/95">
+                            {dossier.wikipedia.description}
+                          </p>
+                        ) : (
+                          <p className="text-xs text-slate-200/85">
+                            {country.africaSubregion ?? country.subregion} · Capital: {country.capital}
+                          </p>
+                        )}
+                      </div>
+
+                      {liveWeather ? (
+                        <div
+                          data-testid="live-weather-strip"
+                          className="flex flex-wrap items-center gap-2.5 rounded-xl bg-slate-950/68 px-3 py-1.5 text-[11px] text-slate-100 border border-white/18 shadow-[inset_0_1px_0_rgba(255,255,255,0.18)] shrink-0"
+                        >
+                          <span className="flex items-center gap-1.5 font-mono font-semibold text-amber-200 tabular-nums">
+                            <CloudSun className="h-3.5 w-3.5 text-amber-300" aria-hidden="true" />
+                            {liveWeather.temperatureC.toFixed(1)}°C
+                          </span>
+                          <span className="text-slate-200">
+                            {describeWmoWeatherCode(liveWeather.weatherCode)}
+                          </span>
+                          {liveWeather.humidityPct !== null && (
+                            <span className="hidden sm:inline-flex items-center gap-1 text-sky-200 font-mono tabular-nums">
+                              <Droplets className="h-3 w-3" aria-hidden="true" />
+                              {Math.round(liveWeather.humidityPct)}%
+                            </span>
+                          )}
+                          {liveWeather.windKmh !== null && (
+                            <span className="hidden sm:inline-flex items-center gap-1 text-slate-300 font-mono tabular-nums">
+                              <Wind className="h-3 w-3" aria-hidden="true" />
+                              {Math.round(liveWeather.windKmh)} km/h
+                            </span>
+                          )}
+                          {weatherWatch.level !== 'normal' && (
+                            <span className="inline-flex items-center gap-1 text-amber-300 font-semibold">
+                              <AlertTriangle className="h-3 w-3" aria-hidden="true" />
+                              {weatherWatch.level === 'warning' ? 'Alert' : 'Advisory'}
+                            </span>
+                          )}
+                        </div>
+                      ) : isLoadingDossier ? (
+                        <span className="text-[11px] text-slate-300/80">Syncing live weather…</span>
+                      ) : null}
+                    </div>
+                  </div>
                 </div>
-              </div>
-            </div>
+              );
+            })()}
+
+            {/* Instant Top 10 Live Radio Quick-Tune Strip */}
+            {onPlayRadioStation && (
+              <section
+                aria-label={`${country.name} live radio quick tune`}
+                data-testid="overview-radio-quick-strip"
+                className="liquid-glass-card flex items-center justify-between gap-3 rounded-xl border border-cyan-600/25 dark:border-cyan-400/28 px-3.5 py-2.5"
+              >
+                {(() => {
+                  const list = radioPayload?.stations ?? [];
+                  const isCountryTuned =
+                    radioActiveCountryIso3?.toUpperCase() === country.cca3.toUpperCase();
+                  const featured =
+                    (isCountryTuned && list.find((s) => s.id === radioCurrentStationId)) ||
+                    list[0] ||
+                    null;
+                  const isFeaturedPlaying =
+                    isCountryTuned &&
+                    featured !== null &&
+                    radioCurrentStationId === featured.id &&
+                    radioPlaybackStatus === 'playing';
+                  const isFeaturedBusy =
+                    isCountryTuned &&
+                    featured !== null &&
+                    radioCurrentStationId === featured.id &&
+                    (radioPlaybackStatus === 'connecting' || radioPlaybackStatus === 'buffering');
+
+                  return (
+                    <>
+                      <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                        <button
+                          type="button"
+                          disabled={!isOnline || (!featured && isLoadingRadio)}
+                          data-testid="overview-radio-play-btn"
+                          onClick={() => {
+                            if (featured) {
+                              onPlayRadioStation(featured, country, list);
+                            } else {
+                              onChangeTab('radio');
+                            }
+                          }}
+                          aria-label={
+                            isFeaturedPlaying
+                              ? `Pause ${featured?.name ?? 'radio'}`
+                              : `Play top live radio station in ${country.name}`
+                          }
+                          className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-cyan-600 text-white shadow-sm hover:bg-cyan-500 disabled:opacity-45 transition-colors"
+                        >
+                          {isFeaturedBusy || (isLoadingRadio && !featured) ? (
+                            <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                          ) : isFeaturedPlaying ? (
+                            <Pause className="h-3.5 w-3.5 fill-current" aria-hidden="true" />
+                          ) : (
+                            <Play className="h-3.5 w-3.5 translate-x-[0.5px] fill-current" aria-hidden="true" />
+                          )}
+                        </button>
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center gap-1.5 text-[10.5px] font-semibold text-cyan-800 dark:text-cyan-300">
+                            <Radio className="h-3 w-3 shrink-0" aria-hidden="true" />
+                            <span>Live Radio</span>
+                            {list.length > 0 && (
+                              <span className="font-mono text-slate-500 dark:text-slate-400 tabular-nums">
+                                · Top {list.length}
+                              </span>
+                            )}
+                          </div>
+                          <div className="truncate text-xs font-semibold text-slate-950 dark:text-white">
+                            {featured
+                              ? `#${featured.rank} ${featured.name}`
+                              : !isOnline
+                                ? 'Offline · Reconnect for live broadcasts'
+                                : isLoadingRadio
+                                  ? `Finding top stations in ${country.name}…`
+                                  : `Explore ${country.name} live radio`}
+                          </div>
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        data-testid="overview-radio-see-all-btn"
+                        onClick={() => onChangeTab('radio')}
+                        className="glass-interactive inline-flex items-center gap-1 rounded-lg border border-cyan-600/30 dark:border-cyan-400/30 bg-white/80 dark:bg-white/[0.08] px-2.5 py-1.5 text-[11px] font-semibold text-cyan-900 dark:text-cyan-100 hover:bg-white dark:hover:bg-white/[0.14] whitespace-nowrap shrink-0"
+                      >
+                        <span>All {list.length > 0 ? list.length : 10}</span>
+                        <ArrowRight className="h-3 w-3" aria-hidden="true" />
+                      </button>
+                    </>
+                  );
+                })()}
+              </section>
+            )}
 
             {/* In-App Grokipedia & Wikipedia Historical Deep Dive Launchers */}
             <section
@@ -1451,6 +1649,24 @@ export function CountryDrawer({
               </>
             )}
           </div>
+        )}
+
+        {/* TAB 1A: TOP 5 LIVE RADIO STATIONS */}
+        {activeTab === 'radio' && onPlayRadioStation && onPlayNextRadioStation && onRefreshRadio && (
+          <CountryRadioTab
+            country={country}
+            payload={radioPayload}
+            isLoading={isLoadingRadio}
+            loadError={radioError}
+            isOnline={isOnline}
+            activeCountryIso3={radioActiveCountryIso3}
+            currentStationId={radioCurrentStationId}
+            playbackStatus={radioPlaybackStatus}
+            playbackError={radioPlaybackError}
+            onPlayStation={onPlayRadioStation}
+            onPlayNextStation={onPlayNextRadioStation}
+            onRefresh={onRefreshRadio}
+          />
         )}
 
         {/* TAB 1B: 10–20 YEAR TRAJECTORY & SCENARIO SIMULATOR */}

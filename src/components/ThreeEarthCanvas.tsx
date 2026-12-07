@@ -21,6 +21,7 @@ import { buildExtrudedCountryGeometryData } from '../utils/countryExtrusion3D';
 import { interpolateGreatCircleWaypoints } from '../utils/intelligenceUtils';
 import { OCEAN_TURMOIL_META } from '../utils/oceanTurmoil';
 import { WEATHER_CATEGORY_META } from '../utils/weatherDisruptions';
+import { acquireWebGL2Context, detectWebGLCapability } from '../utils/webglSupport';
 
 const BLUE_MARBLE_URL =
   'https://cdn.jsdelivr.net/npm/three-globe/example/img/earth-blue-marble.jpg';
@@ -52,28 +53,6 @@ interface ThreeEarthCanvasProps {
   onWebglFallback?: () => void;
 }
 
-let cachedSoftwareGl: boolean | null = null;
-
-function detectSoftwareWebGL(): boolean {
-  if (cachedSoftwareGl !== null) return cachedSoftwareGl;
-  if (typeof document === 'undefined') return true;
-  try {
-    const gl = document.createElement('canvas').getContext('webgl2');
-    if (!gl) {
-      cachedSoftwareGl = true;
-      return true;
-    }
-    const ext = gl.getExtension('WEBGL_debug_renderer_info');
-    const param = ext ? ext.UNMASKED_RENDERER_WEBGL : gl.RENDERER;
-    const gpu = String(gl.getParameter(param) ?? '');
-    gl.getExtension('WEBGL_lose_context')?.loseContext();
-    cachedSoftwareGl = /SwiftShader|llvmpipe|softpipe|Software|Basic Render/i.test(gpu);
-    return cachedSoftwareGl;
-  } catch {
-    cachedSoftwareGl = true;
-    return true;
-  }
-}
 
 /**
  * Generates a calm, matte bathymetric ocean gradient canvas texture for Dark and Light 3D globes
@@ -347,7 +326,14 @@ export function ThreeEarthCanvas({
     const container = mountRef.current;
     if (!container) return;
 
-    const isSoftwareGl = detectSoftwareWebGL();
+    const webglCapability = detectWebGLCapability();
+    if (!webglCapability.supported) {
+      setStatus('error');
+      onFallbackRef.current?.();
+      return;
+    }
+
+    const isSoftwareGl = webglCapability.isSoftwareGl;
     const prefersReducedMotion =
       typeof window !== 'undefined' &&
       window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
@@ -355,10 +341,25 @@ export function ThreeEarthCanvas({
       (typeof window !== 'undefined' && window.matchMedia?.('(max-width: 800px)').matches) ||
       (typeof navigator !== 'undefined' && (navigator.hardwareConcurrency || 8) <= 4);
 
+    const antialias = !isSoftwareGl && !coarseDevice;
+    const canvas = document.createElement('canvas');
+    const context = acquireWebGL2Context(canvas, {
+      alpha: true,
+      antialias,
+      powerPreference: 'high-performance',
+    });
+    if (!context) {
+      setStatus('error');
+      onFallbackRef.current?.();
+      return;
+    }
+
     let renderer: THREE.WebGLRenderer;
     try {
       renderer = new THREE.WebGLRenderer({
-        antialias: !isSoftwareGl && !coarseDevice,
+        canvas,
+        context,
+        antialias,
         alpha: true,
         powerPreference: 'high-performance',
       });
@@ -1551,12 +1552,21 @@ export function ThreeEarthCanvas({
     document.addEventListener('visibilitychange', onVisibility);
 
     // WebGL context loss & recovery safety
+    let contextLossFallbackTimer = 0;
     const onContextLost = (e: Event) => {
       e.preventDefault();
       window.cancelAnimationFrame(frameId);
       window.clearTimeout(frameId);
+      window.clearTimeout(contextLossFallbackTimer);
+      contextLossFallbackTimer = window.setTimeout(() => {
+        if (!disposed) {
+          setStatus('error');
+          onFallbackRef.current?.();
+        }
+      }, 2500);
     };
     const onContextRestored = () => {
+      window.clearTimeout(contextLossFallbackTimer);
       requestRender();
     };
     renderer.domElement.addEventListener('webglcontextlost', onContextLost, false);
@@ -1566,6 +1576,7 @@ export function ThreeEarthCanvas({
       disposed = true;
       window.cancelAnimationFrame(frameId);
       window.clearTimeout(frameId);
+      window.clearTimeout(contextLossFallbackTimer);
       document.removeEventListener('visibilitychange', onVisibility);
       renderer.domElement.removeEventListener('webglcontextlost', onContextLost);
       renderer.domElement.removeEventListener('webglcontextrestored', onContextRestored);

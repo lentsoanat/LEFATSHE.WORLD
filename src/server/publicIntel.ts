@@ -654,7 +654,7 @@ export async function buildPublicPulse(): Promise<{
   const [population, gdp, headlines] = await Promise.all([
     fetchWorldBankPoint('WLD', 'SP.POP.TOTL'),
     fetchWorldBankPoint('WLD', 'NY.GDP.MKTP.CD'),
-    fetchGoogleNews('"Africa" (economy OR trade OR development)', 5),
+    fetchGoogleNews('("global economy" OR "world trade" OR "economic growth")', 5),
   ]);
   return {
     population,

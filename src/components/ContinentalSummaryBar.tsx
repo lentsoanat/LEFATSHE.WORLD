@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { ChevronDown, ChevronUp, Radio, Shuffle, TrendingUp, Tv } from 'lucide-react';
+import { ChevronDown, ChevronUp, Newspaper, Radio, Shuffle, TrendingUp, Tv } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
 import type {
   ChoroplethMetricKey,
@@ -32,6 +32,8 @@ interface ContinentalSummaryBarProps {
   onToggleLiveFeed?: () => void;
   youtubePlayerOpen?: boolean;
   onToggleYouTubePlayer?: () => void;
+  radioActive?: boolean;
+  onToggleRadio?: () => void;
   onSelectCountry: (country: CountryMetadata) => void;
   onSelectFastestGrowing: (iso3: string) => void;
   onExploreRandom: () => void;
@@ -49,6 +51,8 @@ export function ContinentalSummaryBar({
   onToggleLiveFeed,
   youtubePlayerOpen = false,
   onToggleYouTubePlayer,
+  radioActive = false,
+  onToggleRadio,
   onSelectCountry,
   onSelectFastestGrowing,
   onExploreRandom,
@@ -74,14 +78,14 @@ export function ContinentalSummaryBar({
       initial="hidden"
       animate="visible"
       exit="exit"
-      aria-label="Continental economic summary and discovery dock"
-      className={`pointer-events-none fixed inset-x-0 z-20 px-3 sm:px-5 transition-[bottom] duration-200 ${
+      aria-label="Regional economic summary and discovery dock"
+      className={`pointer-events-none fixed inset-x-0 z-20 hidden px-5 transition-[bottom] duration-200 md:block ${
         liveFeedVisible
           ? 'bottom-[calc(3rem+env(safe-area-inset-bottom,0px))]'
-          : 'bottom-[max(0.75rem,env(safe-area-inset-bottom,0px))] sm:bottom-4'
+          : 'bottom-4'
       }`}
     >
-      <div className="pointer-events-none mx-auto flex max-w-5xl flex-col items-center gap-2">
+      <div className="pointer-events-none mx-auto flex max-w-6xl flex-col items-center gap-2">
         <AnimatePresence initial={false} mode="popLayout">
           {tucked ? (
             <motion.button
@@ -360,6 +364,29 @@ export function ContinentalSummaryBar({
                     <span>Discover</span>
                   </button>
 
+                  {onToggleRadio && (
+                    <button
+                      type="button"
+                      onClick={onToggleRadio}
+                      aria-pressed={radioActive}
+                      aria-label={
+                        radioActive
+                          ? 'Open live country radio stations'
+                          : 'Listen to Top 10 live radio stations'
+                      }
+                      data-testid="dock-radio-btn"
+                      title="Listen to Top 10 live radio broadcasts per country (Press B)"
+                      className={`glass-interactive flex items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-xs font-medium whitespace-nowrap transition-colors ${
+                        radioActive
+                          ? 'border-cyan-500/45 bg-cyan-500/18 text-cyan-950 dark:text-cyan-100 glow-cyan'
+                          : 'border-slate-900/10 dark:border-white/10 bg-slate-900/[0.04] dark:bg-white/[0.05] text-slate-700 dark:text-slate-200 hover:border-cyan-500/40 hover:bg-cyan-500/10'
+                      }`}
+                    >
+                      <Radio className="h-3.5 w-3.5 text-cyan-600 dark:text-cyan-400" aria-hidden="true" />
+                      <span>Live Radio</span>
+                    </button>
+                  )}
+
                   {onToggleYouTubePlayer && (
                     <button
                       type="button"
@@ -400,7 +427,7 @@ export function ContinentalSummaryBar({
                           : 'border-slate-900/10 dark:border-white/10 bg-slate-900/[0.04] dark:bg-white/[0.05] text-slate-500 dark:text-slate-400 hover:text-slate-950 dark:hover:text-white'
                       }`}
                     >
-                      <Radio className="h-3.5 w-3.5" aria-hidden="true" />
+                      <Newspaper className="h-3.5 w-3.5" aria-hidden="true" />
                     </button>
                   )}
 

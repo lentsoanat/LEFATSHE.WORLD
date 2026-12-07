@@ -1,5 +1,6 @@
 import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
+import { VitePWA } from 'vite-plugin-pwa';
 import fs from 'fs';
 import path from 'path';
 import {defineConfig} from 'vite';
@@ -9,6 +10,200 @@ export default defineConfig(() => {
     plugins: [
       react(),
       tailwindcss(),
+      VitePWA({
+        registerType: 'autoUpdate',
+        includeAssets: [
+          'favicon.ico',
+          'apple-touch-icon.png',
+          'icon.svg',
+          'pwa-192x192.png',
+          'pwa-512x512.png',
+          'pwa-maskable-512x512.png',
+        ],
+        manifest: {
+          id: '/',
+          name: 'LEFATSHE.WORLD — Interactive World Data Atlas',
+          short_name: 'LEFATSHE',
+          description:
+            'Explore every country worldwide with offline-ready 2D & 3D World Atlas maps, live public data, and top 5 live radio broadcasts per country.',
+          theme_color: '#070B14',
+          background_color: '#070B14',
+          display: 'standalone',
+          start_url: '/atlas',
+          scope: '/',
+          icons: [
+            {
+              src: '/pwa-192x192.png',
+              sizes: '192x192',
+              type: 'image/png',
+              purpose: 'any',
+            },
+            {
+              src: '/pwa-512x512.png',
+              sizes: '512x512',
+              type: 'image/png',
+              purpose: 'any',
+            },
+            {
+              src: '/pwa-maskable-512x512.png',
+              sizes: '512x512',
+              type: 'image/png',
+              purpose: 'maskable',
+            },
+          ],
+        },
+        workbox: {
+          globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2}'],
+          navigateFallback: '/index.html',
+          navigateFallbackDenylist: [/^\/api\//],
+          cleanupOutdatedCaches: true,
+          runtimeCaching: [
+            {
+              // Base 50m World Atlas TopoJSON geometry (local proxy + CDN mirrors)
+              urlPattern: ({ url }) =>
+                url.pathname === '/api/world-atlas' ||
+                /^https:\/\/(cdn\.jsdelivr\.net|unpkg\.com)\/npm\/world-atlas@2\/countries-50m\.json/i.test(
+                  url.href
+                ),
+              handler: 'CacheFirst',
+              options: {
+                cacheName: 'lefatshe-atlas-geometry-v1',
+                expiration: {
+                  maxEntries: 8,
+                  maxAgeSeconds: 60 * 60 * 24 * 30,
+                },
+                cacheableResponse: {
+                  statuses: [0, 200],
+                },
+              },
+            },
+            {
+              // Critical country metadata & global overview choropleth metrics
+              urlPattern: ({ url }) =>
+                url.pathname.startsWith('/api/countries/') ||
+                url.pathname === '/api/overview-metrics',
+              handler: 'StaleWhileRevalidate',
+              options: {
+                cacheName: 'lefatshe-atlas-metadata-v1',
+                expiration: {
+                  maxEntries: 16,
+                  maxAgeSeconds: 60 * 60 * 24 * 7,
+                },
+                cacheableResponse: {
+                  statuses: [0, 200],
+                },
+              },
+            },
+            {
+              // Country flag assets for crisp offline drawer and search rendering
+              urlPattern: /^https:\/\/flagcdn\.com\/.*/i,
+              handler: 'CacheFirst',
+              options: {
+                cacheName: 'lefatshe-atlas-flags-v1',
+                expiration: {
+                  maxEntries: 320,
+                  maxAgeSeconds: 60 * 60 * 24 * 30,
+                },
+                cacheableResponse: {
+                  statuses: [0, 200],
+                },
+              },
+            },
+            {
+              // Country-level indicators, dossiers, official stats & radio directories (never audio streams)
+              urlPattern: ({ url }) =>
+                url.pathname.startsWith('/api/country-indicators/') ||
+                url.pathname.startsWith('/api/country-dossier/') ||
+                url.pathname.startsWith('/api/official-stats/') ||
+                url.pathname === '/api/radio/stations',
+              handler: 'NetworkFirst',
+              options: {
+                cacheName: 'lefatshe-atlas-country-data-v1',
+                networkTimeoutSeconds: 4,
+                expiration: {
+                  maxEntries: 160,
+                  maxAgeSeconds: 60 * 60 * 24 * 3,
+                },
+                cacheableResponse: {
+                  statuses: [0, 200],
+                },
+              },
+            },
+            {
+              // App shell navigation pages (enables offline reload on / and /atlas with any query params)
+              urlPattern: ({ request, url }) =>
+                request.mode === 'navigate' && !url.pathname.startsWith('/api/'),
+              handler: 'NetworkFirst',
+              options: {
+                cacheName: 'lefatshe-app-shell-v1',
+                networkTimeoutSeconds: 3,
+                matchOptions: {
+                  ignoreSearch: true,
+                },
+                expiration: {
+                  maxEntries: 16,
+                  maxAgeSeconds: 60 * 60 * 24 * 7,
+                },
+                cacheableResponse: {
+                  statuses: [0, 200],
+                },
+              },
+            },
+            {
+              // Same-origin static assets & Vite dev modules so offline reload works seamlessly
+              urlPattern: ({ request, url }) =>
+                url.origin === self.location.origin &&
+                !url.pathname.startsWith('/api/') &&
+                ['script', 'style', 'worker', 'font', 'image'].includes(request.destination),
+              handler: 'NetworkFirst',
+              options: {
+                cacheName: 'lefatshe-static-assets-v1',
+                networkTimeoutSeconds: 3,
+                expiration: {
+                  maxEntries: 250,
+                  maxAgeSeconds: 60 * 60 * 24 * 7,
+                },
+                cacheableResponse: {
+                  statuses: [0, 200],
+                },
+              },
+            },
+            {
+              urlPattern: /^https:\/\/fonts\.googleapis\.com\/.*/i,
+              handler: 'CacheFirst',
+              options: {
+                cacheName: 'google-fonts-cache',
+                expiration: {
+                  maxEntries: 10,
+                  maxAgeSeconds: 60 * 60 * 24 * 365,
+                },
+                cacheableResponse: {
+                  statuses: [0, 200],
+                },
+              },
+            },
+            {
+              urlPattern: /^https:\/\/fonts\.gstatic\.com\/.*/i,
+              handler: 'CacheFirst',
+              options: {
+                cacheName: 'gstatic-fonts-cache',
+                expiration: {
+                  maxEntries: 16,
+                  maxAgeSeconds: 60 * 60 * 24 * 365,
+                },
+                cacheableResponse: {
+                  statuses: [0, 200],
+                },
+              },
+            },
+          ],
+        },
+        devOptions: {
+          enabled: true,
+          type: 'module',
+          navigateFallback: 'index.html',
+        },
+      }),
       // Copies src/assets into dist/ so root-relative URLs like
       // "/src/assets/images/..." (e.g. generate_image output) still resolve
       // in production builds. Do not remove.

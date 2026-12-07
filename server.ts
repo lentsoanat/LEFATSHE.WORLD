@@ -1,6 +1,10 @@
 import 'dotenv/config';
 import express from 'express';
+import http from 'node:http';
 import path from 'node:path';
+import { lookup as dnsLookup } from 'node:dns/promises';
+import { Readable } from 'node:stream';
+import type { ReadableStream as NodeWebReadableStream } from 'node:stream/web';
 import { fileURLToPath } from 'node:url';
 import { GoogleGenAI, ThinkingLevel } from '@google/genai';
 import {
@@ -48,10 +52,17 @@ import {
   parseYouTubeInitialDataVideos,
   titleMatchesNewsArea,
 } from './src/utils/youtubeNews.ts';
+import {
+  getCuratedFallbackStations,
+  isSafeRadioStreamUrl,
+  rankAndSelectTopStations,
+  type RawRadioBrowserStation,
+} from './src/utils/radioStations.ts';
 import type {
   CountryLiveFeedItem,
   CountryLiveFeedPayload,
   CountryOfficialStatsPayload,
+  CountryRadioPayload,
   OfficialAgencyStatus,
   OfficialStatMetric,
   YouTubeNewsChannel,
@@ -1002,8 +1013,12 @@ async function fetchLiveOceanTurmoil() {
   };
 }
 
-export async function createExpressApp(options?: { withFrontend?: boolean }) {
+export async function createExpressApp(options?: {
+  withFrontend?: boolean;
+  httpServer?: http.Server;
+}) {
   const withFrontend = options?.withFrontend !== false;
+  const httpServer = options?.httpServer;
   const app = express();
   app.use(express.json({ limit: '64kb' }));
 
@@ -3065,11 +3080,324 @@ export async function createExpressApp(options?: { withFrontend?: boolean }) {
     }
   });
 
+  // Base 50m World Atlas TopoJSON cached on server so the PWA service worker caches same-origin geometry cleanly
+  const WORLD_ATLAS_UPSTREAM_URLS = [
+    'https://cdn.jsdelivr.net/npm/world-atlas@2/countries-50m.json',
+    'https://unpkg.com/world-atlas@2/countries-50m.json',
+  ];
+  const WORLD_ATLAS_CACHE_TTL = 1000 * 60 * 60 * 24; // 24 hours
+  let worldAtlasCache: { rawJson: string; ts: number } | null = null;
+  let worldAtlasInflight: Promise<string> | null = null;
+
+  app.get('/api/world-atlas', async (_req, res) => {
+    try {
+      let rawJson: string;
+      if (worldAtlasCache && Date.now() - worldAtlasCache.ts < WORLD_ATLAS_CACHE_TTL) {
+        rawJson = worldAtlasCache.rawJson;
+      } else {
+        if (!worldAtlasInflight) {
+          worldAtlasInflight = (async () => {
+            let lastErr: unknown = null;
+            for (const url of WORLD_ATLAS_UPSTREAM_URLS) {
+              try {
+                const upstream = await fetch(url, {
+                  signal: AbortSignal.timeout(10000),
+                  headers: {
+                    'User-Agent': 'LEFATSHE.WORLD/2.0 (world-atlas-geometry)',
+                    Accept: 'application/json',
+                  },
+                });
+                if (!upstream.ok) {
+                  lastErr = new Error(`World Atlas upstream ${upstream.status}`);
+                  continue;
+                }
+                const text = await upstream.text();
+                if (text.length > 50_000 && text.includes('"Topology"')) {
+                  worldAtlasCache = { rawJson: text, ts: Date.now() };
+                  return text;
+                }
+              } catch (err) {
+                lastErr = err;
+              }
+            }
+            throw lastErr instanceof Error
+              ? lastErr
+              : new Error('Unable to fetch World Atlas 50m geometry');
+          })().finally(() => {
+            worldAtlasInflight = null;
+          });
+        }
+        rawJson = await worldAtlasInflight;
+      }
+
+      res.setHeader('Content-Type', 'application/json; charset=utf-8');
+      res.setHeader(
+        'Cache-Control',
+        'public, max-age=86400, s-maxage=86400, stale-while-revalidate=604800'
+      );
+      res.send(rawJson);
+    } catch (err) {
+      console.error('[LEFATSHE /api/world-atlas error]', err);
+      res.status(502).json({ error: 'Unable to load World Atlas base geometry right now.' });
+    }
+  });
+
+  // Top 5 Live Radio Stations per Country (Radio Browser Directory + curated verified HTTPS fallback)
+  const RADIO_BROWSER_MIRRORS = [
+    'https://de1.api.radio-browser.info',
+    'https://at1.api.radio-browser.info',
+    'https://nl1.api.radio-browser.info',
+    'https://fi1.api.radio-browser.info',
+  ];
+  const RADIO_STATIONS_TTL = 1000 * 60 * 30; // 30 minutes
+  const radioStationsCache = new Map<string, { data: CountryRadioPayload; ts: number }>();
+
+  async function queryRadioBrowserMirrors(pathAndQuery: string): Promise<RawRadioBrowserStation[]> {
+    for (const mirror of RADIO_BROWSER_MIRRORS) {
+      try {
+        const res = await fetch(`${mirror}${pathAndQuery}`, {
+          signal: AbortSignal.timeout(5000),
+          headers: {
+            'User-Agent': 'LEFATSHE.WORLD/2.0 (world-atlas-live-radio)',
+            Accept: 'application/json',
+          },
+        });
+        if (!res.ok) continue;
+        const json = (await res.json()) as unknown;
+        if (Array.isArray(json)) {
+          return json as RawRadioBrowserStation[];
+        }
+      } catch {
+        // Try next mirror
+      }
+    }
+    return [];
+  }
+
+  app.get('/api/radio/stations', async (req, res) => {
+    const iso2 = sanitizeShortString(req.query.iso2, 2).toUpperCase();
+    const iso3 = sanitizeShortString(req.query.iso3, 3).toUpperCase();
+    const countryName = sanitizeShortString(req.query.name, 80) || iso2 || iso3;
+    const force = req.query.refresh === '1';
+
+    if (!/^[A-Z]{2}$/.test(iso2) && !countryName) {
+      res.status(400).json({ error: 'Valid country ISO2 code or name is required.' });
+      return;
+    }
+
+    const cacheKey = `${iso2 || 'XX'}:${iso3 || countryName.toLowerCase()}`;
+    const cached = radioStationsCache.get(cacheKey);
+    if (!force && cached && Date.now() - cached.ts < RADIO_STATIONS_TTL) {
+      res.json(cached.data);
+      return;
+    }
+
+    try {
+      let rawStations: RawRadioBrowserStation[] = [];
+      if (/^[A-Z]{2}$/.test(iso2)) {
+        rawStations = await queryRadioBrowserMirrors(
+          `/json/stations/bycountrycodeexact/${encodeURIComponent(iso2)}?hidebroken=true&order=clickcount&reverse=true&limit=80`
+        );
+      }
+
+      let ranked = rankAndSelectTopStations(rawStations, {
+        iso2,
+        countryName,
+        limit: 10,
+      });
+
+      // Fallback search by country name if exact ISO2 code returned fewer than 10 playable stations
+      if (ranked.length < 10 && countryName && countryName.length >= 3) {
+        const byName = await queryRadioBrowserMirrors(
+          `/json/stations/bycountry/${encodeURIComponent(countryName)}?hidebroken=true&order=clickcount&reverse=true&limit=60`
+        );
+        if (byName.length > 0) {
+          ranked = rankAndSelectTopStations([...rawStations, ...byName], {
+            iso2,
+            countryName,
+            limit: 10,
+          });
+        }
+      }
+
+      let source: CountryRadioPayload['source'] = 'radio-browser';
+      if (ranked.length === 0 && iso2) {
+        const curated = getCuratedFallbackStations(iso2, countryName);
+        if (curated.length > 0) {
+          ranked = curated;
+          source = 'curated-fallback';
+        }
+      }
+
+      const payload: CountryRadioPayload = {
+        iso2,
+        iso3,
+        countryName,
+        stations: ranked.slice(0, 10),
+        source,
+        fetchedAt: new Date().toISOString(),
+      };
+
+      setBoundedCache(radioStationsCache, cacheKey, { data: payload, ts: Date.now() }, 240);
+      res.json(payload);
+    } catch (err) {
+      console.error('[LEFATSHE /api/radio/stations error]', err);
+      const curated = iso2 ? getCuratedFallbackStations(iso2, countryName) : [];
+      res.json({
+        iso2,
+        iso3,
+        countryName,
+        stations: curated,
+        source: 'curated-fallback',
+        fetchedAt: new Date().toISOString(),
+      } satisfies CountryRadioPayload);
+    }
+  });
+
+  function isPrivateIpAddress(ip: string): boolean {
+    const clean = ip.replace(/^::ffff:/i, '');
+    if (/^(127\.|10\.|0\.|169\.254\.|192\.168\.)/.test(clean)) return true;
+    if (/^172\.(1[6-9]|2\d|3[0-1])\./.test(clean)) return true;
+    if (/^100\.(6[4-9]|[7-9]\d|1[0-1]\d|12[0-7])\./.test(clean)) return true;
+    if (clean === '::1' || /^fe80:/i.test(clean) || /^fc/i.test(clean) || /^fd/i.test(clean)) {
+      return true;
+    }
+    return false;
+  }
+
+  async function validatePublicStreamTarget(targetUrl: string): Promise<URL | null> {
+    if (!isSafeRadioStreamUrl(targetUrl)) return null;
+    try {
+      const parsed = new URL(targetUrl);
+      const records = await dnsLookup(parsed.hostname, { all: true });
+      if (!records.length) return null;
+      if (records.some((r) => isPrivateIpAddress(r.address))) return null;
+      return parsed;
+    } catch {
+      return null;
+    }
+  }
+
+  // SSRF-hardened live radio audio relay for HTTP (mixed-content) and CORS-restricted streams
+  app.get('/api/radio/stream', async (req, res) => {
+    const rawUrl = typeof req.query.url === 'string' ? req.query.url.trim() : '';
+    const initialTarget = await validatePublicStreamTarget(rawUrl);
+    if (!initialTarget) {
+      res.status(400).json({ error: 'Invalid or disallowed radio stream URL.' });
+      return;
+    }
+
+    const controller = new AbortController();
+    const connectTimer = setTimeout(() => controller.abort(), 11_000);
+    let clientClosed = false;
+    req.on('close', () => {
+      clientClosed = true;
+      clearTimeout(connectTimer);
+      controller.abort();
+    });
+
+    try {
+      let currentUrl = initialTarget.toString();
+      let upstream: Response | null = null;
+
+      for (let hop = 0; hop < 4; hop++) {
+        const response = await fetch(currentUrl, {
+          signal: controller.signal,
+          redirect: 'manual',
+          headers: {
+            'User-Agent': 'LEFATSHE.WORLD/2.0 (live-radio-relay)',
+            Accept: 'audio/*, application/ogg, application/octet-stream, */*;q=0.5',
+            'Icy-MetaData': '0',
+          },
+        });
+
+        if (response.status >= 300 && response.status < 400) {
+          const location = response.headers.get('location');
+          response.body?.cancel().catch(() => {});
+          if (!location) {
+            upstream = response;
+            break;
+          }
+          const nextResolved = new URL(location, currentUrl).toString();
+          const validatedNext = await validatePublicStreamTarget(nextResolved);
+          if (!validatedNext) {
+            clearTimeout(connectTimer);
+            res.status(403).json({ error: 'Blocked redirect to disallowed stream host.' });
+            return;
+          }
+          currentUrl = validatedNext.toString();
+          continue;
+        }
+
+        upstream = response;
+        break;
+      }
+
+      clearTimeout(connectTimer);
+
+      if (!upstream || !upstream.ok || !upstream.body) {
+        res.status(502).json({ error: 'Radio broadcast stream is temporarily unavailable.' });
+        return;
+      }
+
+      const rawContentType = (upstream.headers.get('content-type') || '').toLowerCase();
+      if (
+        rawContentType.includes('text/html') ||
+        rawContentType.includes('application/json') ||
+        rawContentType.includes('text/xml') ||
+        rawContentType.includes('application/javascript')
+      ) {
+        upstream.body.cancel().catch(() => {});
+        res.status(415).json({ error: 'Upstream URL did not return an audio broadcast stream.' });
+        return;
+      }
+
+      const safeContentType =
+        rawContentType && (rawContentType.startsWith('audio/') || rawContentType.includes('ogg'))
+          ? rawContentType.split(';')[0].trim()
+          : 'audio/mpeg';
+
+      res.status(200);
+      res.setHeader('Content-Type', safeContentType);
+      res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      res.setHeader('Access-Control-Allow-Origin', '*');
+      res.flushHeaders?.();
+
+      const nodeStream = Readable.fromWeb(upstream.body as unknown as NodeWebReadableStream);
+      nodeStream.on('error', () => {
+        if (!res.writableEnded) res.end();
+      });
+      req.on('close', () => {
+        nodeStream.destroy();
+      });
+      nodeStream.pipe(res);
+    } catch (err) {
+      clearTimeout(connectTimer);
+      if (!clientClosed && !res.headersSent) {
+        console.warn(
+          '[LEFATSHE /api/radio/stream error]',
+          err instanceof Error ? err.message : String(err)
+        );
+        res.status(502).json({ error: 'Unable to connect to live radio stream.' });
+      }
+    }
+  });
+
   if (withFrontend) {
     if (!IS_PROD) {
       const { createServer: createViteServer } = await import('vite');
+      const disableHmr = process.env.DISABLE_HMR === 'true';
       const vite = await createViteServer({
-        server: { middlewareMode: true },
+        server: {
+          middlewareMode: true,
+          hmr: disableHmr
+            ? false
+            : httpServer
+              ? { server: httpServer }
+              : false,
+          ws: httpServer ? { server: httpServer } : false,
+        },
         appType: 'spa',
       });
       app.use(vite.middlewares);
@@ -3096,9 +3424,11 @@ const isDirectRun = (() => {
 })();
 
 if (isDirectRun) {
-  createExpressApp({ withFrontend: true })
+  const httpServer = http.createServer();
+  createExpressApp({ withFrontend: true, httpServer })
     .then((app) => {
-      app.listen(PORT, '0.0.0.0', () => {
+      httpServer.on('request', app);
+      httpServer.listen(PORT, '0.0.0.0', () => {
         console.log(`LEFATSHE.WORLD server running on http://0.0.0.0:${PORT}`);
       });
     })

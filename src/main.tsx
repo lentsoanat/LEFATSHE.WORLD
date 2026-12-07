@@ -1,7 +1,28 @@
 import { lazy, Suspense, useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
+import { registerSW } from 'virtual:pwa-register';
 import { ATLAS_NAVIGATE_EVENT, shouldOpenAtlas } from './utils/atlasRoute';
+import { warmOfflineAtlasCache } from './utils/offlineAtlasCache';
 import './index.css';
+
+if (typeof window !== 'undefined' && 'serviceWorker' in navigator) {
+  registerSW({
+    immediate: true,
+    onRegisteredSW() {
+      const scheduleWarm = () => {
+        void warmOfflineAtlasCache(false);
+      };
+      if (typeof window.requestIdleCallback === 'function') {
+        window.requestIdleCallback(scheduleWarm, { timeout: 3500 });
+      } else {
+        window.setTimeout(scheduleWarm, 1800);
+      }
+    },
+    onRegisterError(err) {
+      console.warn('[LEFATSHE PWA] Service worker registration error:', err);
+    },
+  });
+}
 
 const AtlasApp = lazy(() => import('./App.tsx'));
 const LandingPage = lazy(() => import('./landing/LandingPage.tsx'));

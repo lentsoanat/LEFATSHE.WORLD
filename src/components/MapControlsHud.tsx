@@ -4,7 +4,6 @@ import {
   Cable,
   Camera,
   Check,
-  ChevronLeft,
   ChevronRight,
   CloudLightning,
   Download,
@@ -56,6 +55,7 @@ import {
   summarizeBookmarkMeta,
 } from '../utils/bookmarks';
 import { leftPanelVariants, popoverZoomVariants } from '../utils/motionPresets';
+import { MobileBottomSheet } from './MobileBottomSheet';
 
 interface MapControlsHudProps {
   regionFocus: RegionFocus;
@@ -73,12 +73,17 @@ interface MapControlsHudProps {
   weatherPanelOpen: boolean;
   activeMetric: ChoroplethMetricKey;
   projectionMode: ProjectionMode;
+  studioOpen: boolean;
+  isMobile?: boolean;
+  spatialHudHidden?: boolean;
   drawerOpen?: boolean;
   selectedCountryName?: string | null;
   bookmarks: AtlasBookmark[];
   activeBookmarkId: string | null;
   isCapturingBookmark: boolean;
   bookmarkNotice: string | null;
+  onToggleStudio: () => void;
+  onCloseStudio: () => void;
   onSaveBookmark: (customName?: string) => Promise<void> | void;
   onRestoreBookmark: (bookmark: AtlasBookmark) => void;
   onRenameBookmark: (id: string, nextName: string) => void;
@@ -119,12 +124,17 @@ export function MapControlsHud({
   weatherPanelOpen,
   activeMetric,
   projectionMode,
+  studioOpen,
+  isMobile = false,
+  spatialHudHidden = false,
   drawerOpen = false,
   selectedCountryName = null,
   bookmarks,
   activeBookmarkId,
   isCapturingBookmark,
   bookmarkNotice,
+  onToggleStudio,
+  onCloseStudio,
   onSaveBookmark,
   onRestoreBookmark,
   onRenameBookmark,
@@ -146,8 +156,6 @@ export function MapControlsHud({
   onZoomOut,
   onResetView,
 }: MapControlsHudProps) {
-  // Starts cleanly tucked so the map takes center stage!
-  const [studioOpen, setStudioOpen] = useState(false);
   const [studioTab, setStudioTab] = useState<StudioTab>('data');
   const [draftName, setDraftName] = useState('');
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -162,14 +170,6 @@ export function MapControlsHud({
       setEditingId(null);
     }
   }, [studioOpen]);
-
-  // Auto-tuck the studio panel on narrow phone screens once a country is opened so it never crowds the viewport
-  useEffect(() => {
-    if (!selectedCountryName) return;
-    if (typeof window !== 'undefined' && window.innerWidth < 768) {
-      setStudioOpen(false);
-    }
-  }, [selectedCountryName]);
 
   const activeMeta =
     CHOROPLETH_METRICS.find((m) => m.key === activeMetric) ?? CHOROPLETH_METRICS[0];
@@ -231,124 +231,49 @@ export function MapControlsHud({
     }
   };
 
-  return (
+  const studioTabSwitcher = (
+    <div
+      role="tablist"
+      aria-label="Map Studio sections"
+      className="grid grid-cols-3 gap-1 rounded-xl bg-slate-900/[0.06] dark:bg-slate-950/60 p-1 border border-slate-900/10 dark:border-white/10"
+    >
+      {(
+        [
+          { id: 'data' as const, label: 'Data' },
+          {
+            id: 'overlays' as const,
+            label: activeFlowsCount > 0 ? `Overlays (${activeFlowsCount})` : 'Overlays',
+          },
+          {
+            id: 'views' as const,
+            label: bookmarks.length > 0 ? `Views (${bookmarks.length})` : 'Views',
+          },
+        ] as const
+      ).map((tab) => {
+        const active = studioTab === tab.id;
+        return (
+          <button
+            key={tab.id}
+            type="button"
+            role="tab"
+            aria-selected={active}
+            data-testid={`studio-tab-${tab.id}`}
+            onClick={() => setStudioTab(tab.id)}
+            className={`min-h-[34px] rounded-lg py-1.5 text-xs md:text-[11px] font-semibold transition-colors whitespace-nowrap ${
+              active
+                ? 'bg-cyan-600/18 dark:bg-cyan-500/22 text-cyan-950 dark:text-cyan-50 border border-cyan-600/35 dark:border-cyan-400/40'
+                : 'text-slate-600 dark:text-slate-400 hover:text-slate-950 dark:hover:text-white border border-transparent'
+            }`}
+          >
+            {tab.label}
+          </button>
+        );
+      })}
+    </div>
+  );
+
+  const studioTabBody = (
     <>
-      {/* LEFT ZONE: Tuckable 3-Tab Map Studio */}
-      {viewVisibility.layersPanel && (
-        <aside
-          aria-label="Map Studio layers, overlays, and saved views"
-          className="pointer-events-none fixed left-3 top-[4.5rem] z-20 flex flex-col items-start sm:left-5 sm:top-[4.75rem]"
-        >
-          <AnimatePresence initial={false} mode="popLayout">
-            {!studioOpen ? (
-              <motion.button
-                key="studio-tucked"
-                variants={leftPanelVariants}
-                initial="hidden"
-                animate="visible"
-                exit="exit"
-                type="button"
-                data-testid="map-studio-toggle"
-                onClick={() => setStudioOpen(true)}
-                aria-expanded={false}
-                title="Open Map Studio (Data metrics, trade flows, weather & saved views)"
-                className="pointer-events-auto glass-interactive flex items-center gap-2.5 rounded-2xl liquid-glass px-3.5 py-2 text-xs font-medium text-slate-800 dark:text-slate-100 hover:border-cyan-500/40"
-              >
-                <Layers className="h-3.5 w-3.5 text-cyan-600 dark:text-cyan-400 shrink-0" aria-hidden="true" />
-                <span className="font-semibold">Layers</span>
-                <span aria-hidden="true" className="text-slate-400 dark:text-slate-500">·</span>
-                <span className="text-slate-600 dark:text-slate-300">{activeMeta.shortLabel}</span>
-                {/* Mini choropleth preview bar */}
-                <span
-                  aria-hidden="true"
-                  className="hidden sm:flex h-1.5 w-10 overflow-hidden rounded-full ring-1 ring-slate-900/10 dark:ring-white/15"
-                >
-                  {CHOROPLETH_PALETTE.map((hex) => (
-                    <span key={hex} className="flex-1" style={{ backgroundColor: hex }} />
-                  ))}
-                </span>
-                {activeFlowsCount > 0 && (
-                  <span className="flex items-center gap-1 font-mono text-[10px] font-semibold text-amber-700 dark:text-amber-300 tabular-nums">
-                    <span className="h-1.5 w-1.5 rounded-full bg-amber-400 animate-pulse" />
-                    +{activeFlowsCount}
-                  </span>
-                )}
-                <ChevronRight className="h-3.5 w-3.5 text-slate-400" aria-hidden="true" />
-              </motion.button>
-            ) : (
-              <motion.div
-                key="studio-expanded"
-                variants={leftPanelVariants}
-                initial="hidden"
-                animate="visible"
-                exit="exit"
-                data-testid="map-studio-panel"
-                className="pointer-events-auto w-[288px] max-w-[calc(100vw-1.5rem)] max-h-[calc(100dvh-11.5rem)] flex flex-col overflow-hidden rounded-2xl liquid-glass modal-luminous-shell"
-              >
-                {/* Studio Header */}
-                <div className="shrink-0 flex items-center justify-between gap-2 border-b border-slate-900/10 dark:border-white/10 px-3.5 py-2.5">
-                  <div className="flex items-center gap-2">
-                    <Layers className="h-3.5 w-3.5 text-cyan-600 dark:text-cyan-400" aria-hidden="true" />
-                    <span className="font-display text-xs font-bold tracking-wide text-slate-950 dark:text-white">
-                      Map Studio
-                    </span>
-                  </div>
-                  <button
-                    type="button"
-                    data-testid="map-studio-tuck"
-                    onClick={() => setStudioOpen(false)}
-                    aria-label="Tuck Map Studio"
-                    title="Tuck panel away"
-                    className="glass-interactive flex h-7 w-7 items-center justify-center rounded-lg text-slate-500 dark:text-slate-400 hover:bg-slate-900/10 dark:hover:bg-white/10 hover:text-slate-950 dark:hover:text-white"
-                  >
-                    <ChevronLeft className="h-4 w-4" />
-                  </button>
-                </div>
-
-                {/* 3-Tab Segmented Switcher: Data | Overlays | Views */}
-                <div className="shrink-0 px-3 pt-2.5 pb-1">
-                  <div
-                    role="tablist"
-                    aria-label="Map Studio sections"
-                    className="grid grid-cols-3 gap-1 rounded-xl bg-slate-900/[0.06] dark:bg-slate-950/60 p-1 border border-slate-900/10 dark:border-white/10"
-                  >
-                    {(
-                      [
-                        { id: 'data' as const, label: 'Data' },
-                        {
-                          id: 'overlays' as const,
-                          label: activeFlowsCount > 0 ? `Overlays (${activeFlowsCount})` : 'Overlays',
-                        },
-                        {
-                          id: 'views' as const,
-                          label: bookmarks.length > 0 ? `Views (${bookmarks.length})` : 'Views',
-                        },
-                      ] as const
-                    ).map((tab) => {
-                      const active = studioTab === tab.id;
-                      return (
-                        <button
-                          key={tab.id}
-                          type="button"
-                          role="tab"
-                          aria-selected={active}
-                          data-testid={`studio-tab-${tab.id}`}
-                          onClick={() => setStudioTab(tab.id)}
-                          className={`rounded-lg py-1.5 text-[11px] font-semibold transition-colors whitespace-nowrap ${
-                            active
-                              ? 'bg-cyan-600/18 dark:bg-cyan-500/22 text-cyan-950 dark:text-cyan-50 border border-cyan-600/35 dark:border-cyan-400/40'
-                              : 'text-slate-600 dark:text-slate-400 hover:text-slate-950 dark:hover:text-white border border-transparent'
-                          }`}
-                        >
-                          {tab.label}
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-
-                {/* Scrollable Tab Body */}
-                <div className="flex-1 min-h-0 overflow-y-auto px-3.5 py-2.5 atlas-scroll">
                   {/* TAB 1: DATA (Choropleth Metrics, Satellite Blend, Subregion) */}
                   {studioTab === 'data' && (
                     <div className="space-y-3">
@@ -956,153 +881,259 @@ export function MapControlsHud({
                       )}
                     </div>
                   )}
-                </div>
-              </motion.div>
-            )}
-          </AnimatePresence>
-        </aside>
-      )}
+    </>
+  );
+
+  const showRightControls = viewVisibility.rightControls && !spatialHudHidden;
+
+  return (
+    <>
+      {/* LEFT / SHEET ZONE: 3-Tab Map Studio (Desktop floating panel at z-30; Mobile bottom sheet at z-[60]) */}
+      {viewVisibility.layersPanel &&
+        (isMobile ? (
+          <MobileBottomSheet
+            open={studioOpen}
+            title="Map Layers"
+            subtitle={`${activeMeta.shortLabel}${activeFlowsCount > 0 ? ` · ${activeFlowsCount} flow${activeFlowsCount > 1 ? 's' : ''} active` : ''}`}
+            icon={<Layers className="h-5 w-5 text-cyan-600 dark:text-cyan-400" aria-hidden="true" />}
+            testId="map-studio-mobile-sheet"
+            closeLabel="Close map layers"
+            onClose={onCloseStudio}
+          >
+            <div className="space-y-3">
+              {studioTabSwitcher}
+              {studioTabBody}
+            </div>
+          </MobileBottomSheet>
+        ) : (
+          <aside
+            aria-label="Map Studio layers, overlays, and saved views"
+            className={`pointer-events-none fixed left-5 top-[4.75rem] flex flex-col items-start ${
+              studioOpen ? 'z-30' : 'z-20'
+            }`}
+          >
+            <AnimatePresence initial={false} mode="popLayout">
+              {!studioOpen ? (
+                <motion.button
+                  key="studio-tucked"
+                  variants={leftPanelVariants}
+                  initial="hidden"
+                  animate="visible"
+                  exit="exit"
+                  type="button"
+                  data-testid="map-studio-toggle"
+                  onClick={onToggleStudio}
+                  aria-expanded={false}
+                  title="Open Map Studio (Data metrics, trade flows, weather & saved views)"
+                  className="pointer-events-auto glass-interactive flex items-center gap-2.5 rounded-2xl liquid-glass px-3.5 py-2 text-xs font-medium text-slate-800 dark:text-slate-100 hover:border-cyan-500/40"
+                >
+                  <Layers className="h-3.5 w-3.5 text-cyan-600 dark:text-cyan-400 shrink-0" aria-hidden="true" />
+                  <span className="font-semibold">Layers</span>
+                  <span aria-hidden="true" className="text-slate-400 dark:text-slate-500">·</span>
+                  <span className="text-slate-600 dark:text-slate-300">{activeMeta.shortLabel}</span>
+                  {/* Mini choropleth preview bar */}
+                  <span
+                    aria-hidden="true"
+                    className="flex h-1.5 w-10 overflow-hidden rounded-full ring-1 ring-slate-900/10 dark:ring-white/15"
+                  >
+                    {CHOROPLETH_PALETTE.map((hex) => (
+                      <span key={hex} className="flex-1" style={{ backgroundColor: hex }} />
+                    ))}
+                  </span>
+                  {activeFlowsCount > 0 && (
+                    <span className="flex items-center gap-1 font-mono text-[10px] font-semibold text-amber-700 dark:text-amber-300 tabular-nums">
+                      <span className="h-1.5 w-1.5 rounded-full bg-amber-400" />
+                      +{activeFlowsCount}
+                    </span>
+                  )}
+                  <ChevronRight className="h-3.5 w-3.5 text-slate-400" aria-hidden="true" />
+                </motion.button>
+              ) : (
+                <motion.div
+                  key="studio-expanded"
+                  variants={leftPanelVariants}
+                  initial="hidden"
+                  animate="visible"
+                  exit="exit"
+                  data-testid="map-studio-panel"
+                  className="pointer-events-auto w-[296px] max-w-[calc(100vw-2.5rem)] max-h-[calc(100dvh-11.5rem)] flex flex-col overflow-hidden rounded-2xl liquid-glass modal-luminous-shell"
+                >
+                  {/* Studio Header with Clear X Close Button */}
+                  <div className="shrink-0 flex items-center justify-between gap-2 border-b border-slate-900/10 dark:border-white/10 px-3.5 py-2.5">
+                    <div className="flex items-center gap-2">
+                      <Layers className="h-3.5 w-3.5 text-cyan-600 dark:text-cyan-400" aria-hidden="true" />
+                      <span className="font-display text-xs font-bold tracking-wide text-slate-950 dark:text-white">
+                        Map Layers
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      data-testid="map-studio-tuck"
+                      onClick={onCloseStudio}
+                      aria-label="Close Map Layers"
+                      title="Close Map Layers"
+                      className="glass-interactive flex h-8 w-8 items-center justify-center rounded-lg text-slate-500 dark:text-slate-400 hover:bg-slate-900/10 dark:hover:bg-white/10 hover:text-slate-950 dark:hover:text-white"
+                    >
+                      <X className="h-4 w-4" aria-hidden="true" />
+                    </button>
+                  </div>
+
+                  {/* 3-Tab Segmented Switcher: Data | Overlays | Views */}
+                  <div className="shrink-0 px-3 pt-2.5 pb-1">{studioTabSwitcher}</div>
+
+                  {/* Scrollable Tab Body */}
+                  <div className="flex-1 min-h-0 overflow-y-auto px-3.5 py-2.5 atlas-scroll">
+                    {studioTabBody}
+                  </div>
+                </motion.div>
+              )}
+            </AnimatePresence>
+          </aside>
+        ))}
 
       {/* RIGHT ZONE: Minimal Spatial Navigation ONLY (2D|3D + Zoom Stack) */}
-      {viewVisibility.rightControls && (
-        <motion.div
-          variants={popoverZoomVariants}
-          initial="hidden"
-          animate="visible"
-          exit="exit"
-          aria-label="Map projection and zoom navigation"
-          className={`pointer-events-none fixed top-[4.5rem] z-20 flex flex-col items-end gap-2 sm:top-[4.75rem] transition-[right] duration-200 ${
-            drawerOpen
-              ? 'right-3 sm:right-5 lg:right-[620px]'
-              : 'right-3 sm:right-5'
-          }`}
-        >
-          {/* Compact 2D | 3D Projection Pill */}
-          <div
-            role="group"
-            aria-label="Map projection mode"
-            className="pointer-events-auto flex items-center rounded-2xl liquid-glass p-1"
+      <AnimatePresence>
+        {showRightControls && (
+          <motion.div
+            key="spatial-controls-stack"
+            variants={popoverZoomVariants}
+            initial="hidden"
+            animate="visible"
+            exit="exit"
+            aria-label="Map projection and zoom navigation"
+            className={`pointer-events-none fixed top-[4.65rem] z-20 flex flex-col items-end gap-2 sm:top-[4.75rem] transition-[right] duration-200 ${
+              drawerOpen
+                ? 'right-3 sm:right-5 lg:right-[620px]'
+                : 'right-3 sm:right-5'
+            }`}
           >
-            <button
-              type="button"
-              data-testid="projection-2d-btn"
-              onClick={() => onChangeProjection('2d')}
-              aria-pressed={projectionMode === '2d'}
-              title="Switch to 2D Flat Atlas (Press G)"
-              className={`glass-interactive flex items-center gap-1 rounded-xl px-2.5 py-1.5 text-xs font-medium whitespace-nowrap ${
-                projectionMode === '2d'
-                  ? 'bg-cyan-600/18 dark:bg-cyan-500/22 text-cyan-950 dark:text-cyan-50 border border-cyan-600/35 dark:border-cyan-400/40'
-                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-950 dark:hover:text-white border border-transparent'
-              }`}
+            {/* Compact 2D | 3D Projection Pill */}
+            <div
+              role="group"
+              aria-label="Map projection mode"
+              className="pointer-events-auto flex items-center rounded-2xl liquid-glass p-1"
             >
-              <MapIcon className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>2D</span>
-            </button>
-            <button
-              type="button"
-              data-testid="projection-3d-btn"
-              onClick={() => onChangeProjection('3d')}
-              aria-pressed={projectionMode === '3d'}
-              title="Switch to 3D Interactive Globe (Press G)"
-              className={`glass-interactive flex items-center gap-1 rounded-xl px-2.5 py-1.5 text-xs font-medium whitespace-nowrap ${
-                projectionMode === '3d'
-                  ? 'bg-cyan-600/18 dark:bg-cyan-500/22 text-cyan-950 dark:text-cyan-50 border border-cyan-600/35 dark:border-cyan-400/40'
-                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-950 dark:hover:text-white border border-transparent'
-              }`}
-            >
-              <Globe2 className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>3D</span>
-            </button>
-          </div>
-
-          {/* Vertical Zoom & Orbit Controls */}
-          <div
-            role="group"
-            aria-label="Zoom and camera controls"
-            className="pointer-events-auto flex flex-col items-center gap-0.5 rounded-2xl liquid-glass p-1"
-          >
-            <button
-              type="button"
-              onClick={onZoomIn}
-              aria-label="Zoom in"
-              title="Zoom in (+)"
-              className="glass-interactive flex h-8 w-8 items-center justify-center rounded-xl text-slate-700 dark:text-slate-200 hover:bg-slate-900/10 dark:hover:bg-white/10 hover:text-slate-950 dark:hover:text-white"
-            >
-              <Plus className="h-4 w-4" />
-            </button>
-            <button
-              type="button"
-              onClick={onZoomOut}
-              aria-label="Zoom out"
-              title="Zoom out (-)"
-              className="glass-interactive flex h-8 w-8 items-center justify-center rounded-xl text-slate-700 dark:text-slate-200 hover:bg-slate-900/10 dark:hover:bg-white/10 hover:text-slate-950 dark:hover:text-white"
-            >
-              <Minus className="h-4 w-4" />
-            </button>
-            <div className="my-0.5 h-px w-5 bg-slate-900/10 dark:bg-white/12" />
-            <button
-              type="button"
-              onClick={onResetView}
-              aria-label="Reset camera view"
-              title="Reset view"
-              className="glass-interactive flex h-8 w-8 items-center justify-center rounded-xl text-slate-700 dark:text-slate-200 hover:bg-slate-900/10 dark:hover:bg-white/10 hover:text-slate-950 dark:hover:text-white"
-            >
-              <RotateCcw className="h-3.5 w-3.5" />
-            </button>
-            <button
-              type="button"
-              data-testid="cinematic-flyover-btn"
-              onClick={onToggleCinematicFlyover}
-              aria-pressed={cinematicFlyover}
-              aria-label={
-                cinematicFlyover
-                  ? `Stop cinematic fly-over around ${flyoverTargetLabel}`
-                  : `Start cinematic fly-over around ${flyoverTargetLabel}`
-              }
-              title={
-                cinematicFlyover
-                  ? `Stop cinematic fly-over · ${flyoverTargetLabel} (Press C)`
-                  : `Cinematic fly-over around ${flyoverTargetLabel} (Press C)`
-              }
-              className={`glass-interactive relative flex h-8 w-8 items-center justify-center rounded-xl border transition-all ${
-                cinematicFlyover
-                  ? 'border-cyan-500/55 bg-cyan-500/22 text-cyan-900 dark:text-cyan-100 shadow-[0_0_16px_rgba(34,211,238,0.35)]'
-                  : 'border-transparent text-slate-700 dark:text-slate-200 hover:bg-slate-900/10 dark:hover:bg-white/10 hover:text-cyan-700 dark:hover:text-cyan-300'
-              }`}
-            >
-              <Orbit
-                className={`h-4 w-4 ${cinematicFlyover ? 'animate-[spin_7s_linear_infinite]' : ''}`}
-                aria-hidden="true"
-              />
-              {cinematicFlyover && (
-                <span
-                  aria-hidden="true"
-                  className="pointer-events-none absolute -right-0.5 -top-0.5 flex h-2 w-2"
-                >
-                  <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-cyan-400 opacity-75" />
-                  <span className="relative inline-flex h-2 w-2 rounded-full bg-cyan-400" />
-                </span>
-              )}
-            </button>
-            {projectionMode === '3d' && (
               <button
                 type="button"
-                onClick={onToggleGlobeAutoSpin}
-                aria-pressed={globeAutoSpin}
-                aria-label={globeAutoSpin ? 'Pause globe auto-rotation' : 'Resume globe auto-rotation'}
-                title={globeAutoSpin ? 'Pause globe spin' : 'Auto-spin globe'}
-                className={`glass-interactive flex h-8 w-8 items-center justify-center rounded-xl ${
-                  globeAutoSpin
-                    ? 'bg-cyan-600/18 dark:bg-cyan-500/22 text-cyan-800 dark:text-cyan-200'
-                    : 'text-slate-600 dark:text-slate-400 hover:bg-slate-900/10 dark:hover:bg-white/10 hover:text-slate-950 dark:hover:text-white'
+                data-testid="projection-2d-btn"
+                onClick={() => onChangeProjection('2d')}
+                aria-pressed={projectionMode === '2d'}
+                title="Switch to 2D Flat Atlas (Press G)"
+                className={`glass-interactive flex min-h-[34px] sm:min-h-0 items-center gap-1 rounded-xl px-2.5 py-1.5 text-xs font-medium whitespace-nowrap ${
+                  projectionMode === '2d'
+                    ? 'bg-cyan-600/18 dark:bg-cyan-500/22 text-cyan-950 dark:text-cyan-50 border border-cyan-600/35 dark:border-cyan-400/40'
+                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-950 dark:hover:text-white border border-transparent'
                 }`}
               >
-                {globeAutoSpin ? <Pause className="h-3.5 w-3.5" /> : <Play className="h-3.5 w-3.5" />}
+                <MapIcon className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>2D</span>
               </button>
-            )}
-          </div>
-        </motion.div>
-      )}
+              <button
+                type="button"
+                data-testid="projection-3d-btn"
+                onClick={() => onChangeProjection('3d')}
+                aria-pressed={projectionMode === '3d'}
+                title="Switch to 3D Interactive Globe (Press G)"
+                className={`glass-interactive flex min-h-[34px] sm:min-h-0 items-center gap-1 rounded-xl px-2.5 py-1.5 text-xs font-medium whitespace-nowrap ${
+                  projectionMode === '3d'
+                    ? 'bg-cyan-600/18 dark:bg-cyan-500/22 text-cyan-950 dark:text-cyan-50 border border-cyan-600/35 dark:border-cyan-400/40'
+                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-950 dark:hover:text-white border border-transparent'
+                }`}
+              >
+                <Globe2 className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>3D</span>
+              </button>
+            </div>
+
+            {/* Vertical Zoom & Orbit Controls */}
+            <div
+              role="group"
+              aria-label="Zoom and camera controls"
+              className="pointer-events-auto flex flex-col items-center gap-0.5 rounded-2xl liquid-glass p-1"
+            >
+              <button
+                type="button"
+                onClick={onZoomIn}
+                aria-label="Zoom in"
+                title="Zoom in (+)"
+                className="glass-interactive flex h-9 w-9 sm:h-8 sm:w-8 items-center justify-center rounded-xl text-slate-700 dark:text-slate-200 hover:bg-slate-900/10 dark:hover:bg-white/10 hover:text-slate-950 dark:hover:text-white"
+              >
+                <Plus className="h-4 w-4" />
+              </button>
+              <button
+                type="button"
+                onClick={onZoomOut}
+                aria-label="Zoom out"
+                title="Zoom out (-)"
+                className="glass-interactive flex h-9 w-9 sm:h-8 sm:w-8 items-center justify-center rounded-xl text-slate-700 dark:text-slate-200 hover:bg-slate-900/10 dark:hover:bg-white/10 hover:text-slate-950 dark:hover:text-white"
+              >
+                <Minus className="h-4 w-4" />
+              </button>
+              <div className="my-0.5 h-px w-5 bg-slate-900/10 dark:bg-white/12" />
+              <button
+                type="button"
+                onClick={onResetView}
+                aria-label="Reset camera view"
+                title="Reset view"
+                className="glass-interactive flex h-9 w-9 sm:h-8 sm:w-8 items-center justify-center rounded-xl text-slate-700 dark:text-slate-200 hover:bg-slate-900/10 dark:hover:bg-white/10 hover:text-slate-950 dark:hover:text-white"
+              >
+                <RotateCcw className="h-3.5 w-3.5" />
+              </button>
+              <button
+                type="button"
+                data-testid="cinematic-flyover-btn"
+                onClick={onToggleCinematicFlyover}
+                aria-pressed={cinematicFlyover}
+                aria-label={
+                  cinematicFlyover
+                    ? `Stop cinematic fly-over around ${flyoverTargetLabel}`
+                    : `Start cinematic fly-over around ${flyoverTargetLabel}`
+                }
+                title={
+                  cinematicFlyover
+                    ? `Stop cinematic fly-over · ${flyoverTargetLabel} (Press C)`
+                    : `Cinematic fly-over around ${flyoverTargetLabel} (Press C)`
+                }
+                className={`glass-interactive relative flex h-9 w-9 sm:h-8 sm:w-8 items-center justify-center rounded-xl border transition-all ${
+                  cinematicFlyover
+                    ? 'border-cyan-500/55 bg-cyan-500/22 text-cyan-900 dark:text-cyan-100 shadow-[0_0_16px_rgba(34,211,238,0.35)]'
+                    : 'border-transparent text-slate-700 dark:text-slate-200 hover:bg-slate-900/10 dark:hover:bg-white/10 hover:text-cyan-700 dark:hover:text-cyan-300'
+                }`}
+              >
+                <Orbit
+                  className={`h-4 w-4 ${cinematicFlyover ? 'animate-[spin_7s_linear_infinite]' : ''}`}
+                  aria-hidden="true"
+                />
+                {cinematicFlyover && (
+                  <span
+                    aria-hidden="true"
+                    className="pointer-events-none absolute -right-0.5 -top-0.5 flex h-2 w-2"
+                  >
+                    <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-cyan-400 opacity-75" />
+                    <span className="relative inline-flex h-2 w-2 rounded-full bg-cyan-400" />
+                  </span>
+                )}
+              </button>
+              {projectionMode === '3d' && (
+                <button
+                  type="button"
+                  onClick={onToggleGlobeAutoSpin}
+                  aria-pressed={globeAutoSpin}
+                  aria-label={globeAutoSpin ? 'Pause globe auto-rotation' : 'Resume globe auto-rotation'}
+                  title={globeAutoSpin ? 'Pause globe spin' : 'Auto-spin globe'}
+                  className={`glass-interactive flex h-9 w-9 sm:h-8 sm:w-8 items-center justify-center rounded-xl ${
+                    globeAutoSpin
+                      ? 'bg-cyan-600/18 dark:bg-cyan-500/22 text-cyan-800 dark:text-cyan-200'
+                      : 'text-slate-600 dark:text-slate-400 hover:bg-slate-900/10 dark:hover:bg-white/10 hover:text-slate-950 dark:hover:text-white'
+                  }`}
+                >
+                  {globeAutoSpin ? <Pause className="h-3.5 w-3.5" /> : <Play className="h-3.5 w-3.5" />}
+                </button>
+              )}
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
     </>
   );
 }

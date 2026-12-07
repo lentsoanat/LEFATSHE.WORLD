@@ -154,10 +154,22 @@ export function parseUniversalSearchQuery(
   const wantsSimulator = /\b(simulat|forecast|project|projection|scenario|future|10 year|20 year|10-year|20-year|2035|2040|2045)\b/.test(q);
   const wantsAgeOrWorkforce = /\b(age|worker|workforce|demographic|wage|salary|gender|education|employer)\b/.test(q);
   const wantsIndustryLeaderboard = /\b(industr|best performer|top performer|sales|export|leader|value chain|beneficiation)\b/.test(q);
+  const wantsRadio = /\b(radio|fm|am|broadcast|station|stations|tuner|listen|audio|music)\b/.test(q);
 
   const suggestions: UniversalSearchSuggestion[] = [];
 
   if (matchedCountry) {
+    if (wantsRadio) {
+      suggestions.push({
+        id: `radio-${matchedCountry.cca3}`,
+        kind: 'radio',
+        title: `${matchedCountry.name} · Top 10 Live Radio Stations`,
+        subtitle: 'Listen to live national broadcasts & switch stations in real time',
+        country: matchedCountry,
+        targetTab: 'radio',
+        badgeText: 'Live Radio',
+      });
+    }
     if (matchedSector) {
       suggestions.push({
         id: `sector-${matchedCountry.cca3}-${matchedSector.id}`,
@@ -222,7 +234,8 @@ export function parseUniversalSearchQuery(
     wantsAi ||
     wantsTrends ||
     wantsHumanInterest ||
-    wantsSimulator
+    wantsSimulator ||
+    wantsRadio
   ) {
     // No explicit country typed yet — offer Industry Deep-Dive Studio + top 3 relevant anchor nations
     const anchorIso3s =
@@ -251,7 +264,17 @@ export function parseUniversalSearchQuery(
     }
 
     for (const c of anchors) {
-      if (wantsSimulator) {
+      if (wantsRadio) {
+        suggestions.push({
+          id: `radio-${c.cca3}`,
+          kind: 'radio',
+          title: `${c.name} · Top 10 Live Radio`,
+          subtitle: 'Tune directly into the top live broadcasts from this country',
+          country: c,
+          targetTab: 'radio',
+          badgeText: 'Live Radio',
+        });
+      } else if (wantsSimulator) {
         suggestions.push({
           id: `sim-${c.cca3}`,
           kind: 'simulator',
@@ -311,6 +334,7 @@ export function parseUniversalSearchQuery(
 
 const VALID_TABS = new Set<DrawerTab>([
   'overview',
+  'radio',
   'ai-trends',
   'sectors',
   'simulator',
@@ -377,7 +401,7 @@ export function buildDeepLinkSearchParams(state: DeepLinkState): string {
   if (state.metric && VALID_METRICS.has(state.metric) && state.metric !== 'gdp') {
     params.set('metric', state.metric);
   }
-  if (state.region && state.region !== 'africa') {
+  if (state.region && state.region !== 'global') {
     params.set('region', state.region);
   }
   if (state.projection === '3d') {
@@ -528,6 +552,7 @@ export function parseDeepLinkSearchParams(search: string): DeepLinkState {
     panel === 'sources' ||
     panel === 'weather' ||
     panel === 'tv' ||
+    panel === 'radio' ||
     panel === 'industries'
   ) {
     out.panel = panel;

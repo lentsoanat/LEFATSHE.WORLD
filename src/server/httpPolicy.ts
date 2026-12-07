@@ -69,6 +69,8 @@ export function publicCacheSeconds(pathname: string): number {
   if (pathname.startsWith('/api/countries/')) return 6 * 60 * 60;
   if (pathname.startsWith('/api/country-dossier/')) return 3 * 60 * 60;
   if (pathname.startsWith('/api/official-stats/')) return 6 * 60 * 60;
+  if (pathname.startsWith('/api/world-atlas')) return 24 * 60 * 60;
+  if (pathname.startsWith('/api/radio/stations')) return 15 * 60;
   if (pathname.startsWith('/api/encyclopedia-reader')) return 6 * 60 * 60;
   return 0;
 }

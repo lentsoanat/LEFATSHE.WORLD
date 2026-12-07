@@ -32,7 +32,7 @@ export function useFloatingBox(
       const spaceBelow = window.innerHeight - rect.bottom - margin;
       const spaceAbove = rect.top - margin;
       const openBelow = spaceBelow >= 180 || spaceBelow >= spaceAbove;
-      const maxHeight = Math.max(140, Math.min(440, (openBelow ? spaceBelow : spaceAbove) - 8));
+      const maxHeight = Math.max(140, Math.min(560, (openBelow ? spaceBelow : spaceAbove) - 16));
       const top = openBelow
         ? rect.bottom + 8
         : Math.max(margin, rect.top - maxHeight - 8);

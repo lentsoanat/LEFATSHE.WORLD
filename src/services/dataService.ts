@@ -20,6 +20,7 @@ import type {
   CountryMetadata,
   CountryOfficialStatsPayload,
   CountryOverviewMetrics,
+  CountryRadioPayload,
   CountryTrendsSentiment,
   EncyclopediaArticle,
   EncyclopediaSourceId,
@@ -39,6 +40,7 @@ import { normalizeNumericId } from '../utils/atlasMath';
 import { normalizeWorkforceProfile } from '../utils/workforceProfile';
 
 const WORLD_ATLAS_URLS = [
+  '/api/world-atlas',
   'https://cdn.jsdelivr.net/npm/world-atlas@2/countries-50m.json',
   'https://unpkg.com/world-atlas@2/countries-50m.json',
 ];
@@ -70,6 +72,26 @@ function readCache<T>(key: string, ttlMs = CACHE_TTL_MS): { data: T; timestamp: 
     }
   } catch {
     // Ignore storage read errors in restricted contexts
+  }
+  return null;
+}
+
+function readCacheStale<T>(key: string): { data: T; timestamp: number } | null {
+  const fullKey = `${CACHE_PREFIX}${key}`;
+  const mem = memoryCache.get(fullKey) as CacheEnvelope<T> | undefined;
+  if (mem) {
+    return { data: mem.data, timestamp: mem.timestamp };
+  }
+  try {
+    const raw = localStorage.getItem(fullKey);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as CacheEnvelope<T>;
+    if (parsed && parsed.data !== undefined) {
+      memoryCache.set(fullKey, parsed);
+      return { data: parsed.data, timestamp: parsed.timestamp };
+    }
+  } catch {
+    // Ignore storage errors
   }
   return null;
 }
@@ -138,6 +160,14 @@ export async function fetchWorldAtlasFeatures(): Promise<
           }
         } catch {
           // Try secondary CDN mirror
+        }
+      }
+      if (!topo) {
+        const staleTopo = readCacheStale<
+          Topology<{ countries: GeometryCollection<WorldFeatureProperties> }>
+        >('world_atlas_50m');
+        if (staleTopo?.data) {
+          topo = staleTopo.data;
         }
       }
       if (!topo) {
@@ -275,17 +305,25 @@ export async function fetchCountriesMetadata(
   }
 
   const url = `/api/countries/${scope}${forceRefresh ? '?refresh=1' : ''}`;
-  const res = await fetch(url);
-  if (!res.ok) {
-    throw new Error(`Country metadata API error (${res.status})`);
-  }
-  const rawList = (await res.json()) as RawRestCountry[];
-  const countries = rawList
-    .map(mapRestCountry)
-    .filter((c): c is CountryMetadata => c !== null);
+  try {
+    const res = await fetch(url);
+    if (!res.ok) {
+      throw new Error(`Country metadata API error (${res.status})`);
+    }
+    const rawList = (await res.json()) as RawRestCountry[];
+    const countries = rawList
+      .map(mapRestCountry)
+      .filter((c): c is CountryMetadata => c !== null);
 
-  const timestamp = writeCache(cacheKey, countries);
-  return { countries, timestamp };
+    const timestamp = writeCache(cacheKey, countries);
+    return { countries, timestamp };
+  } catch (err) {
+    const stale = readCacheStale<CountryMetadata[]>(cacheKey);
+    if (stale?.data?.length) {
+      return { countries: stale.data, timestamp: stale.timestamp };
+    }
+    throw err;
+  }
 }
 
 interface WorldBankRecord {
@@ -460,10 +498,27 @@ export async function fetchOverviewMetricsBatch(
     // Fall through to a direct World Bank fetch if the proxy is unavailable.
   }
 
-  const upstream = await loadWorldBankOverviewFromUpstream();
-  const timestamp =
-    upstream.failedCodes.length === 0 ? writeCache(cacheKey, upstream) : Date.now();
-  return { ...upstream, timestamp };
+  try {
+    const upstream = await loadWorldBankOverviewFromUpstream();
+    const timestamp =
+      upstream.failedCodes.length === 0 ? writeCache(cacheKey, upstream) : Date.now();
+    return { ...upstream, timestamp };
+  } catch (err) {
+    const stale = readCacheStale<{
+      metricsByIso3: Record<string, CountryOverviewMetrics>;
+      catalogUpdated: string | null;
+      failedCodes?: WorldBankIndicatorCode[];
+    }>(cacheKey);
+    if (stale?.data?.metricsByIso3) {
+      return {
+        metricsByIso3: stale.data.metricsByIso3,
+        timestamp: stale.timestamp,
+        catalogUpdated: stale.data.catalogUpdated ?? null,
+        failedCodes: stale.data.failedCodes ?? [],
+      };
+    }
+    throw err;
+  }
 }
 
 let industryBatchInflight: Promise<IndustrySnapshotsPayload> | null = null;
@@ -763,9 +818,17 @@ export async function fetchCountryFullIndicators(
     // Fall back to direct World Bank upstream if server proxy is unreachable
   }
 
-  const indicators = await loadCountryFullIndicatorsFromUpstream(upper);
-  const timestamp = writeCache(cacheKey, indicators);
-  return { indicators, timestamp };
+  try {
+    const indicators = await loadCountryFullIndicatorsFromUpstream(upper);
+    const timestamp = writeCache(cacheKey, indicators);
+    return { indicators, timestamp };
+  } catch (err) {
+    const stale = readCacheStale<CountryFullIndicators>(cacheKey);
+    if (stale?.data) {
+      return { indicators: stale.data, timestamp: stale.timestamp };
+    }
+    throw err;
+  }
 }
 
 export async function fetchCountryBriefing(payload: {
@@ -861,13 +924,21 @@ export async function fetchCountryDossier(
     params.set('refresh', '1');
   }
 
-  const res = await fetch(`/api/country-dossier/${encodeURIComponent(upper)}?${params.toString()}`);
-  if (!res.ok) {
-    throw new Error(`Country dossier API error (${res.status})`);
+  try {
+    const res = await fetch(
+      `/api/country-dossier/${encodeURIComponent(upper)}?${params.toString()}`
+    );
+    if (!res.ok) {
+      throw new Error(`Country dossier API error (${res.status})`);
+    }
+    const data = (await res.json()) as CountryDossierData;
+    writeCache(cacheKey, data);
+    return data;
+  } catch (err) {
+    const stale = readCacheStale<CountryDossierData>(cacheKey);
+    if (stale?.data) return stale.data;
+    throw err;
   }
-  const data = (await res.json()) as CountryDossierData;
-  writeCache(cacheKey, data);
-  return data;
 }
 
 export async function fetchCountryAiIntelligence(payload: {
@@ -1143,5 +1214,53 @@ export async function fetchYouTubeAreaNews(
   return data as import('../types/atlas').YouTubeNewsPayload;
 }
 
+const RADIO_STATIONS_CLIENT_TTL_MS = 1000 * 60 * 30; // 30 minutes
 
+export async function fetchCountryRadioStations(
+  country: Pick<CountryMetadata, 'cca2' | 'cca3' | 'name'>,
+  forceRefresh = false
+): Promise<CountryRadioPayload> {
+  const iso2 = country.cca2.toUpperCase();
+  const iso3 = country.cca3.toUpperCase();
+  const cacheKey = `radio_stations_v2_${iso3 || iso2}`;
 
+  if (!forceRefresh) {
+    const cached = readCache<CountryRadioPayload>(cacheKey, RADIO_STATIONS_CLIENT_TTL_MS);
+    if (cached?.data && Array.isArray(cached.data.stations)) {
+      return cached.data;
+    }
+  }
+
+  const params = new URLSearchParams({
+    iso2,
+    iso3,
+    name: country.name,
+  });
+  if (forceRefresh) params.set('refresh', '1');
+
+  try {
+    const res = await fetch(`/api/radio/stations?${params.toString()}`);
+    const data = (await res.json().catch(() => ({}))) as Partial<CountryRadioPayload> & {
+      error?: string;
+    };
+    if (!res.ok) {
+      throw new Error(data.error || `Live radio stations request failed (${res.status})`);
+    }
+    const payload: CountryRadioPayload = {
+      iso2: data.iso2 || iso2,
+      iso3: data.iso3 || iso3,
+      countryName: data.countryName || country.name,
+      stations: Array.isArray(data.stations) ? data.stations.slice(0, 10) : [],
+      source: data.source || 'radio-browser',
+      fetchedAt: data.fetchedAt || new Date().toISOString(),
+    };
+    writeCache(cacheKey, payload);
+    return payload;
+  } catch (err) {
+    const stale = readCacheStale<CountryRadioPayload>(cacheKey);
+    if (stale?.data) {
+      return stale.data;
+    }
+    throw err;
+  }
+}
