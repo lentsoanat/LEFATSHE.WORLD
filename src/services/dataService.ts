@@ -3,6 +3,7 @@ import type { Topology, GeometryCollection } from 'topojson-specification';
 import type { FeatureCollection, Geometry } from 'geojson';
 import {
   ALL_WORLD_BANK_INDICATORS,
+  INDUSTRY_BATCH_CODES,
   OVERVIEW_BATCH_CODES,
   SOVEREIGN_AFRICA_SUBREGIONS,
 } from '../data/africaConstants';
@@ -14,6 +15,7 @@ import type {
   CountryDossierData,
   CountryFullIndicators,
   CountryHumanInterestData,
+  CountryIndustrialSnapshot,
   CountryLiveFeedPayload,
   CountryMetadata,
   CountryOfficialStatsPayload,
@@ -25,6 +27,7 @@ import type {
   IndicatorPoint,
   IndicatorSeries,
   IndustrySectorId,
+  IndustrySnapshotsPayload,
   OceanTurmoilPayload,
   SectorWorkforceProfile,
   TimeHorizon,
@@ -298,16 +301,18 @@ interface WorldBankPageMeta {
 }
 
 async function fetchWorldBankBatchIndicator(
-  code: WorldBankIndicatorCode
+  code: WorldBankIndicatorCode,
+  mrv = 2,
+  perPage = 1600
 ): Promise<{ points: Record<string, IndicatorPoint>; lastupdated: string | null }> {
   const result: Record<string, IndicatorPoint> = {};
   let lastupdated: string | null = null;
   let page = 1;
   let pages = 1;
 
-  while (page <= pages && page <= 8) {
-    const url = `${WORLD_BANK_BASE}/country/all/indicator/${code}?format=json&mrv=1&per_page=1000&page=${page}`;
-    const res = await fetch(url);
+  while (page <= pages && page <= 6) {
+    const url = `${WORLD_BANK_BASE}/country/all/indicator/${code}?format=json&mrv=${mrv}&per_page=${perPage}&page=${page}`;
+    const res = await fetch(url, { signal: AbortSignal.timeout(9000) });
     if (!res.ok) {
       throw new Error(`World Bank API error for ${code} (${res.status})`);
     }
@@ -461,6 +466,155 @@ export async function fetchOverviewMetricsBatch(
   return { ...upstream, timestamp };
 }
 
+let industryBatchInflight: Promise<IndustrySnapshotsPayload> | null = null;
+
+export async function loadWorldBankIndustrySnapshotsFromUpstream(): Promise<IndustrySnapshotsPayload> {
+  const byCode: Partial<Record<WorldBankIndicatorCode, Record<string, IndicatorPoint>>> = {};
+  const catalogDates: Array<string | null> = [];
+  const failedCodes: WorldBankIndicatorCode[] = [];
+
+  // Fetch in 2 fast concurrent waves using mrv=5 & per_page=2500 (1 page per code)
+  const waveSize = 19;
+  for (let start = 0; start < INDUSTRY_BATCH_CODES.length; start += waveSize) {
+    const wave = INDUSTRY_BATCH_CODES.slice(start, start + waveSize);
+    const waveResults = await Promise.allSettled(
+      wave.map((code) => fetchWorldBankBatchIndicator(code, 5, 2500))
+    );
+    const retryIndices: number[] = [];
+    waveResults.forEach((res, idx) => {
+      if (res.status === 'fulfilled') {
+        byCode[wave[idx]] = res.value.points;
+        catalogDates.push(res.value.lastupdated);
+      } else {
+        retryIndices.push(idx);
+      }
+    });
+    if (retryIndices.length > 0) {
+      const retried = await Promise.allSettled(
+        retryIndices.map((idx) => fetchWorldBankBatchIndicator(wave[idx], 5, 2500))
+      );
+      retryIndices.forEach((waveIdx, pos) => {
+        const code = wave[waveIdx];
+        const outcome = retried[pos];
+        if (outcome.status === 'fulfilled') {
+          byCode[code] = outcome.value.points;
+          catalogDates.push(outcome.value.lastupdated);
+        } else {
+          byCode[code] = {};
+          failedCodes.push(code);
+        }
+      });
+    }
+  }
+
+  const allIso3 = new Set<string>();
+  Object.values(byCode).forEach((map) => {
+    if (!map) return;
+    Object.keys(map).forEach((iso3) => allIso3.add(iso3));
+  });
+
+  const snapshotsByIso3: Record<string, CountryIndustrialSnapshot> = {};
+  for (const iso3 of allIso3) {
+    snapshotsByIso3[iso3] = {
+      gdpUsd: byCode['NY.GDP.MKTP.CD']?.[iso3] ?? null,
+      gdpPerCapitaUsd: byCode['NY.GDP.PCAP.CD']?.[iso3] ?? null,
+      gdpGrowthPct: byCode['NY.GDP.MKTP.KD.ZG']?.[iso3] ?? null,
+      mfgValueAddedUsd: byCode['NV.IND.MANF.CD']?.[iso3] ?? null,
+      mfgShareGdpPct: byCode['NV.IND.MANF.ZS']?.[iso3] ?? null,
+      mfgGrowthPct: byCode['NV.IND.MANF.KD.ZG']?.[iso3] ?? null,
+      indShareGdpPct: byCode['NV.IND.TOTL.ZS']?.[iso3] ?? null,
+      indGrowthPct: byCode['NV.IND.TOTL.KD.ZG']?.[iso3] ?? null,
+      agrShareGdpPct: byCode['NV.AGR.TOTL.ZS']?.[iso3] ?? null,
+      agrGrowthPct: byCode['NV.AGR.TOTL.KD.ZG']?.[iso3] ?? null,
+      srvShareGdpPct: byCode['NV.SRV.TOTL.ZS']?.[iso3] ?? null,
+      srvGrowthPct: byCode['NV.SRV.TOTL.KD.ZG']?.[iso3] ?? null,
+      merchExportsUsd: byCode['TX.VAL.MRCH.CD.WT']?.[iso3] ?? null,
+      serviceExportsUsd: byCode['BX.GSR.NFSV.CD']?.[iso3] ?? null,
+      mfgExportsPctMerch: byCode['TX.VAL.MANF.ZS.UN']?.[iso3] ?? null,
+      highTechExportsUsd: byCode['TX.VAL.TECH.CD']?.[iso3] ?? null,
+      highTechExportsPctMfg: byCode['TX.VAL.TECH.MF.ZS']?.[iso3] ?? null,
+      fuelExportsPctMerch: byCode['TX.VAL.FUEL.ZS.UN']?.[iso3] ?? null,
+      oresMetalsExportsPctMerch: byCode['TX.VAL.MMTL.ZS.UN']?.[iso3] ?? null,
+      foodExportsPctMerch: byCode['TX.VAL.FOOD.ZS.UN']?.[iso3] ?? null,
+      ictServiceExportsUsd: byCode['BX.GSR.CCIS.CD']?.[iso3] ?? null,
+      ictServiceExportsPct: byCode['BX.GSR.CCIS.ZS']?.[iso3] ?? null,
+      transportServiceExportsPct: byCode['BX.GSR.TRAN.ZS']?.[iso3] ?? null,
+      tourismReceiptsUsd: byCode['ST.INT.RCPT.CD']?.[iso3] ?? null,
+      exportsPctGdp: byCode['NE.EXP.GNFS.ZS']?.[iso3] ?? null,
+      importsPctGdp: byCode['NE.IMP.GNFS.ZS']?.[iso3] ?? null,
+      fdiNetInflowsPctGdp: byCode['BX.KLT.DINV.WD.GD.ZS']?.[iso3] ?? null,
+      capitalFormationPctGdp: byCode['NE.GDI.FTOT.ZS']?.[iso3] ?? null,
+      naturalResourceRentsPctGdp: byCode['NY.GDP.TOTL.RT.ZS']?.[iso3] ?? null,
+      mineralRentsPctGdp: byCode['NY.GDP.MINR.RT.ZS']?.[iso3] ?? null,
+      healthSpendPctGdp: byCode['SH.XPD.CHEX.GD.ZS']?.[iso3] ?? null,
+      educationSpendPctGdp: byCode['SE.XPD.TOTL.GD.ZS']?.[iso3] ?? null,
+      militarySpendPctGdp: byCode['MS.MIL.XPND.GD.ZS']?.[iso3] ?? null,
+      electricityAccessPct: byCode['EG.ELC.ACCS.ZS']?.[iso3] ?? null,
+      renewableEnergyPct: byCode['EG.FEC.RNEW.ZS']?.[iso3] ?? null,
+      internetUsersPct: byCode['IT.NET.USER.ZS']?.[iso3] ?? null,
+      totalLaborForce: byCode['SL.TLF.TOTL.IN']?.[iso3] ?? null,
+      unemploymentPct: byCode['SL.UEM.TOTL.ZS']?.[iso3] ?? null,
+      indEmploymentPct: byCode['SL.IND.EMPL.ZS']?.[iso3] ?? null,
+      agrEmploymentPct: byCode['SL.AGR.EMPL.ZS']?.[iso3] ?? null,
+      srvEmploymentPct: byCode['SL.SRV.EMPL.ZS']?.[iso3] ?? null,
+    };
+  }
+
+  return {
+    snapshotsByIso3,
+    catalogUpdated: newestCatalogDate(catalogDates),
+    failedCodes,
+    fetchedAt: new Date().toISOString(),
+  };
+}
+
+export async function fetchIndustrySnapshotsBatch(
+  forceRefresh = false
+): Promise<IndustrySnapshotsPayload> {
+  const cacheKey = 'wb_industry_batch_v2';
+  if (!forceRefresh) {
+    const cached = readCache<IndustrySnapshotsPayload>(cacheKey, OVERVIEW_CLIENT_TTL_MS);
+    if (cached?.data?.snapshotsByIso3 && Object.keys(cached.data.snapshotsByIso3).length > 50) {
+      return cached.data;
+    }
+    if (industryBatchInflight) {
+      return industryBatchInflight;
+    }
+  }
+
+  const run = (async (): Promise<IndustrySnapshotsPayload> => {
+    try {
+      const res = await fetch(`/api/industry-leaderboard${forceRefresh ? '?refresh=1' : ''}`);
+      if (res.ok) {
+        const data = (await res.json()) as IndustrySnapshotsPayload;
+        if (data?.snapshotsByIso3 && Object.keys(data.snapshotsByIso3).length > 0) {
+          if ((data.failedCodes?.length ?? 0) <= 4) {
+            writeCache(cacheKey, data);
+          }
+          return data;
+        }
+      }
+    } catch {
+      // Fall back to direct upstream World Bank batching
+    }
+    const upstream = await loadWorldBankIndustrySnapshotsFromUpstream();
+    if (upstream.failedCodes.length <= 4) {
+      writeCache(cacheKey, upstream);
+    }
+    return upstream;
+  })();
+
+  if (!forceRefresh) {
+    industryBatchInflight = run.finally(() => {
+      if (industryBatchInflight === run) {
+        industryBatchInflight = null;
+      }
+    });
+    return industryBatchInflight;
+  }
+  return run;
+}
+
 async function fetchSingleCountryIndicator(
   iso3: string,
   code: WorldBankIndicatorCode
@@ -539,19 +693,10 @@ async function fetchCountryIndicatorChunk(
   return out;
 }
 
-export async function fetchCountryFullIndicators(
-  iso3: string,
-  forceRefresh = false
-): Promise<{ indicators: CountryFullIndicators; timestamp: number }> {
+export async function loadCountryFullIndicatorsFromUpstream(
+  iso3: string
+): Promise<CountryFullIndicators> {
   const upper = iso3.toUpperCase();
-  const cacheKey = `wb_country_v6_${upper}`;
-  if (!forceRefresh) {
-    const cached = readCache<CountryFullIndicators>(cacheKey);
-    if (cached) {
-      return { indicators: cached.data, timestamp: cached.timestamp };
-    }
-  }
-
   const allCodes = ALL_WORLD_BANK_INDICATORS.map((d) => d.code);
   const chunkSize = 8;
   const chunks: WorldBankIndicatorCode[][] = [];
@@ -587,6 +732,38 @@ export async function fetchCountryFullIndicators(
     });
   }
 
+  return indicators;
+}
+
+export async function fetchCountryFullIndicators(
+  iso3: string,
+  forceRefresh = false
+): Promise<{ indicators: CountryFullIndicators; timestamp: number }> {
+  const upper = iso3.toUpperCase();
+  const cacheKey = `wb_country_v8_${upper}`;
+  if (!forceRefresh) {
+    const cached = readCache<CountryFullIndicators>(cacheKey);
+    if (cached) {
+      return { indicators: cached.data, timestamp: cached.timestamp };
+    }
+  }
+
+  try {
+    const res = await fetch(
+      `/api/country-indicators/${encodeURIComponent(upper)}${forceRefresh ? '?refresh=1' : ''}`
+    );
+    if (res.ok) {
+      const data = (await res.json()) as { indicators?: CountryFullIndicators };
+      if (data?.indicators) {
+        const timestamp = writeCache(cacheKey, data.indicators);
+        return { indicators: data.indicators, timestamp };
+      }
+    }
+  } catch {
+    // Fall back to direct World Bank upstream if server proxy is unreachable
+  }
+
+  const indicators = await loadCountryFullIndicatorsFromUpstream(upper);
   const timestamp = writeCache(cacheKey, indicators);
   return { indicators, timestamp };
 }
@@ -627,6 +804,9 @@ export async function fetchCountrySectorReport(payload: {
   countryName: string;
   subregion: string;
   sectorId: import('../types/atlas').IndustrySectorId;
+  subSectorId?: string;
+  subSectorLabel?: string;
+  searchKeywords?: string;
   worldBankContext: string;
   forceRefresh?: boolean;
 }): Promise<import('../types/atlas').CountrySectorReport> {

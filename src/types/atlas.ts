@@ -89,6 +89,14 @@ export type WorldBankIndicatorCode =
   | 'IT.CEL.SETS.P2'
   | 'BX.GSR.CCIS.ZS'
   | 'BX.GSR.TRAN.ZS'
+  | 'TX.VAL.MRCH.CD.WT'
+  | 'BX.GSR.NFSV.CD'
+  | 'TX.VAL.TECH.CD'
+  | 'BX.GSR.CCIS.CD'
+  | 'ST.INT.RCPT.CD'
+  | 'NE.GDI.FTOT.ZS'
+  | 'NY.GDP.TOTL.RT.ZS'
+  | 'NY.GDP.MINR.RT.ZS'
   | 'EN.GHG.CO2.PC.CE.AR5'
   | 'AG.LND.FRST.ZS'
   | 'AG.LND.ARBL.ZS'
@@ -497,21 +505,23 @@ export interface CountryHumanInterestData {
 
 export interface UniversalSearchSuggestion {
   id: string;
-  kind: 'country' | 'sector' | 'ai' | 'trends' | 'human-interest' | 'simulator';
+  kind: 'country' | 'sector' | 'ai' | 'trends' | 'human-interest' | 'simulator' | 'industry-explorer';
   title: string;
   subtitle: string;
   country: CountryMetadata;
   targetTab?: DrawerTab;
   targetSector?: IndustrySectorId;
+  openIndustryExplorer?: boolean;
   badgeText?: string;
 }
 
-export type SharePanel = 'compare' | 'sources' | 'weather' | 'tv';
+export type SharePanel = 'compare' | 'sources' | 'weather' | 'tv' | 'industries';
 
 export interface DeepLinkState {
   country?: string | null;
   tab?: DrawerTab;
   sector?: IndustrySectorId;
+  subSector?: string;
   horizon?: TimeHorizon;
   metric?: ChoroplethMetricKey;
   region?: RegionFocus;
@@ -814,6 +824,58 @@ export interface YouTubeNewsPayload {
   channels: YouTubeNewsChannel[];
   fetchedAt: string;
 }
+
+export interface CountryIndustrialSnapshot {
+  gdpUsd: IndicatorPoint | null;
+  gdpPerCapitaUsd: IndicatorPoint | null;
+  gdpGrowthPct: IndicatorPoint | null;
+  mfgValueAddedUsd: IndicatorPoint | null;
+  mfgShareGdpPct: IndicatorPoint | null;
+  mfgGrowthPct: IndicatorPoint | null;
+  indShareGdpPct: IndicatorPoint | null;
+  indGrowthPct: IndicatorPoint | null;
+  agrShareGdpPct: IndicatorPoint | null;
+  agrGrowthPct: IndicatorPoint | null;
+  srvShareGdpPct: IndicatorPoint | null;
+  srvGrowthPct: IndicatorPoint | null;
+  merchExportsUsd: IndicatorPoint | null;
+  serviceExportsUsd: IndicatorPoint | null;
+  mfgExportsPctMerch: IndicatorPoint | null;
+  highTechExportsUsd: IndicatorPoint | null;
+  highTechExportsPctMfg: IndicatorPoint | null;
+  fuelExportsPctMerch: IndicatorPoint | null;
+  oresMetalsExportsPctMerch: IndicatorPoint | null;
+  foodExportsPctMerch: IndicatorPoint | null;
+  ictServiceExportsUsd: IndicatorPoint | null;
+  ictServiceExportsPct: IndicatorPoint | null;
+  transportServiceExportsPct: IndicatorPoint | null;
+  tourismReceiptsUsd: IndicatorPoint | null;
+  exportsPctGdp: IndicatorPoint | null;
+  importsPctGdp: IndicatorPoint | null;
+  fdiNetInflowsPctGdp: IndicatorPoint | null;
+  capitalFormationPctGdp: IndicatorPoint | null;
+  naturalResourceRentsPctGdp: IndicatorPoint | null;
+  mineralRentsPctGdp: IndicatorPoint | null;
+  healthSpendPctGdp: IndicatorPoint | null;
+  educationSpendPctGdp: IndicatorPoint | null;
+  militarySpendPctGdp: IndicatorPoint | null;
+  electricityAccessPct: IndicatorPoint | null;
+  renewableEnergyPct: IndicatorPoint | null;
+  internetUsersPct: IndicatorPoint | null;
+  totalLaborForce: IndicatorPoint | null;
+  unemploymentPct: IndicatorPoint | null;
+  indEmploymentPct: IndicatorPoint | null;
+  agrEmploymentPct: IndicatorPoint | null;
+  srvEmploymentPct: IndicatorPoint | null;
+}
+
+export interface IndustrySnapshotsPayload {
+  snapshotsByIso3: Record<string, CountryIndustrialSnapshot>;
+  catalogUpdated: string | null;
+  failedCodes: WorldBankIndicatorCode[];
+  fetchedAt: string;
+}
+
 
 
 

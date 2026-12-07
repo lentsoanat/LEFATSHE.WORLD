@@ -181,10 +181,10 @@ export function SectorWorkforceExplorer({
           profile.publicSectorIntelligence && (
           <div className="mt-4 space-y-4">
             {/* SUB-PANEL 1: WORKFORCE SCALE */}
-            <div className="grid grid-cols-3 gap-2">
+            <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
               <div className="rounded-xl border border-slate-900/10 dark:border-white/10 bg-slate-50/75 dark:bg-slate-900/55 p-2.5">
                 <div className="text-[10.5px] font-medium text-slate-500 dark:text-slate-400">
-                  Total Workers
+                  ILO Macro Group Workers
                 </div>
                 <div className="mt-1 font-mono text-base font-semibold text-slate-950 dark:text-white tabular-nums truncate">
                   {profile.workforceScale.totalWorkersDisplay}
@@ -200,101 +200,111 @@ export function SectorWorkforceExplorer({
                     : 'N/A'}
                 </div>
               </div>
-              <div className="rounded-xl border border-slate-900/10 dark:border-white/10 bg-slate-50/75 dark:bg-slate-900/55 p-2.5">
-                <div className="text-[10.5px] font-medium text-slate-500 dark:text-slate-400">
-                  YoY Employment
-                </div>
-                <div
-                  className={`mt-1 font-mono text-base font-semibold tabular-nums ${
-                    (profile.workforceScale.yoyEmploymentGrowthPct ?? 0) >= 0
-                      ? 'text-emerald-700 dark:text-emerald-300'
-                      : 'text-rose-700 dark:text-rose-300'
-                  }`}
-                >
-                  {profile.workforceScale.yoyEmploymentGrowthPct !== null
-                    ? `${profile.workforceScale.yoyEmploymentGrowthPct >= 0 ? '+' : ''}${profile.workforceScale.yoyEmploymentGrowthPct.toFixed(1)}%`
-                    : 'N/A'}
-                </div>
-              </div>
-            </div>
-
-            {/* SUB-PANEL 2: AGE DISTRIBUTION HISTOGRAM */}
-            <div className="rounded-xl border border-slate-900/10 dark:border-white/10 bg-slate-50/60 dark:bg-slate-900/45 p-3">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div>
-                  <h5 className="text-xs font-semibold text-slate-900 dark:text-slate-100">
-                    Worker Age Distribution
-                  </h5>
-                  <p className="text-[11px] text-slate-600 dark:text-slate-400">
-                    {profile.ageDistribution.takeaway}
-                  </p>
-                </div>
-                {profile.ageDistribution.medianAge !== null && (
-                  <div className="rounded-lg border border-cyan-500/30 bg-cyan-500/10 px-2.5 py-1 text-right">
-                    <div className="text-[10px] text-slate-600 dark:text-slate-400">Median Age</div>
-                    <div className="font-mono text-xs font-semibold text-cyan-800 dark:text-cyan-200 tabular-nums">
-                      {profile.ageDistribution.medianAge.toFixed(1)} yrs
-                    </div>
+              {profile.workforceScale.yoyEmploymentGrowthPct !== null ? (
+                <div className="rounded-xl border border-slate-900/10 dark:border-white/10 bg-slate-50/75 dark:bg-slate-900/55 p-2.5">
+                  <div className="text-[10.5px] font-medium text-slate-500 dark:text-slate-400">
+                    YoY Employment
                   </div>
-                )}
-              </div>
-
-              {profile.ageDistribution.brackets.length === 0 ? (
-                <p className="mt-2.5 text-[11px] text-slate-600 dark:text-slate-400" data-testid="sector-age-empty">
-                  {profile.ageDistribution.takeaway || 'No age brackets were published for this sector.'}
-                </p>
-              ) : (
-              <div className="mt-2.5 h-44 w-full min-w-0" data-testid="sector-age-chart">
-                <ResponsiveContainer width="100%" height="100%" minWidth={0}>
-                  <BarChart
-                    data={profile.ageDistribution.brackets}
-                    margin={{ top: 8, right: 8, left: -18, bottom: 0 }}
+                  <div
+                    className={`mt-1 font-mono text-base font-semibold tabular-nums ${
+                      profile.workforceScale.yoyEmploymentGrowthPct >= 0
+                        ? 'text-emerald-700 dark:text-emerald-300'
+                        : 'text-rose-700 dark:text-rose-300'
+                    }`}
                   >
-                    <CartesianGrid stroke={gridStroke} strokeDasharray="3 3" vertical={false} />
-                    <XAxis
-                      dataKey="bracket"
-                      tick={{ fontSize: 11, fill: tickColor }}
-                      tickLine={false}
-                      axisLine={false}
-                    />
-                    <YAxis
-                      tick={{ fontSize: 10.5, fill: tickColor }}
-                      tickLine={false}
-                      axisLine={false}
-                      tickFormatter={(v) => `${v}%`}
-                    />
-                    <Tooltip
-                      contentStyle={{
-                        backgroundColor: isLight ? '#FFFFFF' : '#0F172A',
-                        borderColor: isLight ? 'rgba(15,23,42,0.12)' : 'rgba(255,255,255,0.14)',
-                        borderRadius: '10px',
-                        fontSize: '12px',
-                        color: isLight ? '#0F172A' : '#F8FAFC',
-                      }}
-                      formatter={(value: unknown, _name?: unknown, item?: { payload?: { estimatedWorkers?: number | null } }) => {
-                        const pct = typeof value === 'number' ? value : Number(value);
-                        const workers = item?.payload?.estimatedWorkers;
-                        return [
-                          workers !== null && workers !== undefined
-                            ? `${pct.toFixed(1)}% (~${formatCompactNumber(workers)} workers)`
-                            : `${pct.toFixed(1)}%`,
-                          'Age Cohort Share',
-                        ];
-                      }}
-                    />
-                    <Bar dataKey="sharePct" radius={[6, 6, 0, 0]} maxBarSize={36}>
-                      {profile.ageDistribution.brackets.map((entry, index) => (
-                        <Cell
-                          key={entry.bracket}
-                          fill={AGE_BAR_COLORS[index % AGE_BAR_COLORS.length]}
-                        />
-                      ))}
-                    </Bar>
-                  </BarChart>
-                </ResponsiveContainer>
-              </div>
+                    {`${profile.workforceScale.yoyEmploymentGrowthPct >= 0 ? '+' : ''}${profile.workforceScale.yoyEmploymentGrowthPct.toFixed(1)}%`}
+                  </div>
+                </div>
+              ) : (
+                <div className="col-span-2 sm:col-span-1 rounded-xl border border-slate-900/10 dark:border-white/10 bg-slate-50/75 dark:bg-slate-900/55 p-2.5">
+                  <div className="text-[10.5px] font-medium text-slate-500 dark:text-slate-400">
+                    AI Readiness Index
+                  </div>
+                  <div className="mt-1 font-mono text-base font-semibold text-emerald-700 dark:text-emerald-300 tabular-nums">
+                    {profile.publicSectorIntelligence.aiAdoptionScore !== null
+                      ? `${profile.publicSectorIntelligence.aiAdoptionScore.toFixed(1)} / 100`
+                      : 'N/A'}
+                  </div>
+                </div>
               )}
             </div>
+
+            {/* SUB-PANEL 2: AGE DISTRIBUTION HISTOGRAM (only expanded when brackets are published) */}
+            {profile.ageDistribution.brackets.length > 0 ? (
+              <div className="rounded-xl border border-slate-900/10 dark:border-white/10 bg-slate-50/60 dark:bg-slate-900/45 p-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h5 className="text-xs font-semibold text-slate-900 dark:text-slate-100">
+                      Worker Age Distribution
+                    </h5>
+                    <p className="text-[11px] text-slate-600 dark:text-slate-400">
+                      {profile.ageDistribution.takeaway}
+                    </p>
+                  </div>
+                  {profile.ageDistribution.medianAge !== null && (
+                    <div className="rounded-lg border border-cyan-500/30 bg-cyan-500/10 px-2.5 py-1 text-right">
+                      <div className="text-[10px] text-slate-600 dark:text-slate-400">Median Age</div>
+                      <div className="font-mono text-xs font-semibold text-cyan-800 dark:text-cyan-200 tabular-nums">
+                        {profile.ageDistribution.medianAge.toFixed(1)} yrs
+                      </div>
+                    </div>
+                  )}
+                </div>
+                <div className="mt-2.5 h-44 w-full min-w-0" data-testid="sector-age-chart">
+                  <ResponsiveContainer width="100%" height="100%" minWidth={0}>
+                    <BarChart
+                      data={profile.ageDistribution.brackets}
+                      margin={{ top: 8, right: 8, left: -18, bottom: 0 }}
+                    >
+                      <CartesianGrid stroke={gridStroke} strokeDasharray="3 3" vertical={false} />
+                      <XAxis
+                        dataKey="bracket"
+                        tick={{ fontSize: 11, fill: tickColor }}
+                        tickLine={false}
+                        axisLine={false}
+                      />
+                      <YAxis
+                        tick={{ fontSize: 10.5, fill: tickColor }}
+                        tickLine={false}
+                        axisLine={false}
+                        tickFormatter={(v) => `${v}%`}
+                      />
+                      <Tooltip
+                        contentStyle={{
+                          backgroundColor: isLight ? '#FFFFFF' : '#0F172A',
+                          borderColor: isLight ? 'rgba(15,23,42,0.12)' : 'rgba(255,255,255,0.14)',
+                          borderRadius: '10px',
+                          fontSize: '12px',
+                          color: isLight ? '#0F172A' : '#F8FAFC',
+                        }}
+                        formatter={(value: unknown, _name?: unknown, item?: { payload?: { estimatedWorkers?: number | null } }) => {
+                          const pct = typeof value === 'number' ? value : Number(value);
+                          const workers = item?.payload?.estimatedWorkers;
+                          return [
+                            workers !== null && workers !== undefined
+                              ? `${pct.toFixed(1)}% (~${formatCompactNumber(workers)} workers)`
+                              : `${pct.toFixed(1)}%`,
+                            'Age Cohort Share',
+                          ];
+                        }}
+                      />
+                      <Bar dataKey="sharePct" radius={[6, 6, 0, 0]} maxBarSize={36}>
+                        {profile.ageDistribution.brackets.map((entry, index) => (
+                          <Cell
+                            key={entry.bracket}
+                            fill={AGE_BAR_COLORS[index % AGE_BAR_COLORS.length]}
+                          />
+                        ))}
+                      </Bar>
+                    </BarChart>
+                  </ResponsiveContainer>
+                </div>
+              </div>
+            ) : (
+              <p className="text-[11px] text-slate-500 dark:text-slate-400" data-testid="sector-age-empty">
+                {profile.ageDistribution.takeaway}
+              </p>
+            )}
 
             {/* SUB-PANEL 3: WORKFORCE DEMOGRAPHICS (Gender, Urban/Rural, Education, Wages, Hubs) */}
             <div className="rounded-xl border border-slate-900/10 dark:border-white/10 bg-slate-50/60 dark:bg-slate-900/45 p-3 space-y-3">
@@ -351,6 +361,8 @@ export function SectorWorkforceExplorer({
               </div>
 
               {/* Educational Attainment & Wage Brackets */}
+              {(profile.demographics.education.length > 0 ||
+                profile.demographics.wageBrackets.length > 0) && (
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
                 {profile.demographics.education.length > 0 && (
                   <div>
@@ -377,6 +389,7 @@ export function SectorWorkforceExplorer({
                   </div>
                 )}
 
+                {profile.demographics.wageBrackets.length > 0 && (
                 <div>
                   <div className="flex items-center justify-between text-[11px] font-semibold text-slate-700 dark:text-slate-300">
                     <span className="flex items-center gap-1.5">
@@ -401,118 +414,28 @@ export function SectorWorkforceExplorer({
                     ))}
                   </div>
                 </div>
+                )}
               </div>
+              )}
 
               {profile.demographics.regionalHubs.length > 0 && (
                 <div className="flex items-center gap-1.5 text-[11px] text-slate-600 dark:text-slate-400 pt-1">
                   <MapPin className="h-3.5 w-3.5 shrink-0 text-amber-500" aria-hidden="true" />
                   <span>
-                    <strong className="font-medium text-slate-800 dark:text-slate-200">Regional Hubs: </strong>
+                    <strong className="font-medium text-slate-800 dark:text-slate-200">Anchor Industrial Hubs: </strong>
                     {profile.demographics.regionalHubs.join(' · ')}
                   </span>
                 </div>
               )}
-            </div>
-
-            {/* SUB-PANEL 4: PUBLIC SECTOR INTELLIGENCE */}
-            <div className="rounded-xl border border-slate-900/10 dark:border-white/10 bg-slate-50/60 dark:bg-slate-900/45 p-3 space-y-3">
-              <div>
-                <h5 className="text-xs font-semibold text-slate-900 dark:text-slate-100">
-                  Public Sector &amp; Automation Intelligence
-                </h5>
-                <p className="text-[11px] text-slate-600 dark:text-slate-400">
-                  {profile.publicSectorIntelligence.takeaway}
-                </p>
-              </div>
-
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-                <div className="rounded-lg border border-slate-900/8 dark:border-white/8 bg-white/70 dark:bg-slate-950/40 p-2">
-                  <div className="text-[10px] text-slate-500 dark:text-slate-400">GDP Share</div>
-                  <div className="mt-0.5 font-mono text-sm font-semibold text-slate-950 dark:text-white tabular-nums">
-                    {profile.publicSectorIntelligence.gdpContributionPct !== null
-                      ? `${profile.publicSectorIntelligence.gdpContributionPct.toFixed(1)}%`
-                      : 'N/A'}
-                  </div>
-                </div>
-                <div className="rounded-lg border border-slate-900/8 dark:border-white/8 bg-white/70 dark:bg-slate-950/40 p-2">
-                  <div className="text-[10px] text-slate-500 dark:text-slate-400">Unionization</div>
-                  <div className="mt-0.5 font-mono text-sm font-semibold text-slate-950 dark:text-white tabular-nums">
-                    {profile.publicSectorIntelligence.unionizationRatePct !== null
-                      ? `${profile.publicSectorIntelligence.unionizationRatePct.toFixed(0)}%`
-                      : 'N/A'}
-                  </div>
-                </div>
-                <div className="rounded-lg border border-slate-900/8 dark:border-white/8 bg-white/70 dark:bg-slate-950/40 p-2">
-                  <div className="text-[10px] text-slate-500 dark:text-slate-400">Remote / Hybrid</div>
-                  <div className="mt-0.5 font-mono text-sm font-semibold text-slate-950 dark:text-white tabular-nums">
-                    {profile.publicSectorIntelligence.remoteWorkRatePct !== null
-                      ? `${profile.publicSectorIntelligence.remoteWorkRatePct.toFixed(0)}%`
-                      : 'N/A'}
-                  </div>
-                </div>
-                <div className="rounded-lg border border-slate-900/8 dark:border-white/8 bg-white/70 dark:bg-slate-950/40 p-2">
-                  <div className="text-[10px] text-slate-500 dark:text-slate-400">Productivity</div>
-                  <div className="mt-0.5 text-[11px] font-semibold text-slate-900 dark:text-slate-100 truncate" title={profile.publicSectorIntelligence.productivityMetric}>
-                    {profile.publicSectorIntelligence.productivityMetric}
-                  </div>
-                </div>
-              </div>
-
-              {/* AI Adoption vs Automation Exposure Meters */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <div className="flex items-center justify-between text-[11px]">
-                    <span className="flex items-center gap-1 text-slate-700 dark:text-slate-300">
-                      <Cpu className="h-3 w-3 text-cyan-600 dark:text-cyan-400" aria-hidden="true" />
-                      <span>Sector AI Adoption</span>
-                    </span>
-                    <span className="font-mono font-semibold text-cyan-700 dark:text-cyan-300 tabular-nums">
-                      {profile.publicSectorIntelligence.aiAdoptionScore ?? '—'}/100
-                    </span>
-                  </div>
-                  <div className="mt-1 h-2 w-full overflow-hidden rounded-full bg-slate-200 dark:bg-slate-800">
-                    <div
-                      className="h-full rounded-full bg-gradient-to-r from-cyan-500 to-sky-400"
-                      style={{ width: `${profile.publicSectorIntelligence.aiAdoptionScore ?? 0}%` }}
-                    />
-                  </div>
-                </div>
-
-                <div>
-                  <div className="flex items-center justify-between text-[11px]">
-                    <span className="flex items-center gap-1 text-slate-700 dark:text-slate-300">
-                      <Briefcase className="h-3 w-3 text-amber-500" aria-hidden="true" />
-                      <span>Automation Exposure</span>
-                    </span>
-                    <span className="font-mono font-semibold text-amber-700 dark:text-amber-300 tabular-nums">
-                      {profile.publicSectorIntelligence.automationExposureScore ?? '—'}/100
-                    </span>
-                  </div>
-                  <div className="mt-1 h-2 w-full overflow-hidden rounded-full bg-slate-200 dark:bg-slate-800">
-                    <div
-                      className="h-full rounded-full bg-gradient-to-r from-amber-500 to-orange-400"
-                      style={{
-                        width: `${profile.publicSectorIntelligence.automationExposureScore ?? 0}%`,
-                      }}
-                    />
-                  </div>
-                </div>
-              </div>
-
-              {/* Major Employers & Open Labor Demand */}
               {profile.publicSectorIntelligence.majorEmployers.length > 0 && (
-                <div className="flex items-start gap-1.5 text-xs text-slate-700 dark:text-slate-300">
-                  <Building2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-slate-500" aria-hidden="true" />
+                <div className="flex items-start gap-1.5 text-[11px] text-slate-600 dark:text-slate-400">
+                  <Building2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-cyan-500" aria-hidden="true" />
                   <span>
-                    <strong className="font-semibold text-slate-900 dark:text-white">Major Employers: </strong>
-                    {profile.publicSectorIntelligence.majorEmployers.join(', ')}
+                    <strong className="font-medium text-slate-800 dark:text-slate-200">Verified Champions: </strong>
+                    {profile.publicSectorIntelligence.majorEmployers.join(' · ')}
                   </span>
                 </div>
               )}
-              <p className="text-xs leading-relaxed text-slate-600 dark:text-slate-400">
-                <strong className="font-semibold text-slate-800 dark:text-slate-200">Open Labor Demand: </strong>
-                {profile.publicSectorIntelligence.openLaborDemand}
-              </p>
             </div>
 
             {/* SUB-PANEL 5: DATA PROVENANCE & TIMESTAMPS */}

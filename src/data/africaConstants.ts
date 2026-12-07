@@ -282,8 +282,11 @@ export const ALL_WORLD_BANK_INDICATORS: IndicatorDefinition[] = [
   { code: 'NE.EXP.GNFS.ZS', label: 'Exports of Goods & Services (% of GDP)', category: 'Fiscal & Trade', unit: 'percent' },
   { code: 'NE.IMP.GNFS.ZS', label: 'Imports of Goods & Services (% of GDP)', category: 'Fiscal & Trade', unit: 'percent' },
   { code: 'BX.KLT.DINV.WD.GD.ZS', label: 'Foreign Direct Investment Net Inflows (% of GDP)', category: 'Fiscal & Trade', unit: 'percent' },
+  { code: 'NE.GDI.FTOT.ZS', label: 'Gross Fixed Capital Formation (% of GDP)', category: 'Fiscal & Trade', unit: 'percent' },
   { code: 'GC.TAX.TOTL.GD.ZS', label: 'Tax Revenue (% of GDP)', category: 'Fiscal & Trade', unit: 'percent' },
   { code: 'MS.MIL.XPND.GD.ZS', label: 'Military Expenditure (% of GDP)', category: 'Fiscal & Trade', unit: 'percent' },
+  { code: 'NY.GDP.TOTL.RT.ZS', label: 'Total Natural Resources Rents (% of GDP)', category: 'Fiscal & Trade', unit: 'percent' },
+  { code: 'NY.GDP.MINR.RT.ZS', label: 'Mineral Rents (% of GDP)', category: 'Fiscal & Trade', unit: 'percent' },
 
   // Industry & Sector Performance (% of GDP & YoY Real Growth)
   { code: 'NV.AGR.TOTL.ZS', label: 'Agriculture, Forestry & Fishing (% of GDP)', category: 'Industry', unit: 'percent' },
@@ -297,6 +300,11 @@ export const ALL_WORLD_BANK_INDICATORS: IndicatorDefinition[] = [
   { code: 'NV.SRV.TOTL.KD.ZG', label: 'Services Annual Growth (%)', category: 'Industry', unit: 'percent' },
 
   // Trade Composition, Energy & Industrial Readiness
+  { code: 'TX.VAL.MRCH.CD.WT', label: 'Merchandise Exports (Current USD)', category: 'Trade & Infra', unit: 'currency' },
+  { code: 'BX.GSR.NFSV.CD', label: 'Commercial Service Exports (Current USD)', category: 'Trade & Infra', unit: 'currency' },
+  { code: 'TX.VAL.TECH.CD', label: 'High-Technology Exports (Current USD)', category: 'Trade & Infra', unit: 'currency' },
+  { code: 'BX.GSR.CCIS.CD', label: 'ICT Service Exports (Current USD)', category: 'Trade & Infra', unit: 'currency' },
+  { code: 'ST.INT.RCPT.CD', label: 'International Tourism Receipts (Current USD)', category: 'Trade & Infra', unit: 'currency' },
   { code: 'TX.VAL.MANF.ZS.UN', label: 'Manufactures Exports (% of Merchandise)', category: 'Trade & Infra', unit: 'percent' },
   { code: 'TX.VAL.TECH.MF.ZS', label: 'High-Technology Exports (% of Mfg Exports)', category: 'Trade & Infra', unit: 'percent' },
   { code: 'TX.VAL.FUEL.ZS.UN', label: 'Fuel Exports (% of Merchandise)', category: 'Trade & Infra', unit: 'percent' },
@@ -483,6 +491,54 @@ export const OVERVIEW_BATCH_CODES: WorldBankIndicatorCode[] = [
   'EG.FEC.RNEW.ZS',
   'SP.DYN.LE00.IN',
   'SP.URB.TOTL.IN.ZS',
+];
+
+/**
+ * World Bank global batch codes powering cross-country Industry Sales, Export Value,
+ * Value-Added Output, Industrialization Depth, Capital Formation, and Labor Productivity.
+ */
+export const INDUSTRY_BATCH_CODES: WorldBankIndicatorCode[] = [
+  'NY.GDP.MKTP.CD',
+  'NY.GDP.PCAP.CD',
+  'NY.GDP.MKTP.KD.ZG',
+  'NV.IND.MANF.CD',
+  'NV.IND.MANF.ZS',
+  'NV.IND.MANF.KD.ZG',
+  'NV.IND.TOTL.ZS',
+  'NV.IND.TOTL.KD.ZG',
+  'NV.AGR.TOTL.ZS',
+  'NV.AGR.TOTL.KD.ZG',
+  'NV.SRV.TOTL.ZS',
+  'NV.SRV.TOTL.KD.ZG',
+  'TX.VAL.MRCH.CD.WT',
+  'BX.GSR.NFSV.CD',
+  'TX.VAL.MANF.ZS.UN',
+  'TX.VAL.TECH.CD',
+  'TX.VAL.TECH.MF.ZS',
+  'TX.VAL.FUEL.ZS.UN',
+  'TX.VAL.MMTL.ZS.UN',
+  'TX.VAL.FOOD.ZS.UN',
+  'BX.GSR.CCIS.CD',
+  'BX.GSR.CCIS.ZS',
+  'BX.GSR.TRAN.ZS',
+  'ST.INT.RCPT.CD',
+  'NE.EXP.GNFS.ZS',
+  'NE.IMP.GNFS.ZS',
+  'BX.KLT.DINV.WD.GD.ZS',
+  'NE.GDI.FTOT.ZS',
+  'NY.GDP.TOTL.RT.ZS',
+  'NY.GDP.MINR.RT.ZS',
+  'SH.XPD.CHEX.GD.ZS',
+  'SE.XPD.TOTL.GD.ZS',
+  'MS.MIL.XPND.GD.ZS',
+  'EG.ELC.ACCS.ZS',
+  'EG.FEC.RNEW.ZS',
+  'IT.NET.USER.ZS',
+  'SL.TLF.TOTL.IN',
+  'SL.UEM.TOTL.ZS',
+  'SL.IND.EMPL.ZS',
+  'SL.AGR.EMPL.ZS',
+  'SL.SRV.EMPL.ZS',
 ];
 
 /**

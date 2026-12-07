@@ -153,6 +153,7 @@ export function parseUniversalSearchQuery(
   const wantsHumanInterest = /\b(human|humanitarian|culture|heritage|climate|water|refugee|living standard|wellbeing|well-being|relief|social)\b/.test(q);
   const wantsSimulator = /\b(simulat|forecast|project|projection|scenario|future|10 year|20 year|10-year|20-year|2035|2040|2045)\b/.test(q);
   const wantsAgeOrWorkforce = /\b(age|worker|workforce|demographic|wage|salary|gender|education|employer)\b/.test(q);
+  const wantsIndustryLeaderboard = /\b(industr|best performer|top performer|sales|export|leader|value chain|beneficiation)\b/.test(q);
 
   const suggestions: UniversalSearchSuggestion[] = [];
 
@@ -215,8 +216,15 @@ export function parseUniversalSearchQuery(
         badgeText: 'Tech & Biz Trends',
       });
     }
-  } else if (matchedSector || wantsAi || wantsTrends || wantsHumanInterest || wantsSimulator) {
-    // No explicit country typed yet — offer top 3 relevant anchor nations for instant jump
+  } else if (
+    matchedSector ||
+    wantsIndustryLeaderboard ||
+    wantsAi ||
+    wantsTrends ||
+    wantsHumanInterest ||
+    wantsSimulator
+  ) {
+    // No explicit country typed yet — offer Industry Deep-Dive Studio + top 3 relevant anchor nations
     const anchorIso3s =
       regionFocus === 'global'
         ? ['USA', 'ZAF', 'IND']
@@ -224,6 +232,23 @@ export function parseUniversalSearchQuery(
     const anchors = anchorIso3s
       .map((code) => countries.find((c) => c.cca3 === code))
       .filter((c): c is CountryMetadata => Boolean(c));
+    const representativeCountry = anchors[0] ?? scoped[0] ?? countries[0];
+
+    if ((matchedSector || wantsIndustryLeaderboard) && representativeCountry) {
+      const secId = matchedSector?.id ?? 'manufacturing';
+      const secTitle = matchedSector?.label ?? 'Manufacturing & Industrialization';
+      suggestions.push({
+        id: `industry-explorer-${secId}`,
+        kind: 'industry-explorer',
+        title: `${secTitle} · Best Performers & Deep Dive`,
+        subtitle:
+          'Compare top countries in sales, exports, output & industrialization + sub-sector value chains',
+        country: representativeCountry,
+        targetSector: secId,
+        openIndustryExplorer: true,
+        badgeText: 'Industry Leaders',
+      });
+    }
 
     for (const c of anchors) {
       if (wantsSimulator) {
@@ -343,6 +368,9 @@ export function buildDeepLinkSearchParams(state: DeepLinkState): string {
   if (state.sector && VALID_SECTORS.has(state.sector) && state.sector !== 'all') {
     params.set('sector', state.sector);
   }
+  if (state.subSector && /^[a-z0-9-]{2,48}$/.test(state.subSector)) {
+    params.set('subsector', state.subSector);
+  }
   if (state.horizon && VALID_HORIZONS.has(state.horizon) && state.horizon !== '30d') {
     params.set('horizon', state.horizon);
   }
@@ -429,6 +457,11 @@ export function parseDeepLinkSearchParams(search: string): DeepLinkState {
     out.sector = rawSector;
   }
 
+  const rawSubSector = params.get('subsector')?.trim().toLowerCase();
+  if (rawSubSector && /^[a-z0-9-]{2,48}$/.test(rawSubSector)) {
+    out.subSector = rawSubSector;
+  }
+
   const rawHorizon = params.get('horizon') as TimeHorizon | null;
   if (rawHorizon && VALID_HORIZONS.has(rawHorizon)) {
     out.horizon = rawHorizon;
@@ -490,7 +523,13 @@ export function parseDeepLinkSearchParams(search: string): DeepLinkState {
   if (compare && compare.length > 0) out.compare = compare;
 
   const panel = params.get('panel');
-  if (panel === 'compare' || panel === 'sources' || panel === 'weather' || panel === 'tv') {
+  if (
+    panel === 'compare' ||
+    panel === 'sources' ||
+    panel === 'weather' ||
+    panel === 'tv' ||
+    panel === 'industries'
+  ) {
     out.panel = panel;
   }
   if (params.get('drawer') === '0') out.drawerClosed = true;

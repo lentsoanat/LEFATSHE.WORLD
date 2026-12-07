@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Bar,
   CartesianGrid,
@@ -16,7 +16,11 @@ import {
 } from 'recharts';
 import {
   AlertCircle,
+  AlertTriangle,
+  ArrowRight,
+  Award,
   Building2,
+  CheckCircle2,
   Cpu,
   ExternalLink,
   Factory,
@@ -33,22 +37,29 @@ import {
   Rocket,
   Ship,
   Sun,
+  Users,
   Wheat,
   Zap,
 } from 'lucide-react';
 import { motion } from 'motion/react';
 import { INDUSTRY_SECTOR_CATALOG } from '../data/africaConstants';
 import {
+  getIndustryDeepCatalog,
+  type SubIndustryDefinition,
+} from '../data/industryIntelligence';
+import {
   METRIC_CARD_LAYOUT_TRANSITION,
   getTabMetricSlotIds,
 } from '../utils/drawerMetricLayout';
 import type {
   CountryFullIndicators,
+  CountryIndustrialSnapshot,
   CountryMetadata,
   CountryOverviewMetrics,
   CountrySectorReport,
   IndicatorPoint,
   IndustrySectorId,
+  RegionFocus,
   SectorWorkforceProfile,
   VisualTheme,
 } from '../types/atlas';
@@ -61,12 +72,21 @@ import {
   formatSignedPercent,
   formatYears,
 } from '../utils/atlasMath';
+import {
+  buildCountryStructuralTruthReport,
+  computeCountryIndustryMetrics,
+  computeCountryIndustryStanding,
+  snapshotFromIndicators,
+} from '../utils/industryIntelligence';
 import { BriefingMarkdown } from './BriefingMarkdown';
 import { LaborDynamicsChart } from './LaborDynamicsChart';
 import { SectorWorkforceExplorer } from './SectorWorkforceExplorer';
 
 interface IndustryDeepDiveProps {
   country: CountryMetadata;
+  allCountries?: CountryMetadata[];
+  regionFocus?: RegionFocus;
+  industrySnapshotsByIso3?: Record<string, CountryIndustrialSnapshot>;
   overview: CountryOverviewMetrics | undefined;
   indicators: CountryFullIndicators | null;
   expanded: boolean;
@@ -79,11 +99,13 @@ interface IndustryDeepDiveProps {
   workforceProfiles: Record<string, SectorWorkforceProfile>;
   loadingWorkforceKeys: Record<string, boolean>;
   workforceErrors: Record<string, string | null>;
+  onOpenIndustryExplorer?: (sectorId: IndustrySectorId, subSectorId?: string | null) => void;
   onRequestSectorReport: (
     country: CountryMetadata,
     sectorId: IndustrySectorId,
     worldBankContext: string,
-    forceRefresh?: boolean
+    forceRefresh?: boolean,
+    subSector?: SubIndustryDefinition | null
   ) => void;
   onRequestWorkforce: (
     country: CountryMetadata,
@@ -132,6 +154,9 @@ function formatPtPercent(pt: IndicatorPoint | null, signed = false): string {
 
 export function IndustryDeepDive({
   country,
+  allCountries = [],
+  regionFocus = 'africa',
+  industrySnapshotsByIso3 = {},
   overview,
   indicators,
   expanded,
@@ -144,9 +169,11 @@ export function IndustryDeepDive({
   workforceProfiles,
   loadingWorkforceKeys,
   workforceErrors,
+  onOpenIndustryExplorer,
   onRequestSectorReport,
   onRequestWorkforce,
 }: IndustryDeepDiveProps) {
+  const [selectedSubSectorId, setSelectedSubSectorId] = useState<string | null>(null);
   const isLight = visualTheme === 'light';
   const gridStroke = isLight ? 'rgba(15,23,42,0.08)' : 'rgba(148,163,184,0.08)';
   const axisTick = isLight ? '#475569' : '#94A3B8';
@@ -158,16 +185,81 @@ export function IndustryDeepDive({
     color: isLight ? '#0F172A' : '#F1F5F9',
   };
 
+  useEffect(() => {
+    setSelectedSubSectorId(null);
+  }, [selectedSector, country.cca3]);
+
   const activeSectorMeta = useMemo(
     () =>
       INDUSTRY_SECTOR_CATALOG.find((s) => s.id === selectedSector) ?? INDUSTRY_SECTOR_CATALOG[0],
     [selectedSector]
   );
 
+  const deepCatalog = useMemo(() => getIndustryDeepCatalog(selectedSector), [selectedSector]);
+  const activeSubSector = useMemo(
+    () => deepCatalog.subIndustries.find((s) => s.id === selectedSubSectorId) ?? null,
+    [deepCatalog, selectedSubSectorId]
+  );
+
+  const countrySnapshot = useMemo(
+    () =>
+      snapshotFromIndicators(
+        indicators,
+        overview,
+        industrySnapshotsByIso3[country.cca3] ?? null
+      ),
+    [indicators, overview, industrySnapshotsByIso3, country.cca3]
+  );
+
+  const countryIndustryMetrics = useMemo(
+    () => computeCountryIndustryMetrics(country, countrySnapshot, selectedSector),
+    [country, countrySnapshot, selectedSector]
+  );
+
+  const structuralTruth = useMemo(
+    () => buildCountryStructuralTruthReport(country, countrySnapshot, selectedSector),
+    [country, countrySnapshot, selectedSector]
+  );
+
+  const peerStanding = useMemo(() => {
+    if (allCountries.length === 0 || Object.keys(industrySnapshotsByIso3).length === 0) {
+      return null;
+    }
+    const mergedMap: Record<string, CountryIndustrialSnapshot> = {
+      ...industrySnapshotsByIso3,
+      [country.cca3]: countrySnapshot,
+    };
+    return computeCountryIndustryStanding({
+      iso3: country.cca3,
+      countries: allCountries,
+      snapshotsByIso3: mergedMap,
+      sectorId: selectedSector,
+      regionFocus: country.isSovereignAfrica ? 'africa' : regionFocus,
+      sortBy: 'sales',
+    });
+  }, [allCountries, industrySnapshotsByIso3, country, countrySnapshot, selectedSector, regionFocus]);
+
+  const domesticChampions = useMemo(
+    () => deepCatalog.champions.filter((c) => c.iso3 === country.cca3),
+    [deepCatalog, country.cca3]
+  );
+
+  const domesticHubs = useMemo(
+    () => deepCatalog.hubs.filter((h) => h.iso3 === country.cca3),
+    [deepCatalog, country.cca3]
+  );
+
   const reportKey = `${country.cca3}:${selectedSector}`;
-  const activeReport = sectorReports[reportKey] ?? null;
-  const isLoadingReport = Boolean(loadingSectorKeys[reportKey]);
-  const activeError = sectorErrors[reportKey] ?? null;
+  const subReportKey = `${country.cca3}:${selectedSector}:${activeSubSector?.id || 'all'}`;
+  const activeReport = activeSubSector
+    ? sectorReports[subReportKey] ?? null
+    : sectorReports[subReportKey] ?? sectorReports[reportKey] ?? null;
+  const isLoadingReport = activeSubSector
+    ? Boolean(loadingSectorKeys[subReportKey])
+    : Boolean(loadingSectorKeys[subReportKey] || loadingSectorKeys[reportKey]);
+  const activeError = activeSubSector
+    ? sectorErrors[subReportKey] ?? null
+    : sectorErrors[subReportKey] ?? sectorErrors[reportKey] ?? null;
 
   const activeWorkforce = workforceProfiles[reportKey] ?? null;
   const isLoadingWorkforce = Boolean(loadingWorkforceKeys[reportKey]);
@@ -841,6 +933,53 @@ export function IndustryDeepDive({
 
   return (
     <div className="space-y-5" data-testid="industry-deep-dive">
+      {/* 0. INDUSTRY STANDING & CROSS-COUNTRY BEST PERFORMERS LAUNCHER */}
+      <section
+        aria-label="Country industry standing and global leaderboard launcher"
+        className="rounded-xl border border-cyan-500/30 bg-gradient-to-r from-cyan-500/12 via-transparent to-emerald-500/10 p-3.5"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="min-w-0 flex-1">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="inline-flex items-center gap-1 rounded-full border border-cyan-500/35 bg-cyan-500/15 px-2.5 py-0.5 text-[11px] font-semibold text-cyan-900 dark:text-cyan-100">
+                <Award className="h-3 w-3 text-amber-500" aria-hidden="true" />
+                <span>{structuralTruth.stage.shortBadge}</span>
+                {structuralTruth.stage.industrializationScore !== null && (
+                  <span className="font-mono">
+                    · {structuralTruth.stage.industrializationScore.toFixed(0)}/100
+                  </span>
+                )}
+              </span>
+              {peerStanding?.regionalRank && (
+                <span className="font-mono text-xs font-semibold text-slate-800 dark:text-slate-200">
+                  #{peerStanding.regionalRank} in {country.isSovereignAfrica ? 'Africa' : 'Region'}
+                </span>
+              )}
+              {peerStanding?.globalRank && (
+                <span className="font-mono text-xs text-slate-600 dark:text-slate-400">
+                  · #{peerStanding.globalRank} Globally ({deepCatalog.salesMetricTitle})
+                </span>
+              )}
+            </div>
+            <p className="mt-1 text-xs leading-relaxed text-slate-700 dark:text-slate-300">
+              {structuralTruth.verdictSummary}
+            </p>
+          </div>
+
+          {onOpenIndustryExplorer && (
+            <button
+              type="button"
+              data-testid="open-industry-explorer-from-drawer"
+              onClick={() => onOpenIndustryExplorer(selectedSector, selectedSubSectorId)}
+              className="glass-interactive flex shrink-0 items-center gap-1.5 rounded-xl bg-cyan-600 px-3 py-2 text-xs font-semibold text-white hover:bg-cyan-500 dark:bg-cyan-500 dark:text-slate-950 dark:hover:bg-cyan-400 transition-colors"
+            >
+              <span>Compare Best Performers</span>
+              <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+            </button>
+          )}
+        </div>
+      </section>
+
       {/* 1. INTERACTIVE INDUSTRY DEEP-DIVE EXPLORER */}
       <section className="rounded-xl glass-panel-subtle p-4" aria-label="Industry deep-dive explorer">
         <div className="flex flex-wrap items-baseline justify-between gap-2">
@@ -918,7 +1057,8 @@ export function IndustryDeepDive({
                   country,
                   selectedSector,
                   worldBankContextSummary,
-                  Boolean(activeReport)
+                  Boolean(activeReport),
+                  activeSubSector
                 )
               }
               disabled={isLoadingReport}
@@ -933,10 +1073,107 @@ export function IndustryDeepDive({
                   ? 'Researching…'
                   : activeReport
                     ? 'Refresh Live Report'
-                    : `Fetch Live ${activeSectorMeta.shortLabel} Report`}
+                    : `Fetch Live ${activeSubSector ? activeSubSector.shortLabel : activeSectorMeta.shortLabel} Report`}
               </span>
             </button>
           </div>
+
+          {/* Granular Sub-Industry Drill-Down Chips */}
+          {deepCatalog.subIndustries.length > 0 && (
+            <div className="mt-3 border-t border-slate-900/10 dark:border-white/10 pt-2.5">
+              <div className="flex items-center justify-between gap-2 text-[10.5px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                <span>Drill Into Sub-Industries</span>
+                <span>{deepCatalog.subIndustries.length} Value-Chain Segments</span>
+              </div>
+              <div className="mt-1.5 flex flex-wrap gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setSelectedSubSectorId(null)}
+                  className={`rounded-lg border px-2 py-1 text-[11px] font-medium transition-colors ${
+                    !selectedSubSectorId
+                      ? 'border-cyan-500/45 bg-cyan-500/15 text-cyan-950 dark:text-cyan-100 font-semibold'
+                      : 'border-slate-900/10 dark:border-white/10 bg-white/60 dark:bg-white/[0.03] text-slate-600 dark:text-slate-400'
+                  }`}
+                >
+                  All {activeSectorMeta.shortLabel}
+                </button>
+                {deepCatalog.subIndustries.map((sub) => (
+                  <button
+                    key={sub.id}
+                    type="button"
+                    data-testid={`drawer-subsector-${sub.id}`}
+                    onClick={() =>
+                      setSelectedSubSectorId(selectedSubSectorId === sub.id ? null : sub.id)
+                    }
+                    className={`rounded-lg border px-2 py-1 text-[11px] font-medium transition-colors ${
+                      selectedSubSectorId === sub.id
+                        ? 'border-cyan-500/45 bg-cyan-500/15 text-cyan-950 dark:text-cyan-100 font-semibold'
+                        : 'border-slate-900/10 dark:border-white/10 bg-white/60 dark:bg-white/[0.03] text-slate-600 dark:text-slate-400 hover:text-slate-950 dark:hover:text-white'
+                    }`}
+                  >
+                    {sub.shortLabel}
+                  </button>
+                ))}
+              </div>
+
+              {activeSubSector && (
+                <div className="mt-2.5 rounded-xl border border-cyan-500/30 bg-cyan-500/[0.07] p-3 text-xs">
+                  <div className="flex flex-wrap items-center justify-between gap-1.5">
+                    <span className="font-semibold text-slate-950 dark:text-white">
+                      {activeSubSector.label}
+                    </span>
+                    <span className="rounded bg-cyan-500/20 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-cyan-900 dark:text-cyan-200">
+                      {activeSubSector.stage}
+                    </span>
+                  </div>
+                  <p className="mt-1 text-[11.5px] leading-relaxed text-slate-700 dark:text-slate-300">
+                    {activeSubSector.summary}
+                  </p>
+                  <p className="mt-1.5 text-[11px] text-emerald-800 dark:text-emerald-300">
+                    <strong>Unlock: </strong>
+                    {activeSubSector.keyUnlock}
+                  </p>
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* Verified Domestic Champions & Zones for this Country */}
+          {(domesticChampions.length > 0 || domesticHubs.length > 0) && (
+            <div className="mt-3 rounded-xl border border-emerald-500/25 bg-emerald-500/[0.06] p-3">
+              <div className="text-[10.5px] font-bold uppercase tracking-wider text-emerald-800 dark:text-emerald-300">
+                Verified {country.name} Flagship Champions &amp; Industrial Zones
+              </div>
+              <div className="mt-1.5 space-y-1.5">
+                {domesticChampions.map((ch) => (
+                  <div
+                    key={ch.id}
+                    className="flex flex-wrap items-baseline justify-between gap-2 text-xs"
+                  >
+                    <div className="min-w-0 flex-1 text-slate-800 dark:text-slate-200">
+                      <strong className="text-slate-950 dark:text-white">{ch.name}: </strong>
+                      <span>{ch.scaleHeadline}</span>
+                    </div>
+                    <a
+                      href={ch.sourceUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex shrink-0 items-center gap-1 text-[11px] font-medium text-cyan-700 dark:text-cyan-300 hover:underline"
+                    >
+                      <span>Source</span>
+                      <ExternalLink className="h-2.5 w-2.5" />
+                    </a>
+                  </div>
+                ))}
+                {domesticHubs.map((hub) => (
+                  <div key={hub.id} className="text-[11.5px] text-slate-700 dark:text-slate-300">
+                    <strong className="text-slate-900 dark:text-white">{hub.name}: </strong>
+                    {hub.specialization} — {hub.whyItMatters}
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
 
           {/* Instant Official World Bank Baseline Context (Layout-animated) */}
           {(() => {
@@ -1032,7 +1269,13 @@ export function IndustryDeepDive({
                   <button
                     type="button"
                     onClick={() =>
-                      onRequestSectorReport(country, selectedSector, worldBankContextSummary, true)
+                      onRequestSectorReport(
+                        country,
+                        selectedSector,
+                        worldBankContextSummary,
+                        true,
+                        activeSubSector
+                      )
                     }
                     className="mt-2.5 rounded-lg border border-slate-900/15 dark:border-white/15 bg-white dark:bg-white/5 px-2.5 py-1 text-xs font-medium text-slate-900 dark:text-white hover:bg-slate-100 dark:hover:bg-white/10 transition-colors"
                   >
@@ -1093,6 +1336,106 @@ export function IndustryDeepDive({
             </div>
           )}
         </div>
+      </section>
+
+      {/* 1AA. STRUCTURAL TRUTH DIAGNOSTIC (SALES, PRODUCTIVITY & BOTTLENECKS) */}
+      <section
+        aria-label="Structural truth diagnostic"
+        className="rounded-xl glass-panel-subtle p-4 space-y-3"
+      >
+        <div className="flex flex-wrap items-baseline justify-between gap-2">
+          <div>
+            <h3 className="font-display text-sm font-semibold text-slate-950 dark:text-white">
+              Structural Truth: Sales, Value-Add &amp; Bottlenecks
+            </h3>
+            <p className="text-[11.5px] text-slate-600 dark:text-slate-400">
+              {structuralTruth.beneficiation.summary}
+            </p>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+          <div className="rounded-lg border border-slate-900/10 dark:border-white/10 bg-white/75 dark:bg-white/[0.025] p-2.5">
+            <div className="truncate text-[10.5px] text-slate-600 dark:text-slate-400">
+              {countryIndustryMetrics.sales.label}
+            </div>
+            <div className="mt-0.5 font-mono text-sm font-bold text-slate-950 dark:text-white tabular-nums">
+              {formatCompactCurrency(countryIndustryMetrics.sales.value)}
+            </div>
+            <div
+              className="mt-0.5 truncate font-mono text-[9.5px] text-slate-500 dark:text-slate-400"
+              title={countryIndustryMetrics.sales.provenance}
+            >
+              {countryIndustryMetrics.sales.provenance}
+            </div>
+          </div>
+
+          <div className="rounded-lg border border-slate-900/10 dark:border-white/10 bg-white/75 dark:bg-white/[0.025] p-2.5">
+            <div className="truncate text-[10.5px] text-slate-600 dark:text-slate-400">
+              {countryIndustryMetrics.output.label}
+            </div>
+            <div className="mt-0.5 font-mono text-sm font-bold text-slate-950 dark:text-white tabular-nums">
+              {formatCompactCurrency(countryIndustryMetrics.output.value)}
+            </div>
+            <div
+              className="mt-0.5 truncate font-mono text-[9.5px] text-slate-500 dark:text-slate-400"
+              title={countryIndustryMetrics.output.provenance}
+            >
+              {countryIndustryMetrics.output.provenance}
+            </div>
+          </div>
+
+          <div className="col-span-2 sm:col-span-1 rounded-lg border border-slate-900/10 dark:border-white/10 bg-white/75 dark:bg-white/[0.025] p-2.5">
+            <div className="truncate text-[10.5px] text-slate-600 dark:text-slate-400">
+              {countryIndustryMetrics.productivity.label}
+            </div>
+            <div className="mt-0.5 font-mono text-sm font-bold text-cyan-800 dark:text-cyan-300 tabular-nums">
+              {formatCompactCurrency(countryIndustryMetrics.productivity.value)}
+            </div>
+            <div
+              className="mt-0.5 truncate font-mono text-[9.5px] text-slate-500 dark:text-slate-400"
+              title={countryIndustryMetrics.productivity.provenance}
+            >
+              {countryIndustryMetrics.productivity.provenance}
+            </div>
+          </div>
+        </div>
+
+        {structuralTruth.findings.length > 0 && (
+          <div className="space-y-2">
+            {structuralTruth.findings.slice(0, 3).map((f) => (
+              <div
+                key={f.id}
+                className={`rounded-lg border px-3 py-2 text-xs ${
+                  f.kind === 'strength'
+                    ? 'border-emerald-500/30 bg-emerald-500/[0.06]'
+                    : f.kind === 'bottleneck'
+                      ? 'border-amber-500/30 bg-amber-500/[0.06]'
+                      : 'border-slate-900/10 dark:border-white/10 bg-white/60 dark:bg-white/[0.02]'
+                }`}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="flex items-center gap-1.5 font-semibold text-slate-950 dark:text-white">
+                    {f.kind === 'strength' ? (
+                      <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" />
+                    ) : f.kind === 'bottleneck' ? (
+                      <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-amber-600 dark:text-amber-400" />
+                    ) : (
+                      <Users className="h-3.5 w-3.5 shrink-0 text-cyan-600 dark:text-cyan-400" />
+                    )}
+                    <span>{f.title}</span>
+                  </span>
+                  <span className="rounded bg-slate-900/10 dark:bg-white/10 px-1.5 py-0.5 font-mono text-[10px]">
+                    {f.metricBadge}
+                  </span>
+                </div>
+                <p className="mt-1 text-[11px] leading-relaxed text-slate-700 dark:text-slate-300">
+                  {f.detail}
+                </p>
+              </div>
+            ))}
+          </div>
+        )}
       </section>
 
       {/* 1A. INTERACTIVE D3 LABOR DYNAMICS STACKED BAR CHART (FORMAL / INFORMAL / AI-EXPOSED) */}

@@ -33,6 +33,7 @@ import type {
   CountryDossierData,
   CountryFullIndicators,
   CountryHumanInterestData,
+  CountryIndustrialSnapshot,
   CountryMetadata,
   CountryOfficialStatsPayload,
   CountryOverviewMetrics,
@@ -47,6 +48,7 @@ import type {
   VisualTheme,
   WeatherDisruptionEvent,
 } from '../types/atlas';
+import type { SubIndustryDefinition } from '../data/industryIntelligence';
 import {
   DATA_NA_LABEL,
   computeDemographicDerived,
@@ -97,6 +99,7 @@ interface CountryDrawerProps {
   allCountries: CountryMetadata[];
   countriesByIso3: Record<string, CountryMetadata>;
   overviewByIso3: Record<string, CountryOverviewMetrics>;
+  industrySnapshotsByIso3?: Record<string, CountryIndustrialSnapshot>;
   regionFocus: RegionFocus;
   visualTheme: VisualTheme;
   activeMetric: ChoroplethMetricKey;
@@ -150,6 +153,7 @@ interface CountryDrawerProps {
   onSelectNeighborCountry: (country: CountryMetadata) => void;
   onToggleCompare: (iso3: string) => void;
   onOpenCompare: () => void;
+  onOpenIndustryExplorer?: (sectorId: IndustrySectorId, subSectorId?: string | null) => void;
   onStepCountry: (direction: -1 | 1) => void;
   onRefreshAi: () => void;
   onRefreshTrends: () => void;
@@ -159,7 +163,8 @@ interface CountryDrawerProps {
     country: CountryMetadata,
     sectorId: IndustrySectorId,
     worldBankContext: string,
-    forceRefresh?: boolean
+    forceRefresh?: boolean,
+    subSector?: SubIndustryDefinition | null
   ) => void;
   onRequestWorkforce: (
     country: CountryMetadata,
@@ -208,6 +213,7 @@ export function CountryDrawer({
   allCountries,
   countriesByIso3,
   overviewByIso3,
+  industrySnapshotsByIso3 = {},
   regionFocus,
   visualTheme,
   activeMetric,
@@ -261,6 +267,7 @@ export function CountryDrawer({
   onSelectNeighborCountry,
   onToggleCompare,
   onOpenCompare,
+  onOpenIndustryExplorer,
   onStepCountry,
   onRefreshAi,
   onRefreshTrends,
@@ -1743,6 +1750,9 @@ export function CountryDrawer({
         {activeTab === 'sectors' && (
           <IndustryDeepDive
             country={country}
+            allCountries={allCountries}
+            regionFocus={regionFocus}
+            industrySnapshotsByIso3={industrySnapshotsByIso3}
             overview={overview}
             indicators={indicators}
             expanded={expanded}
@@ -1755,6 +1765,7 @@ export function CountryDrawer({
             workforceProfiles={workforceProfiles}
             loadingWorkforceKeys={loadingWorkforceKeys}
             workforceErrors={workforceErrors}
+            onOpenIndustryExplorer={onOpenIndustryExplorer}
             onRequestSectorReport={onRequestSectorReport}
             onRequestWorkforce={onRequestWorkforce}
           />

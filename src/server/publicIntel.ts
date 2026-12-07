@@ -3,6 +3,9 @@
  * or omitted. Nothing here is model-written.
  */
 
+import { INDUSTRY_DEEP_CATALOG } from '../data/industryIntelligence.ts';
+import type { IndustrySectorId } from '../types/atlas.ts';
+
 export interface PublicNewsItem {
   title: string;
   link: string | null;
@@ -307,25 +310,90 @@ export async function buildCountryBriefing(input: {
   return { iso3, countryName: input.countryName, ...composed, generatedAt };
 }
 
+const SECTOR_SEARCH_TERMS: Record<string, string> = {
+  all: '(industry OR manufacturing OR exports OR investment OR infrastructure)',
+  manufacturing: '(manufacturing OR factory OR "industrial zone" OR exports OR cement OR steel)',
+  mining: '(mining OR minerals OR copper OR cobalt OR lithium OR gold OR smelter)',
+  energy: '(energy OR solar OR wind OR hydro OR geothermal OR power OR LNG OR refinery)',
+  ev: '("electric vehicle" OR EV OR "battery swapping" OR gigafactory OR e-mobility)',
+  ice: '(automotive OR "vehicle assembly" OR carmakers OR OEM OR vehicle exports)',
+  tech: '(technology OR fintech OR telecom OR "data center" OR AI OR startup)',
+  agriculture: '(agriculture OR agribusiness OR cocoa OR coffee OR horticulture OR harvest)',
+  finance: '(banking OR finance OR "capital markets" OR fintech OR central bank)',
+  healthcare: '(healthcare OR pharmaceutical OR vaccine OR hospital OR biotech)',
+  construction: '(infrastructure OR port OR railway OR construction OR housing)',
+  services: '(logistics OR port OR shipping OR trade OR retail OR BPO)',
+  tourism: '(tourism OR aviation OR airline OR hospitality OR arrivals)',
+  education: '(university OR STEM OR vocational OR TVET OR edtech OR research)',
+  creative: '(film OR music OR streaming OR Nollywood OR Afrobeats OR gaming)',
+  aerospace: '(aerospace OR satellite OR aviation OR MRO OR drone OR space)',
+};
+
+const SECTOR_NOISE_REGEX =
+  /\b(olympic|olympics|gold medal|silver medal|bronze medal|world cup|premier league|champions league|football|soccer|cricket|rugby|basketball|tennis|boxing|celebrity|gossip)\b/i;
+
 export async function buildSectorBriefing(input: {
   iso3: string;
   countryName: string;
   sectorLabel: string;
   sectorId: string;
+  subSectorId?: string;
+  subSectorLabel?: string;
+  searchKeywords?: string;
   worldBankContext: string;
 }): Promise<{ content: string; sources: PublicSource[]; generatedAt: string }> {
-  const headlines = await fetchGoogleNews(`"${input.countryName}" ${input.sectorLabel}`, 5);
+  const customTerms = input.searchKeywords
+    ? `(${input.searchKeywords
+        .split(/\s+/)
+        .filter((w) => w.length > 2)
+        .slice(0, 6)
+        .join(' OR ')})`
+    : SECTOR_SEARCH_TERMS[input.sectorId] || input.sectorLabel;
+  const query = `"${input.countryName}" ${customTerms} -olympic -medal -football -soccer -cricket`;
+  const rawHeadlines = await fetchGoogleNews(query, 12);
+  const headlines = rawHeadlines
+    .filter((h) => !SECTOR_NOISE_REGEX.test(h.title))
+    .slice(0, 7);
   const generatedAt = new Date().toISOString();
   const sources: PublicSource[] = [];
-  const lines = [
-    `### ${input.sectorLabel} in ${input.countryName}`,
-    input.worldBankContext
-      ? `World Bank context supplied with this request:\n\n${input.worldBankContext}`
-      : 'No World Bank context string was attached to this request.',
+
+  const catalog = INDUSTRY_DEEP_CATALOG[(input.sectorId as IndustrySectorId) || 'all'] ?? INDUSTRY_DEEP_CATALOG.all;
+  const countryChampions = catalog.champions.filter(
+    (c) => c.iso3 === input.iso3 && (!input.subSectorId || c.subSectorId === input.subSectorId)
+  );
+  const countryHubs = catalog.hubs.filter(
+    (h) => h.iso3 === input.iso3 && (!input.subSectorId || h.subSectorId === input.subSectorId)
+  );
+
+  const headingLabel = input.subSectorLabel
+    ? `${input.sectorLabel} · ${input.subSectorLabel} in ${input.countryName}`
+    : `${input.sectorLabel} in ${input.countryName}`;
+
+  const lines: string[] = [
+    `### ${headingLabel}`,
     '',
-    `### Recent coverage`,
+    input.worldBankContext
+      ? `**Official Statistical Baseline:** ${input.worldBankContext}`
+      : 'No World Bank context string was attached to this request.',
+  ];
+
+  if (countryChampions.length > 0 || countryHubs.length > 0) {
+    lines.push('', '### Verified Domestic Champions & Industrial Zones', '');
+    for (const ch of countryChampions) {
+      sources.push({ title: `${ch.name} (${ch.sourceLabel})`, uri: ch.sourceUrl });
+      lines.push(`- **${ch.name}** (${ch.role}) — ${ch.scaleHeadline}`);
+    }
+    for (const hub of countryHubs) {
+      lines.push(`- **${hub.name}** — ${hub.specialization}. ${hub.whyItMatters}`);
+    }
+  }
+
+  lines.push(
+    '',
+    '### Live Public Dispatches & Filings',
+    '',
     headlines.length === 0
-      ? 'The news feed returned no items for this sector query.'
+      ? 'The live news feed returned no recent items for this specific sector query.'
       : headlines
           .map((item) => {
             if (item.link) sources.push({ title: item.sourceName || item.title, uri: item.link });
@@ -335,8 +403,9 @@ export async function buildSectorBriefing(input: {
           })
           .join('\n'),
     '',
-    `_Updated ${generatedAt}. Headlines are Google News RSS. Sector shares, when present above, are World Bank / ILO series, not a model estimate._`,
-  ];
+    `_Updated ${generatedAt}. Headlines are live Google News RSS; corporate benchmarks cite public filings; macro shares cite World Bank / ILO series._`
+  );
+
   sources.push({
     title: 'World Bank Open Data',
     uri: `https://data.worldbank.org/country/${input.iso3}`,
@@ -445,6 +514,15 @@ export function buildWorkforceProfile(input: {
       : null;
   const female = input.laborContext.femalePopPct ?? null;
   const urban = input.laborContext.urbanPct ?? null;
+  const catalog =
+    INDUSTRY_DEEP_CATALOG[(input.sectorId as IndustrySectorId) || 'all'] ??
+    INDUSTRY_DEEP_CATALOG.all;
+  const catalogHubs = catalog.hubs
+    .filter((h) => h.iso3 === input.iso3)
+    .map((h) => h.name);
+  const catalogEmployers = catalog.champions
+    .filter((c) => c.iso3 === input.iso3)
+    .map((c) => `${c.name} (${c.role})`);
   return {
     iso3: input.iso3,
     countryName: input.countryName,
@@ -469,7 +547,7 @@ export function buildWorkforceProfile(input: {
       malePct: female === null ? null : Math.max(0, Math.round((100 - female) * 10) / 10),
       urbanPct: urban,
       ruralPct: urban === null ? null : Math.max(0, Math.round((100 - urban) * 10) / 10),
-      regionalHubs: [],
+      regionalHubs: catalogHubs,
       education: input.laborContext.literacyPct
         ? [{ level: 'Adult literacy (national, not sector)', sharePct: input.laborContext.literacyPct }]
         : [],
@@ -479,12 +557,12 @@ export function buildWorkforceProfile(input: {
     },
     publicSectorIntelligence: {
       gdpContributionPct: null,
-      productivityMetric: 'Not published for this sector in the free series',
+      productivityMetric: 'Derived from sector value-added ÷ ILO workforce in Structural Truth card',
       aiAdoptionScore: input.laborContext.aiReadinessIndex ?? null,
       automationExposureScore: null,
       unionizationRatePct: null,
       remoteWorkRatePct: null,
-      majorEmployers: [],
+      majorEmployers: catalogEmployers,
       openLaborDemand: 'Not in the free series',
       takeaway: input.laborContext.aiReadinessIndex
         ? `AI readiness ${input.laborContext.aiReadinessIndex.toFixed(1)} is the bundled Oxford Insights benchmark, not a live adoption count.`

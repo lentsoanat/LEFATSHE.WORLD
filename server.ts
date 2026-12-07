@@ -3,7 +3,11 @@ import express from 'express';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { GoogleGenAI, ThinkingLevel } from '@google/genai';
-import { loadWorldBankOverviewFromUpstream } from './src/services/dataService.ts';
+import {
+  loadCountryFullIndicatorsFromUpstream,
+  loadWorldBankIndustrySnapshotsFromUpstream,
+  loadWorldBankOverviewFromUpstream,
+} from './src/services/dataService.ts';
 import {
   buildCountryBriefing,
   buildPublicAiIntelligence,
@@ -1081,6 +1085,125 @@ export async function createExpressApp(options?: { withFrontend?: boolean }) {
     }
   });
 
+  const industrySnapshotsCache = {
+    data: null as Awaited<ReturnType<typeof loadWorldBankIndustrySnapshotsFromUpstream>> | null,
+    ts: 0,
+    inflight: null as ReturnType<typeof loadWorldBankIndustrySnapshotsFromUpstream> | null,
+  };
+  const INDUSTRY_SNAPSHOTS_TTL = 1000 * 60 * 30;
+
+  app.get('/api/industry-leaderboard', async (req, res) => {
+    const force = req.query.refresh === '1';
+    try {
+      if (
+        !force &&
+        industrySnapshotsCache.data &&
+        Date.now() - industrySnapshotsCache.ts < INDUSTRY_SNAPSHOTS_TTL
+      ) {
+        res.json(industrySnapshotsCache.data);
+        return;
+      }
+      if (!force && industrySnapshotsCache.inflight) {
+        res.json(await industrySnapshotsCache.inflight);
+        return;
+      }
+      const pending = loadWorldBankIndustrySnapshotsFromUpstream();
+      if (!force) industrySnapshotsCache.inflight = pending;
+      let data: Awaited<ReturnType<typeof loadWorldBankIndustrySnapshotsFromUpstream>>;
+      try {
+        data = await pending;
+      } finally {
+        if (industrySnapshotsCache.inflight === pending) {
+          industrySnapshotsCache.inflight = null;
+        }
+      }
+      if (data.failedCodes.length <= 4) {
+        industrySnapshotsCache.data = data;
+        industrySnapshotsCache.ts = Date.now();
+      }
+      res.json(data);
+    } catch (err) {
+      const message =
+        err instanceof Error ? err.message : 'Unable to load World Bank industry leaderboard.';
+      console.error('[LEFATSHE.WORLD /api/industry-leaderboard error]', err);
+      res.status(502).json({ error: message });
+    }
+  });
+
+  // Pre-warm industry leaderboard cache quietly in the background on server start
+  if (!process.env.NODE_TEST_CONTEXT) {
+    setTimeout(() => {
+      if (!industrySnapshotsCache.data && !industrySnapshotsCache.inflight) {
+        const pending = loadWorldBankIndustrySnapshotsFromUpstream();
+        industrySnapshotsCache.inflight = pending;
+        pending
+          .then((data) => {
+            if (data.failedCodes.length <= 4) {
+              industrySnapshotsCache.data = data;
+              industrySnapshotsCache.ts = Date.now();
+            }
+          })
+          .catch(() => {
+            // Non-fatal background warm-up
+          })
+          .finally(() => {
+            if (industrySnapshotsCache.inflight === pending) {
+              industrySnapshotsCache.inflight = null;
+            }
+          });
+      }
+    }, 1200).unref?.();
+  }
+
+  const countryIndicatorsCache = new Map<
+    string,
+    { data: Awaited<ReturnType<typeof loadCountryFullIndicatorsFromUpstream>>; ts: number }
+  >();
+  const countryIndicatorsInflight = new Map<
+    string,
+    ReturnType<typeof loadCountryFullIndicatorsFromUpstream>
+  >();
+  const COUNTRY_INDICATORS_TTL = 1000 * 60 * 60 * 6; // 6 hours
+
+  app.get('/api/country-indicators/:iso3', async (req, res) => {
+    const upper = sanitizeShortString(req.params.iso3, 3).toUpperCase();
+    if (!/^[A-Z]{3}$/.test(upper)) {
+      res.status(400).json({ error: 'Valid 3-letter ISO3 country code is required.' });
+      return;
+    }
+    const force = req.query.refresh === '1';
+    try {
+      const cached = countryIndicatorsCache.get(upper);
+      if (!force && cached && Date.now() - cached.ts < COUNTRY_INDICATORS_TTL) {
+        res.json({ iso3: upper, indicators: cached.data });
+        return;
+      }
+      const existingInflight = !force ? countryIndicatorsInflight.get(upper) : undefined;
+      if (existingInflight) {
+        const data = await existingInflight;
+        res.json({ iso3: upper, indicators: data });
+        return;
+      }
+      const pending = loadCountryFullIndicatorsFromUpstream(upper);
+      if (!force) countryIndicatorsInflight.set(upper, pending);
+      let indicators: Awaited<ReturnType<typeof loadCountryFullIndicatorsFromUpstream>>;
+      try {
+        indicators = await pending;
+      } finally {
+        if (countryIndicatorsInflight.get(upper) === pending) {
+          countryIndicatorsInflight.delete(upper);
+        }
+      }
+      setBoundedCache(countryIndicatorsCache, upper, { data: indicators, ts: Date.now() }, 220);
+      res.json({ iso3: upper, indicators });
+    } catch (err) {
+      const message =
+        err instanceof Error ? err.message : 'Unable to load country World Bank series.';
+      console.error('[LEFATSHE.WORLD /api/country-indicators error]', err);
+      res.status(502).json({ error: message });
+    }
+  });
+
   let publicPulseCache: { data: unknown; ts: number } | null = null;
   app.get('/api/public-pulse', async (_req, res) => {
     try {
@@ -1579,6 +1702,9 @@ export async function createExpressApp(options?: { withFrontend?: boolean }) {
         countryName?: unknown;
         subregion?: unknown;
         sectorId?: unknown;
+        subSectorId?: unknown;
+        subSectorLabel?: unknown;
+        searchKeywords?: unknown;
         worldBankContext?: unknown;
         forceRefresh?: unknown;
       };
@@ -1587,7 +1713,10 @@ export async function createExpressApp(options?: { withFrontend?: boolean }) {
       const countryName = sanitizeShortString(body.countryName, 100);
       const subregion = sanitizeShortString(body.subregion, 80);
       const sectorId = sanitizeShortString(body.sectorId, 32).toLowerCase();
-      const worldBankContext = sanitizeShortString(body.worldBankContext, 500);
+      const subSectorId = sanitizeShortString(body.subSectorId, 48);
+      const subSectorLabel = sanitizeShortString(body.subSectorLabel, 80);
+      const searchKeywords = sanitizeShortString(body.searchKeywords, 180);
+      const worldBankContext = sanitizeShortString(body.worldBankContext, 650);
       const forceRefresh = body.forceRefresh === true;
 
       const sectorDef = SECTOR_DEFINITIONS[sectorId];
@@ -1596,7 +1725,7 @@ export async function createExpressApp(options?: { withFrontend?: boolean }) {
         return;
       }
 
-      const cacheKey = `${iso3}:${sectorId}`;
+      const cacheKey = `${iso3}:${sectorId}:${subSectorId || 'all'}`;
       const cached = sectorCache.get(cacheKey);
       if (!forceRefresh && cached && Date.now() - cached.ts < BRIEFING_CACHE_TTL) {
         res.json({
@@ -1616,6 +1745,9 @@ export async function createExpressApp(options?: { withFrontend?: boolean }) {
         countryName,
         sectorLabel: sectorDef.label,
         sectorId,
+        subSectorId: subSectorId || undefined,
+        subSectorLabel: subSectorLabel || undefined,
+        searchKeywords: searchKeywords || undefined,
         worldBankContext,
       });
       const sectorPayload = {

@@ -120,12 +120,12 @@ const APP_FEATURES: FeatureCard[] = [
     accentLight: 'text-amber-800 bg-amber-500/12 border-amber-600/25',
   },
   {
-    title: '16 Industries & Future Scenarios',
-    badge: '10–20Y Outlook',
+    title: 'Industry Deep-Dives & Best Performers',
+    badge: '16 Industries',
     description:
-      'Dive into key industries—from clean energy, mining, and agriculture to fintech and healthcare—and test 10 to 20 year economic scenarios with interactive sliders.',
-    query: 'metric=gdpGrowth',
-    ctaLabel: 'View growth & sectors',
+      'See which countries lead each industry in export sales, factory output, and industrialization—then drill down into value chains, flagship companies, and real bottlenecks.',
+    query: 'panel=industries&sector=manufacturing',
+    ctaLabel: 'Explore top industry performers',
     Icon: BarChart3,
     accentDark: 'text-emerald-300 bg-emerald-500/15 border-emerald-400/25',
     accentLight: 'text-emerald-800 bg-emerald-500/12 border-emerald-600/25',

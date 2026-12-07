@@ -5,6 +5,7 @@ import {
   Compass,
   Contrast,
   EyeOff,
+  Factory,
   GitCompareArrows,
   Globe2,
   Info,
@@ -73,6 +74,8 @@ interface TopBarProps {
   onResetDefaultLayout: () => void;
   onSelectCountry: (country: CountryMetadata) => void;
   onSelectSuggestion: (suggestion: UniversalSearchSuggestion) => void;
+  industriesOpen?: boolean;
+  onOpenIndustries?: () => void;
   onOpenCompare: () => void;
   onRefreshLive: () => void;
   onOpenSources: () => void;
@@ -120,6 +123,8 @@ export function TopBar({
   onResetDefaultLayout,
   onSelectCountry,
   onSelectSuggestion,
+  industriesOpen = false,
+  onOpenIndustries,
   onOpenCompare,
   onRefreshLive,
   onOpenSources,
@@ -678,6 +683,27 @@ export function TopBar({
             <Link2 className="h-3.5 w-3.5 text-cyan-600 dark:text-cyan-400" aria-hidden="true" />
             <span className="hidden lg:inline">{linkCopied ? 'Copied' : 'Share'}</span>
           </button>
+
+          {onOpenIndustries && (
+            <button
+              type="button"
+              onClick={onOpenIndustries}
+              data-testid="open-industries-btn"
+              aria-label="Open Industry and Industrialization Deep-Dive Studio"
+              title="Explore 16 industries, top sales & export performers, value chains, and country truth (Press I)"
+              className={`glass-interactive flex h-8 items-center gap-1.5 rounded-xl border px-2.5 text-xs font-medium whitespace-nowrap shrink-0 ${
+                industriesOpen
+                  ? 'border-cyan-500/50 bg-cyan-500/18 text-cyan-950 dark:text-cyan-50 glow-cyan'
+                  : 'border-cyan-500/25 dark:border-cyan-400/25 bg-cyan-500/[0.08] dark:bg-cyan-500/[0.10] text-cyan-950 dark:text-cyan-100 hover:bg-cyan-500/[0.15] dark:hover:bg-cyan-500/[0.18]'
+              }`}
+            >
+              <Factory
+                className="h-3.5 w-3.5 text-cyan-600 dark:text-cyan-400"
+                aria-hidden="true"
+              />
+              <span className="hidden sm:inline">Industries</span>
+            </button>
+          )}
 
           <button
             type="button"

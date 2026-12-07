@@ -16,6 +16,7 @@ import {
   fetchCountrySectorReport,
   fetchCountryTrendsSentiment,
   fetchGlobalWeatherDisruptions,
+  fetchIndustrySnapshotsBatch,
   fetchOceanTurmoil,
   fetchOverviewMetricsBatch,
   fetchSectorWorkforceProfile,
@@ -30,6 +31,7 @@ import type {
   CountryDossierData,
   CountryFullIndicators,
   CountryHumanInterestData,
+  CountryIndustrialSnapshot,
   CountryLiveFeedItem,
   CountryLiveFeedPayload,
   CountryMetadata,
@@ -98,6 +100,11 @@ const CountryDrawer = lazy(() =>
 const CompareModal = lazy(() =>
   import('./components/CompareModal').then((module) => ({ default: module.CompareModal }))
 );
+const IndustryExplorerModal = lazy(() =>
+  import('./components/IndustryExplorerModal').then((module) => ({
+    default: module.IndustryExplorerModal,
+  }))
+);
 const SourcesModal = lazy(() =>
   import('./components/SourcesModal').then((module) => ({ default: module.SourcesModal }))
 );
@@ -125,6 +132,7 @@ const YouTubeMiniPlayer = lazy(() =>
   }))
 );
 import type { YouTubePlayerDisplayMode } from './components/YouTubeMiniPlayer';
+import type { SubIndustryDefinition } from './data/industryIntelligence';
 import { getRegionLabel } from './data/continents';
 import { getActiveCorridors } from './utils/corridorAnalytics';
 import { buildMergedCountryLiveFeed } from './utils/officialSources';
@@ -347,6 +355,9 @@ export default function App() {
   const [activeSectorId, setActiveSectorId] = useState<IndustrySectorId>(
     initialDeepLink.sector ?? 'all'
   );
+  const [activeSubSectorId, setActiveSubSectorId] = useState<string | null>(
+    initialDeepLink.subSector ?? null
+  );
   const [trendsHorizon, setTrendsHorizon] = useState<TimeHorizon>(
     initialDeepLink.horizon ?? '30d'
   );
@@ -359,6 +370,11 @@ export default function App() {
     initialDeepLink.compare?.[2] ?? null,
   ]);
   const [compareOpen, setCompareOpen] = useState(initialDeepLink.panel === 'compare');
+  const [industriesOpen, setIndustriesOpen] = useState(initialDeepLink.panel === 'industries');
+  const [industrySnapshotsByIso3, setIndustrySnapshotsByIso3] = useState<
+    Record<string, CountryIndustrialSnapshot>
+  >({});
+  const [loadingIndustrySnapshots, setLoadingIndustrySnapshots] = useState(false);
   const [sourcesOpen, setSourcesOpen] = useState(initialDeepLink.panel === 'sources');
 
   // Draggable, minimizable, fullscreenable YouTube area news & local channels mini player
@@ -539,6 +555,8 @@ export default function App() {
           if (next) setGlobeAutoSpin(false);
           return next;
         });
+      } else if (e.key === 'i' || e.key === 'I') {
+        setIndustriesOpen((prev) => !prev);
       }
     };
     window.addEventListener('keydown', onKeyDown);
@@ -610,6 +628,47 @@ export default function App() {
     }
     return map;
   }, [countries]);
+
+  const ensureGlobalCountries = useCallback(async () => {
+    if (hasLoadedGlobalMeta) return;
+    try {
+      const res = await fetchCountriesMetadata('all', false);
+      if (res.countries.length > 0) {
+        setCountries(res.countries);
+        setHasLoadedGlobalMeta(true);
+      }
+    } catch {
+      // Non-fatal
+    }
+  }, [hasLoadedGlobalMeta]);
+
+  const ensureIndustrySnapshots = useCallback(
+    async (forceRefresh = false) => {
+      if (
+        !forceRefresh &&
+        Object.keys(industrySnapshotsByIso3).length > 40
+      ) {
+        return;
+      }
+      if (loadingIndustrySnapshots) return;
+      setLoadingIndustrySnapshots(true);
+      try {
+        const payload = await fetchIndustrySnapshotsBatch(forceRefresh);
+        setIndustrySnapshotsByIso3(payload.snapshotsByIso3);
+      } catch {
+        // Non-fatal: per-country indicators still populate truth metrics
+      } finally {
+        setLoadingIndustrySnapshots(false);
+      }
+    },
+    [industrySnapshotsByIso3, loadingIndustrySnapshots]
+  );
+
+  useEffect(() => {
+    if (industriesOpen || (drawerOpen && activeDrawerTab === 'sectors')) {
+      void ensureIndustrySnapshots(false);
+    }
+  }, [industriesOpen, drawerOpen, activeDrawerTab, ensureIndustrySnapshots]);
 
   // Lazy-fetch full World Bank + ILO indicators (10-year series)
   const ensureCountryIndicators = useCallback(
@@ -1068,6 +1127,12 @@ export default function App() {
 
   const handleSelectUniversalSuggestion = useCallback(
     (suggestion: UniversalSearchSuggestion) => {
+      if (suggestion.openIndustryExplorer) {
+        setActiveSectorId(suggestion.targetSector ?? 'manufacturing');
+        setActiveSubSectorId(null);
+        setIndustriesOpen(true);
+        return;
+      }
       openCountryWithTarget(
         suggestion.country,
         suggestion.targetTab ?? 'overview',
@@ -1209,19 +1274,22 @@ export default function App() {
   const buildShareSearch = useCallback(() => {
     const camera = atlasMapRef.current?.getCameraState();
     const compare = compareSlots.filter((iso): iso is string => Boolean(iso));
-    const panel = compareOpen
-      ? 'compare'
-      : sourcesOpen
-        ? 'sources'
-        : weatherPanelOpen
-          ? 'weather'
-          : youtubeOpen
-            ? 'tv'
-            : undefined;
+    const panel = industriesOpen
+      ? 'industries'
+      : compareOpen
+        ? 'compare'
+        : sourcesOpen
+          ? 'sources'
+          : weatherPanelOpen
+            ? 'weather'
+            : youtubeOpen
+              ? 'tv'
+              : undefined;
     return buildDeepLinkSearchParams({
       country: selectedIso3 ?? undefined,
       tab: drawerOpen ? activeDrawerTab : undefined,
       sector: activeSectorId,
+      subSector: activeSubSectorId ?? undefined,
       horizon: trendsHorizon,
       metric: activeMetric,
       region: regionFocus,
@@ -1247,6 +1315,7 @@ export default function App() {
     drawerOpen,
     activeDrawerTab,
     activeSectorId,
+    activeSubSectorId,
     trendsHorizon,
     activeMetric,
     regionFocus,
@@ -1254,6 +1323,7 @@ export default function App() {
     particleLayers,
     subregion,
     compareSlots,
+    industriesOpen,
     compareOpen,
     sourcesOpen,
     weatherPanelOpen,
@@ -1314,6 +1384,7 @@ export default function App() {
       link.rotLambda !== undefined ||
       link.rotPhi !== undefined ||
       link.zoom3d !== undefined;
+    setIndustriesOpen(link.panel === 'industries');
     setCompareOpen(link.panel === 'compare');
     setSourcesOpen(link.panel === 'sources');
     setWeatherPanelOpen(link.panel === 'weather');
@@ -1447,12 +1518,16 @@ export default function App() {
     setTrendsErrorByKey({});
     setHumanInterestErrorByIso3({});
     setWorkforceErrorByKey({});
+    setIndustrySnapshotsByIso3({});
     const scope = regionFocus !== 'africa' || hasLoadedGlobalMeta ? 'all' : 'africa';
     await Promise.all([
       loadBaseData(scope, true),
       loadWeatherDisruptions(true),
       loadOceanTurmoil(true),
     ]);
+    if (industriesOpen) {
+      void ensureIndustrySnapshots(true);
+    }
     if (selectedIso3) {
       void ensureCountryIndicators(selectedIso3, true);
       const selected = countriesByIso3[selectedIso3];
@@ -1471,6 +1546,8 @@ export default function App() {
     loadBaseData,
     loadWeatherDisruptions,
     loadOceanTurmoil,
+    industriesOpen,
+    ensureIndustrySnapshots,
     selectedIso3,
     countriesByIso3,
     trendsHorizon,
@@ -1570,9 +1647,10 @@ export default function App() {
       country: CountryMetadata,
       sectorId: IndustrySectorId,
       worldBankContext: string,
-      forceRefresh = false
+      forceRefresh = false,
+      subSector?: SubIndustryDefinition | null
     ) => {
-      const key = `${country.cca3}:${sectorId}`;
+      const key = `${country.cca3}:${sectorId}:${subSector?.id || 'all'}`;
       setLoadingSectorKeys((prev) => ({ ...prev, [key]: true }));
       setSectorErrorsByKey((prev) => ({ ...prev, [key]: null }));
 
@@ -1582,10 +1660,17 @@ export default function App() {
           countryName: country.name,
           subregion: country.africaSubregion ?? country.subregion,
           sectorId,
+          subSectorId: subSector?.id,
+          subSectorLabel: subSector?.shortLabel,
+          searchKeywords: subSector?.searchKeywords,
           worldBankContext,
           forceRefresh,
         });
-        setSectorReportsByKey((prev) => ({ ...prev, [key]: report }));
+        setSectorReportsByKey((prev) => ({
+          ...prev,
+          [key]: report,
+          ...(!subSector ? { [`${country.cca3}:${sectorId}`]: report } : {}),
+        }));
       } catch (err) {
         const message =
           err instanceof Error ? err.message : 'Unable to load live industry sector report.';
@@ -1954,6 +2039,11 @@ export default function App() {
               onResetDefaultLayout={handleResetDefaultLayout}
               onSelectCountry={handleSelectCountry}
               onSelectSuggestion={handleSelectUniversalSuggestion}
+              industriesOpen={industriesOpen}
+              onOpenIndustries={() => {
+                if (activeSectorId === 'all') setActiveSectorId('manufacturing');
+                setIndustriesOpen(true);
+              }}
               onOpenCompare={() => setCompareOpen(true)}
               onRefreshLive={() => void handleRefreshLive()}
               onOpenSources={() => setSourcesOpen(true)}
@@ -2287,6 +2377,7 @@ export default function App() {
         allCountries={countries}
         countriesByIso3={countriesByIso3}
         overviewByIso3={overviewByIso3}
+        industrySnapshotsByIso3={industrySnapshotsByIso3}
         regionFocus={regionFocus}
         visualTheme={visualTheme}
         activeMetric={activeMetric}
@@ -2330,6 +2421,7 @@ export default function App() {
         weatherDisruptions={weatherDisruptionsPayload?.events ?? []}
         lastSyncedAt={selectedIso3 ? lastCountrySyncByIso3[selectedIso3] ?? null : null}
         hasTopModalOpen={
+          industriesOpen ||
           compareOpen ||
           sourcesOpen ||
           flowPopup.open ||
@@ -2357,6 +2449,11 @@ export default function App() {
         onSelectNeighborCountry={handleSelectCountryInDrawer}
         onToggleCompare={handleToggleCompare}
         onOpenCompare={() => setCompareOpen(true)}
+        onOpenIndustryExplorer={(secId, subSecId) => {
+          setActiveSectorId(secId);
+          setActiveSubSectorId(subSecId ?? null);
+          setIndustriesOpen(true);
+        }}
         onStepCountry={handleStepRankedCountry}
         onRefreshAi={() => {
           if (selectedCountry) void ensureCountryAiIntel(selectedCountry, true);
@@ -2368,8 +2465,8 @@ export default function App() {
           if (selectedCountry) void ensureCountryHumanInterest(selectedCountry, true);
         }}
         onRequestBriefing={(c) => void handleRequestBriefing(c)}
-        onRequestSectorReport={(c, sectorId, wbCtx, force) =>
-          void handleRequestSectorReport(c, sectorId, wbCtx, force)
+        onRequestSectorReport={(c, sectorId, wbCtx, force, subSec) =>
+          void handleRequestSectorReport(c, sectorId, wbCtx, force, subSec)
         }
         onRequestWorkforce={(c, sectorId, force) =>
           void ensureSectorWorkforce(c, sectorId, force)
@@ -2414,10 +2511,10 @@ export default function App() {
       )}
 
       {/* Draggable, Minimizable, Fullscreenable YouTube Area News & Local Channels Mini Player */}
-      {!focusMode && youtubeOpen && (
+      {!focusMode && youtubeOpen && !industriesOpen && !compareOpen && (
         <Suspense fallback={null}>
           <YouTubeMiniPlayer
-            open={!focusMode && youtubeOpen}
+            open={!focusMode && youtubeOpen && !industriesOpen && !compareOpen}
             mode={youtubeMode}
             context={youtubeContext}
             onChangeMode={setYoutubeMode}
@@ -2434,6 +2531,42 @@ export default function App() {
             country={researchWindow.country}
             initialSource={researchWindow.source}
             onClose={() => setResearchWindow((prev) => ({ ...prev, open: false }))}
+          />
+        </Suspense>
+      )}
+
+      {/* Industry & Industrialization Deep-Dive Studio (Best Performers, Value Chains & Truth) */}
+      {industriesOpen && (
+        <Suspense fallback={null}>
+          <IndustryExplorerModal
+            isOpen={industriesOpen}
+            visualTheme={visualTheme}
+            initialSector={activeSectorId}
+            initialSubSector={activeSubSectorId}
+            initialCountryIso3={selectedIso3}
+            initialRegionFocus={regionFocus}
+            countries={countries}
+            countriesByIso3={countriesByIso3}
+            overviewByIso3={overviewByIso3}
+            indicatorsByIso3={indicatorsByIso3}
+            industrySnapshotsByIso3={industrySnapshotsByIso3}
+            loadingSnapshots={loadingIndustrySnapshots}
+            sectorReports={sectorReportsByKey}
+            loadingSectorKeys={loadingSectorKeys}
+            sectorErrors={sectorErrorsByKey}
+            onSelectSector={setActiveSectorId}
+            onSelectSubSector={setActiveSubSectorId}
+            onEnsureGlobalCountries={() => void ensureGlobalCountries()}
+            onEnsureCountryIndicators={(iso3) => void ensureCountryIndicators(iso3)}
+            onRefreshSnapshots={() => void ensureIndustrySnapshots(true)}
+            onRequestSectorReport={(c, secId, wbCtx, force, subSec) =>
+              void handleRequestSectorReport(c, secId, wbCtx, force, subSec)
+            }
+            onOpenCountryOnMap={(c, secId) => {
+              setIndustriesOpen(false);
+              openCountryWithTarget(c, 'sectors', secId);
+            }}
+            onClose={() => setIndustriesOpen(false)}
           />
         </Suspense>
       )}

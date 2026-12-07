@@ -64,6 +64,8 @@ export function publicCacheSeconds(pathname: string): number {
   if (pathname.startsWith('/api/youtube/')) return 300;
   if (pathname.startsWith('/api/public-pulse')) return 10 * 60;
   if (pathname.startsWith('/api/overview-metrics')) return 15 * 60;
+  if (pathname.startsWith('/api/industry-leaderboard')) return 15 * 60;
+  if (pathname.startsWith('/api/country-indicators/')) return 6 * 60 * 60;
   if (pathname.startsWith('/api/countries/')) return 6 * 60 * 60;
   if (pathname.startsWith('/api/country-dossier/')) return 3 * 60 * 60;
   if (pathname.startsWith('/api/official-stats/')) return 6 * 60 * 60;

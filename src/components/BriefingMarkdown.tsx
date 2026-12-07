@@ -5,13 +5,35 @@ interface BriefingMarkdownProps {
 }
 
 function renderInline(text: string): React.ReactNode[] {
-  const tokens = text.split(/(\*\*[^*]+\*\*)/g);
+  const trimmed = text.trim();
+  if (trimmed.startsWith('_') && trimmed.endsWith('_') && trimmed.length > 3) {
+    return [
+      <em key="em" className="text-xs italic text-slate-500 dark:text-slate-400">
+        {trimmed.slice(1, -1)}
+      </em>,
+    ];
+  }
+  const tokens = text.split(/(\*\*[^*]+\*\*|\[[^\]]+\]\(https?:\/\/[^)\s]+\))/g);
   return tokens.map((token, idx) => {
     if (token.startsWith('**') && token.endsWith('**') && token.length > 4) {
       return (
         <strong key={idx} className="font-semibold text-slate-950 dark:text-slate-100">
           {token.slice(2, -2)}
         </strong>
+      );
+    }
+    const linkMatch = token.match(/^\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)$/);
+    if (linkMatch) {
+      return (
+        <a
+          key={idx}
+          href={linkMatch[2]}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="font-medium text-cyan-700 dark:text-cyan-300 underline decoration-cyan-500/40 underline-offset-2 hover:text-cyan-900 dark:hover:text-cyan-100"
+        >
+          {linkMatch[1]}
+        </a>
       );
     }
     return <React.Fragment key={idx}>{token}</React.Fragment>;
