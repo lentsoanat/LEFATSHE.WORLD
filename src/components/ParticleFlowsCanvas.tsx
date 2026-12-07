@@ -99,6 +99,36 @@ const MODALITY_VISUALS: Record<
   },
 };
 
+const HALO_SPRITE_SIZE = 32;
+const haloSpriteCache = new Map<string, HTMLCanvasElement>();
+
+function getParticleHaloSprite(
+  kind: FlowModalityKind,
+  isLight: boolean,
+  baseColor: string
+): HTMLCanvasElement {
+  const key = `${kind}:${isLight ? 'L' : 'D'}:${baseColor}`;
+  const cached = haloSpriteCache.get(key);
+  if (cached) return cached;
+
+  const sprite = document.createElement('canvas');
+  sprite.width = HALO_SPRITE_SIZE;
+  sprite.height = HALO_SPRITE_SIZE;
+  const sctx = sprite.getContext('2d');
+  if (sctx) {
+    const visual = MODALITY_VISUALS[kind];
+    const half = HALO_SPRITE_SIZE * 0.5;
+    const grad = sctx.createRadialGradient(half, half, 0.8, half, half, half);
+    grad.addColorStop(0, isLight ? baseColor : visual.haloInnerDark);
+    grad.addColorStop(0.48, visual.haloMid);
+    grad.addColorStop(1, visual.haloOuter);
+    sctx.fillStyle = grad;
+    sctx.fillRect(0, 0, HALO_SPRITE_SIZE, HALO_SPRITE_SIZE);
+  }
+  haloSpriteCache.set(key, sprite);
+  return sprite;
+}
+
 function drawMiniAircraft(
   ctx: CanvasRenderingContext2D,
   x: number,
@@ -376,7 +406,10 @@ export function ParticleFlowsCanvas({
         ctx.stroke();
         ctx.restore();
 
-        // 2. Flowing aircraft / ships / trains / subsea pulses along corridor
+        // 2. Flowing aircraft / ships / trains / subsea pulses along corridor (zero per-particle gradient allocations)
+        const haloSprite = getParticleHaloSprite(route.kind, isLight, baseColor);
+        const tailAlpha = (isHighlighted ? 0.82 : isLight ? 0.48 : 0.58) * dimFactor;
+        const tailWidth = isHighlighted ? visual.lineWidth * 1.95 : visual.lineWidth * 1.3;
         const count = route.particleCount;
         for (let i = 0; i < count; i++) {
           const offset = i / count;
@@ -389,57 +422,48 @@ export function ParticleFlowsCanvas({
 
           const tailT = Math.max(0, t - visual.tailSpan);
           const tailPos = samplePolylineAtT(pts, tailT);
-          const aheadPos = samplePolylineAtT(pts, Math.min(1, t + 0.008));
+          const aheadPos = route.kind === 'air' ? samplePolylineAtT(pts, Math.min(1, t + 0.008)) : null;
 
           const hasShortTail =
             tailPos && Math.hypot(px - tailPos[0], py - tailPos[1]) < 84;
 
           if (hasShortTail && tailPos) {
-            const gradTrail = ctx.createLinearGradient(tailPos[0], tailPos[1], px, py);
-            gradTrail.addColorStop(0, visual.haloOuter);
-            gradTrail.addColorStop(1, baseColor);
-            ctx.save();
             ctx.beginPath();
             ctx.moveTo(tailPos[0], tailPos[1]);
             ctx.lineTo(px, py);
-            ctx.strokeStyle = gradTrail;
-            ctx.globalAlpha = (isHighlighted ? 0.92 : isLight ? 0.56 : 0.68) * dimFactor;
-            ctx.lineWidth = isHighlighted ? visual.lineWidth * 2.05 : visual.lineWidth * 1.35;
+            ctx.strokeStyle = baseColor;
+            ctx.globalAlpha = tailAlpha;
+            ctx.lineWidth = tailWidth;
             ctx.lineCap = 'round';
             ctx.stroke();
-            ctx.restore();
           }
 
           // Directional flying aircraft silhouette with ground shadow for aviation corridors
           if (route.kind === 'air') {
             let dx = 1;
             let dy = 0;
-            if (
-              aheadPos &&
-              Math.hypot(aheadPos[0] - px, aheadPos[1] - py) > 0.5 &&
-              Math.hypot(aheadPos[0] - px, aheadPos[1] - py) < 84
-            ) {
-              dx = aheadPos[0] - px;
-              dy = aheadPos[1] - py;
+            if (aheadPos) {
+              const ad = Math.hypot(aheadPos[0] - px, aheadPos[1] - py);
+              if (ad > 0.5 && ad < 84) {
+                dx = aheadPos[0] - px;
+                dy = aheadPos[1] - py;
+              }
             } else if (hasShortTail && tailPos) {
               dx = px - tailPos[0];
               dy = py - tailPos[1];
             }
             const angle = Math.atan2(dy, dx);
             const planeScale = isHighlighted ? 1.18 : 0.9;
-
             const haloRadius = isHighlighted ? visual.haloRadius * 1.45 : visual.haloRadius;
-            const grad = ctx.createRadialGradient(px, py, 0.5, px, py, haloRadius);
-            grad.addColorStop(0, isLight ? baseColor : visual.haloInnerDark);
-            grad.addColorStop(0.5, visual.haloMid);
-            grad.addColorStop(1, visual.haloOuter);
 
-            ctx.save();
             ctx.globalAlpha = dimFactor;
-            ctx.fillStyle = grad;
-            ctx.beginPath();
-            ctx.arc(px, py, haloRadius, 0, Math.PI * 2);
-            ctx.fill();
+            ctx.drawImage(
+              haloSprite,
+              px - haloRadius,
+              py - haloRadius,
+              haloRadius * 2,
+              haloRadius * 2
+            );
 
             drawMiniAircraft(
               ctx,
@@ -451,23 +475,19 @@ export function ParticleFlowsCanvas({
               isLight ? '#FFFFFF' : baseColor,
               isLight
             );
-            ctx.restore();
             continue;
           }
 
-          // Outer glow halo & atomic core for shipping, rail & subsea cable pulses
+          // Outer glow halo (cached sprite) & crisp atomic core for shipping, rail & subsea cable pulses
           const haloRadius = isHighlighted ? visual.haloRadius * 1.4 : visual.haloRadius;
-          const grad = ctx.createRadialGradient(px, py, 0.4, px, py, haloRadius);
-          grad.addColorStop(0, isLight ? baseColor : visual.haloInnerDark);
-          grad.addColorStop(0.45, visual.haloMid);
-          grad.addColorStop(1, visual.haloOuter);
-
-          ctx.save();
           ctx.globalAlpha = dimFactor;
-          ctx.fillStyle = grad;
-          ctx.beginPath();
-          ctx.arc(px, py, haloRadius, 0, Math.PI * 2);
-          ctx.fill();
+          ctx.drawImage(
+            haloSprite,
+            px - haloRadius,
+            py - haloRadius,
+            haloRadius * 2,
+            haloRadius * 2
+          );
 
           ctx.fillStyle = isLight ? baseColor : '#FFFFFF';
           ctx.beginPath();
@@ -479,8 +499,8 @@ export function ParticleFlowsCanvas({
             Math.PI * 2
           );
           ctx.fill();
-          ctx.restore();
         }
+        ctx.globalAlpha = 1;
       }
 
       if (!prefersReduced && !document.hidden) {

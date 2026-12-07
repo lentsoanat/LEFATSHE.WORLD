@@ -1007,24 +1007,32 @@ export function MapControlsHud({
                 : 'right-3 sm:right-5'
             }`}
           >
-            {/* Compact 2D | 3D Projection Pill */}
+            {/* Modern Segmented 2D | 3D Projection Switcher with Sliding Active Pill */}
             <div
               role="group"
               aria-label="Map projection mode"
-              className="pointer-events-auto flex items-center rounded-2xl liquid-glass p-1"
+              className="pointer-events-auto relative flex items-center gap-0.5 rounded-2xl liquid-glass p-1"
             >
               <button
                 type="button"
                 data-testid="projection-2d-btn"
                 onClick={() => onChangeProjection('2d')}
                 aria-pressed={projectionMode === '2d'}
-                title="Switch to 2D Flat Atlas (Press G)"
-                className={`glass-interactive flex min-h-[34px] sm:min-h-0 items-center gap-1 rounded-xl px-2.5 py-1.5 text-xs font-medium whitespace-nowrap ${
+                title="Flatten into 2D Atlas (Press G)"
+                className={`relative z-10 flex min-h-[34px] sm:min-h-0 items-center gap-1.5 rounded-xl px-2.5 py-1.5 text-xs font-semibold whitespace-nowrap transition-colors duration-150 ${
                   projectionMode === '2d'
-                    ? 'bg-cyan-600/18 dark:bg-cyan-500/22 text-cyan-950 dark:text-cyan-50 border border-cyan-600/35 dark:border-cyan-400/40'
-                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-950 dark:hover:text-white border border-transparent'
+                    ? 'text-cyan-950 dark:text-cyan-50'
+                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-950 dark:hover:text-white'
                 }`}
               >
+                {projectionMode === '2d' && (
+                  <motion.span
+                    layoutId="projection-mode-indicator"
+                    transition={{ type: 'spring', stiffness: 460, damping: 34, mass: 0.8 }}
+                    aria-hidden="true"
+                    className="pointer-events-none absolute inset-0 -z-10 rounded-xl bg-cyan-600/18 dark:bg-cyan-500/24 border border-cyan-600/35 dark:border-cyan-400/45 shadow-[0_2px_10px_-2px_rgba(6,182,212,0.3)]"
+                  />
+                )}
                 <MapIcon className="h-3.5 w-3.5" aria-hidden="true" />
                 <span>2D</span>
               </button>
@@ -1033,13 +1041,21 @@ export function MapControlsHud({
                 data-testid="projection-3d-btn"
                 onClick={() => onChangeProjection('3d')}
                 aria-pressed={projectionMode === '3d'}
-                title="Switch to 3D Interactive Globe (Press G)"
-                className={`glass-interactive flex min-h-[34px] sm:min-h-0 items-center gap-1 rounded-xl px-2.5 py-1.5 text-xs font-medium whitespace-nowrap ${
+                title="Fold into 3D Globe (Press G)"
+                className={`relative z-10 flex min-h-[34px] sm:min-h-0 items-center gap-1.5 rounded-xl px-2.5 py-1.5 text-xs font-semibold whitespace-nowrap transition-colors duration-150 ${
                   projectionMode === '3d'
-                    ? 'bg-cyan-600/18 dark:bg-cyan-500/22 text-cyan-950 dark:text-cyan-50 border border-cyan-600/35 dark:border-cyan-400/40'
-                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-950 dark:hover:text-white border border-transparent'
+                    ? 'text-cyan-950 dark:text-cyan-50'
+                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-950 dark:hover:text-white'
                 }`}
               >
+                {projectionMode === '3d' && (
+                  <motion.span
+                    layoutId="projection-mode-indicator"
+                    transition={{ type: 'spring', stiffness: 460, damping: 34, mass: 0.8 }}
+                    aria-hidden="true"
+                    className="pointer-events-none absolute inset-0 -z-10 rounded-xl bg-cyan-600/18 dark:bg-cyan-500/24 border border-cyan-600/35 dark:border-cyan-400/45 shadow-[0_2px_10px_-2px_rgba(6,182,212,0.3)]"
+                  />
+                )}
                 <Globe2 className="h-3.5 w-3.5" aria-hidden="true" />
                 <span>3D</span>
               </button>
@@ -1096,7 +1112,7 @@ export function MapControlsHud({
                 }
                 className={`glass-interactive relative flex h-9 w-9 sm:h-8 sm:w-8 items-center justify-center rounded-xl border transition-all ${
                   cinematicFlyover
-                    ? 'border-cyan-500/55 bg-cyan-500/22 text-cyan-900 dark:text-cyan-100 shadow-[0_0_16px_rgba(34,211,238,0.35)]'
+                    ? 'border-cyan-500/55 bg-cyan-500/22 text-cyan-900 dark:text-cyan-100 shadow-[0_0_14px_rgba(34,211,238,0.3)]'
                     : 'border-transparent text-slate-700 dark:text-slate-200 hover:bg-slate-900/10 dark:hover:bg-white/10 hover:text-cyan-700 dark:hover:text-cyan-300'
                 }`}
               >
@@ -1107,11 +1123,8 @@ export function MapControlsHud({
                 {cinematicFlyover && (
                   <span
                     aria-hidden="true"
-                    className="pointer-events-none absolute -right-0.5 -top-0.5 flex h-2 w-2"
-                  >
-                    <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-cyan-400 opacity-75" />
-                    <span className="relative inline-flex h-2 w-2 rounded-full bg-cyan-400" />
-                  </span>
+                    className="pointer-events-none absolute -right-0.5 -top-0.5 inline-flex h-2 w-2 rounded-full bg-cyan-400 ring-2 ring-slate-950/60"
+                  />
                 )}
               </button>
               {projectionMode === '3d' && (

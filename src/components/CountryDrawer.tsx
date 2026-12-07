@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
+import { Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   ArrowRight,
@@ -70,23 +70,24 @@ import { CountryFlag } from './CountryFlag';
 import { CountryRadioTab } from './CountryRadioTab';
 import { PanelErrorBoundary } from './PanelErrorBoundary';
 import { LABOR_SEGMENT_META, computeLaborDynamics } from '../utils/laborDynamics';
+import { lazyWithRetry } from '../utils/lazyWithRetry';
 
-const AiTrendsTab = lazy(() =>
+const AiTrendsTab = lazyWithRetry(() =>
   import('./AiTrendsTab').then((m) => ({ default: m.AiTrendsTab }))
 );
-const HumanInterestTab = lazy(() =>
+const HumanInterestTab = lazyWithRetry(() =>
   import('./HumanInterestTab').then((m) => ({ default: m.HumanInterestTab }))
 );
-const IndustryDeepDive = lazy(() =>
+const IndustryDeepDive = lazyWithRetry(() =>
   import('./IndustryDeepDive').then((m) => ({ default: m.IndustryDeepDive }))
 );
-const MacroSocietyTab = lazy(() =>
+const MacroSocietyTab = lazyWithRetry(() =>
   import('./MacroSocietyTab').then((m) => ({ default: m.MacroSocietyTab }))
 );
-const CountryDossierTab = lazy(() =>
+const CountryDossierTab = lazyWithRetry(() =>
   import('./CountryDossierTab').then((m) => ({ default: m.CountryDossierTab }))
 );
-const TrendSimulatorTab = lazy(() =>
+const TrendSimulatorTab = lazyWithRetry(() =>
   import('./TrendSimulatorTab').then((m) => ({ default: m.TrendSimulatorTab }))
 );
 import {

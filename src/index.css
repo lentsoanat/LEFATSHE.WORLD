@@ -257,10 +257,16 @@
     0 8px 22px -10px rgba(0, 0, 0, 0.6);
 }
 
-/* Keep backdrop-filter lean over active 3D WebGL canvases inside the Atlas so frame pacing stays silky smooth */
+/* Keep backdrop-filter lean over active 3D WebGL & 2D/3D morph canvases inside the Atlas so frame pacing stays silky smooth */
 [data-projection="3d"] .glass-panel,
 [data-projection="3d"] .liquid-glass,
-[data-projection="3d"] .liquid-glass-card {
+[data-projection="3d"] .liquid-glass-card,
+[data-projection-transition="folding"] .glass-panel,
+[data-projection-transition="folding"] .liquid-glass,
+[data-projection-transition="folding"] .liquid-glass-card,
+[data-projection-transition="flattening"] .glass-panel,
+[data-projection-transition="flattening"] .liquid-glass,
+[data-projection-transition="flattening"] .liquid-glass-card {
   background: var(--glass-bg-solid);
   backdrop-filter: none;
   -webkit-backdrop-filter: none;

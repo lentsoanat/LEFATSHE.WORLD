@@ -25,7 +25,7 @@ export default defineConfig(() => {
           name: 'LEFATSHE.WORLD — Interactive World Data Atlas',
           short_name: 'LEFATSHE',
           description:
-            'Explore every country worldwide with offline-ready 2D & 3D World Atlas maps, live public data, and top 5 live radio broadcasts per country.',
+            'Explore every country worldwide with offline-ready 2D & 3D World Atlas maps, live public data, and top 10 live radio broadcasts per country.',
           theme_color: '#070B14',
           background_color: '#070B14',
           display: 'standalone',
@@ -158,7 +158,7 @@ export default defineConfig(() => {
               handler: 'NetworkFirst',
               options: {
                 cacheName: 'lefatshe-static-assets-v1',
-                networkTimeoutSeconds: 3,
+                networkTimeoutSeconds: 12,
                 expiration: {
                   maxEntries: 250,
                   maxAgeSeconds: 60 * 60 * 24 * 7,

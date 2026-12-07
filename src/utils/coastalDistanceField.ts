@@ -148,9 +148,12 @@ export function buildCoastalDistanceField(
   };
 }
 
+const coastalSdfByteCache = new Map<string, Uint8Array>();
+
 /**
  * Rasterizes the exact 50m GeoJSON world coastlines into an equirectangular
  * shoreline Signed-Distance-Field DataTexture aligned 1:1 with Three.js SphereGeometry UVs.
+ * Caches the computed RGBA bytes so toggling between 2D and 3D never recomputes the EDT.
  */
 export function createCoastalSdfTexture(
   features: FeatureCollection<Geometry, WorldFeatureProperties>,
@@ -161,46 +164,53 @@ export function createCoastalSdfTexture(
     return null;
   }
 
-  const canvas = document.createElement('canvas');
-  canvas.width = width;
-  canvas.height = height;
-  const ctx = canvas.getContext('2d', { willReadFrequently: true });
-  if (!ctx) return null;
+  const cacheKey = `${features.features.length}:${width}x${height}`;
+  let rgba = coastalSdfByteCache.get(cacheKey);
 
-  ctx.fillStyle = '#000000';
-  ctx.fillRect(0, 0, width, height);
+  if (!rgba) {
+    const canvas = document.createElement('canvas');
+    canvas.width = width;
+    canvas.height = height;
+    const ctx = canvas.getContext('2d', { willReadFrequently: true });
+    if (!ctx) return null;
 
-  const projection = d3
-    .geoEquirectangular()
-    .scale(width / (2 * Math.PI))
-    .translate([width / 2, height / 2]);
+    ctx.fillStyle = '#000000';
+    ctx.fillRect(0, 0, width, height);
 
-  const path = d3.geoPath(projection, ctx);
+    const projection = d3
+      .geoEquirectangular()
+      .scale(width / (2 * Math.PI))
+      .translate([width / 2, height / 2]);
 
-  ctx.fillStyle = '#ffffff';
-  ctx.strokeStyle = '#ffffff';
-  ctx.lineWidth = 0.65;
-  ctx.lineJoin = 'round';
+    const path = d3.geoPath(projection, ctx);
 
-  ctx.beginPath();
-  path(features);
-  ctx.fill();
-  ctx.stroke();
+    ctx.fillStyle = '#ffffff';
+    ctx.strokeStyle = '#ffffff';
+    ctx.lineWidth = 0.65;
+    ctx.lineJoin = 'round';
 
-  const imgData = ctx.getImageData(0, 0, width, height).data;
-  const size = width * height;
-  const landMask = new Uint8Array(size);
-  const waterAlpha = new Uint8Array(size);
+    ctx.beginPath();
+    path(features);
+    ctx.fill();
+    ctx.stroke();
 
-  for (let i = 0; i < size; i++) {
-    const landLuminance = imgData[i * 4];
-    landMask[i] = landLuminance > 118 ? 1 : 0;
-    waterAlpha[i] = 255 - landLuminance;
+    const imgData = ctx.getImageData(0, 0, width, height).data;
+    const size = width * height;
+    const landMask = new Uint8Array(size);
+    const waterAlpha = new Uint8Array(size);
+
+    for (let i = 0; i < size; i++) {
+      const landLuminance = imgData[i * 4];
+      landMask[i] = landLuminance > 118 ? 1 : 0;
+      waterAlpha[i] = 255 - landLuminance;
+    }
+
+    const field = buildCoastalDistanceField(landMask, width, height, waterAlpha);
+    rgba = field.rgba;
+    coastalSdfByteCache.set(cacheKey, rgba);
   }
 
-  const field = buildCoastalDistanceField(landMask, width, height, waterAlpha);
-
-  const texture = new THREE.DataTexture(field.rgba, width, height, THREE.RGBAFormat);
+  const texture = new THREE.DataTexture(rgba, width, height, THREE.RGBAFormat);
   // Canvas row y=0 is North Pole (+90°); SphereGeometry uv.y=1 is North Pole -> flipY=true aligns 1:1.
   texture.flipY = true;
   texture.wrapS = THREE.RepeatWrapping;

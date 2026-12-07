@@ -49,7 +49,10 @@ interface ThreeEarthCanvasProps {
   weatherDisruptions: WeatherDisruptionEvent[];
   oceanTurmoil: OceanTurmoilEvent[];
   worldFeatures: FeatureCollection<Geometry, WorldFeatureProperties> | null;
+  active?: boolean;
+  revealOpacity?: number;
   captureRef?: MutableRefObject<(() => HTMLCanvasElement | null) | null>;
+  onReady?: () => void;
   onWebglFallback?: () => void;
 }
 
@@ -260,7 +263,10 @@ export function ThreeEarthCanvas({
   weatherDisruptions,
   oceanTurmoil,
   worldFeatures,
+  active = true,
+  revealOpacity = 1,
   captureRef,
+  onReady,
   onWebglFallback,
 }: ThreeEarthCanvasProps) {
   const mountRef = useRef<HTMLDivElement>(null);
@@ -286,6 +292,7 @@ export function ThreeEarthCanvas({
     weatherDisruptions,
     oceanTurmoil,
     worldFeatures,
+    active,
   });
   stateRef.current = {
     width,
@@ -304,6 +311,7 @@ export function ThreeEarthCanvas({
     weatherDisruptions,
     oceanTurmoil,
     worldFeatures,
+    active,
   };
 
   const requestRenderRef = useRef<(() => void) | null>(null);
@@ -318,6 +326,8 @@ export function ThreeEarthCanvas({
     ((feature: Feature<Geometry, WorldFeatureProperties> | null, fillHex: string | null) => void) | null
   >(null);
   const didMountRef = useRef(false);
+  const onReadyRef = useRef(onReady);
+  onReadyRef.current = onReady;
   const onFallbackRef = useRef(onWebglFallback);
   onFallbackRef.current = onWebglFallback;
 
@@ -1496,22 +1506,30 @@ export function ThreeEarthCanvas({
       }
 
       renderer.render(scene, camera);
+      if (!reportedFirstFrame) {
+        reportedFirstFrame = true;
+        onReadyRef.current?.();
+      }
     }
 
+    let reportedFirstFrame = false;
     function requestRender() {
-      if (disposed) return;
+      if (disposed || !stateRef.current.active) return;
       if (renderBusy) {
         renderDirty = true;
         return;
       }
       renderBusy = true;
       frameId = window.requestAnimationFrame(() => {
-        if (disposed) return;
+        if (disposed || !stateRef.current.active) {
+          renderBusy = false;
+          return;
+        }
         renderDirty = false;
         renderOnce();
         const done = () => {
           renderBusy = false;
-          if (disposed) return;
+          if (disposed || !stateRef.current.active) return;
           const hidden = typeof document !== 'undefined' && document.hidden;
           const ambientOcean = !coarseDevice && stateRef.current.showOceanWaves;
           const shouldContinue =
@@ -1664,14 +1682,17 @@ export function ThreeEarthCanvas({
     requestRenderRef.current?.();
   }, [selectedFeature, selectedFillColor]);
 
-  // Sync camera / rotation / zoom / selection / layers
+  // Sync camera / rotation / zoom / selection / layers / active resume
   useEffect(() => {
     if (!didMountRef.current) {
       didMountRef.current = true;
       return;
     }
-    requestRenderRef.current?.();
+    if (active) {
+      requestRenderRef.current?.();
+    }
   }, [
+    active,
     rotation3d,
     zoom3d,
     selectedCoords,
@@ -1693,6 +1714,7 @@ export function ThreeEarthCanvas({
       aria-hidden="true"
       data-testid="photoreal-earth-layer"
       data-status={status}
+      data-active={active ? 'on' : 'off'}
       data-selected-extruded={selectedFeature ? 'on' : 'off'}
       data-waves={showOceanWaves ? 'on' : 'off'}
       data-turmoil-count={oceanTurmoil.length}
@@ -1702,6 +1724,10 @@ export function ThreeEarthCanvas({
       data-air={particleLayers.airRoutes ? 'on' : 'off'}
       data-rail={particleLayers.railCorridors ? 'on' : 'off'}
       data-cables={particleLayers.internetCables ? 'on' : 'off'}
+      style={{
+        opacity: active ? revealOpacity : 0,
+        visibility: active ? 'visible' : 'hidden',
+      }}
       className="pointer-events-none absolute inset-0 z-[2] overflow-hidden"
     />
   );

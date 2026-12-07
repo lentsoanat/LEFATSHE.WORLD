@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { FeatureCollection, Geometry } from 'geojson';
 import { Eye } from 'lucide-react';
 import { AnimatePresence, MotionConfig, motion } from 'motion/react';
@@ -83,8 +83,9 @@ import {
   saveBookmarksToStorage,
 } from './utils/bookmarks';
 import type { AtlasMapHandle } from './components/AtlasMap';
+import { lazyWithRetry } from './utils/lazyWithRetry';
 
-const AtlasMap = lazy(() =>
+const AtlasMap = lazyWithRetry(() =>
   import('./components/AtlasMap').then((module) => ({ default: module.AtlasMap }))
 );
 import { TopBar } from './components/TopBar';
@@ -117,39 +118,39 @@ import {
   type TopBarPopoverId,
 } from './utils/atlasPanels';
 
-const CountryDrawer = lazy(() =>
+const CountryDrawer = lazyWithRetry(() =>
   import('./components/CountryDrawer').then((module) => ({ default: module.CountryDrawer }))
 );
-const CompareModal = lazy(() =>
+const CompareModal = lazyWithRetry(() =>
   import('./components/CompareModal').then((module) => ({ default: module.CompareModal }))
 );
-const IndustryExplorerModal = lazy(() =>
+const IndustryExplorerModal = lazyWithRetry(() =>
   import('./components/IndustryExplorerModal').then((module) => ({
     default: module.IndustryExplorerModal,
   }))
 );
-const SourcesModal = lazy(() =>
+const SourcesModal = lazyWithRetry(() =>
   import('./components/SourcesModal').then((module) => ({ default: module.SourcesModal }))
 );
-const WeatherDisruptionsPanel = lazy(() =>
+const WeatherDisruptionsPanel = lazyWithRetry(() =>
   import('./components/WeatherDisruptionsPanel').then((module) => ({
     default: module.WeatherDisruptionsPanel,
   }))
 );
-const InAppResearchWindow = lazy(() =>
+const InAppResearchWindow = lazyWithRetry(() =>
   import('./components/InAppResearchWindow').then((module) => ({
     default: module.InAppResearchWindow,
   }))
 );
-const MetricFlowPopup = lazy(() =>
+const MetricFlowPopup = lazyWithRetry(() =>
   import('./components/MetricFlowPopup').then((module) => ({ default: module.MetricFlowPopup }))
 );
-const CountryLiveFeedBar = lazy(() =>
+const CountryLiveFeedBar = lazyWithRetry(() =>
   import('./components/CountryLiveFeedBar').then((module) => ({
     default: module.CountryLiveFeedBar,
   }))
 );
-const YouTubeMiniPlayer = lazy(() =>
+const YouTubeMiniPlayer = lazyWithRetry(() =>
   import('./components/YouTubeMiniPlayer').then((module) => ({
     default: module.YouTubeMiniPlayer,
   }))
@@ -700,6 +701,32 @@ export default function App() {
       window.cancelAnimationFrame(frame);
     };
   }, [loadBaseData, loadWeatherDisruptions, loadOceanTurmoil]);
+
+  // Gently pre-warm CountryDrawer during idle time so first country selection opens immediately
+  // and the module is cached for offline sessions without racing initial map paint.
+  useEffect(() => {
+    let cancelled = false;
+    const warmDrawer = () => {
+      if (cancelled) return;
+      void import('./components/CountryDrawer').catch(() => {});
+    };
+    const idleApi = window as Window & {
+      requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
+      cancelIdleCallback?: (id: number) => void;
+    };
+    if (typeof idleApi.requestIdleCallback === 'function') {
+      const idleId = idleApi.requestIdleCallback(warmDrawer, { timeout: 2500 });
+      return () => {
+        cancelled = true;
+        idleApi.cancelIdleCallback?.(idleId);
+      };
+    }
+    const timer = window.setTimeout(warmDrawer, 1200);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, []);
 
   // Global keyboard shortcuts: G (2D/3D projection), T (Cycle Dark / Light / Photorealism), C (Cinematic Fly-Over)
   useEffect(() => {
@@ -2312,13 +2339,16 @@ export default function App() {
 
         {/* Full-Viewport Interactive Cartographic Canvas with Smooth Damped Zoom/Inertia */}
         <main id="atlas-map" className="h-full w-full">
-          <div
-            aria-hidden="true"
-            className="pointer-events-none absolute inset-0 flex items-center justify-center"
+          <Suspense
+            fallback={
+              <div
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-0 flex items-center justify-center"
+              >
+                <div className="h-48 w-48 rounded-full bg-[radial-gradient(circle_at_32%_30%,#a5f3fc_0%,#0891b2_26%,#0c2340_62%,transparent_74%)] opacity-70 sm:h-72 sm:w-72" />
+              </div>
+            }
           >
-            <div className="h-48 w-48 rounded-full bg-[radial-gradient(circle_at_32%_30%,#a5f3fc_0%,#0891b2_26%,#0c2340_62%,transparent_74%)] opacity-80 sm:h-72 sm:w-72" />
-          </div>
-          <Suspense fallback={null}>
           <AtlasMap
             ref={atlasMapRef}
             features={worldFeatures}

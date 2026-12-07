@@ -205,18 +205,33 @@ export function LivingOceanCanvas({
     }
 
     const loop = (now: number) => {
-      if (!document.hidden && now - lastDraw >= 36) {
+      if (document.hidden) {
+        rafId = 0;
+        return;
+      }
+      if (now - lastDraw >= 36) {
         lastDraw = now;
         drawFrame(now);
       }
       rafId = window.requestAnimationFrame(loop);
     };
 
+    const onVisibility = () => {
+      if (!document.hidden && rafId === 0) {
+        lastDraw = 0;
+        rafId = window.requestAnimationFrame(loop);
+      }
+    };
+
+    document.addEventListener('visibilitychange', onVisibility);
     drawFrame(startTime);
-    rafId = window.requestAnimationFrame(loop);
+    if (!document.hidden) {
+      rafId = window.requestAnimationFrame(loop);
+    }
 
     return () => {
-      window.cancelAnimationFrame(rafId);
+      document.removeEventListener('visibilitychange', onVisibility);
+      if (rafId) window.cancelAnimationFrame(rafId);
     };
   }, [enabled, width, height, visualTheme]);
 
