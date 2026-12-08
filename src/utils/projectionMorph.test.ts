@@ -280,4 +280,41 @@ describe('projectionMorph', () => {
       );
     }
   });
+
+  it('continuous 3D GPU vertex-shader path matches exact 2D and 3D endpoints with zero jumps', async () => {
+    const { evaluateContinuousSurfacePoint3D } = await import('./projectionMorph.ts');
+    const base2d = geoNaturalEarth1()
+      .center(AFRICA_2D.centerLonLat)
+      .scale(AFRICA_2D.baseScale)
+      .translate(AFRICA_2D.baseTranslate);
+    const expected3d = geoOrthographic()
+      .scale(AFRICA_3D.baseRadius * AFRICA_3D.zoom3d)
+      .translate(AFRICA_3D.translate)
+      .rotate(AFRICA_3D.rotation3d)
+      .clipAngle(90);
+
+    const cx = AFRICA_2D.viewportWidth * 0.5;
+    const cy = AFRICA_2D.viewportHeight * 0.5;
+
+    for (const [lon, lat] of [[19, 1.5], [28.04, -26.2], [31.23, 30.04], [2.35, 48.85]] as const) {
+      const p0 = evaluateContinuousSurfacePoint3D(lon, lat, 0, AFRICA_2D, AFRICA_3D);
+      const exp2 = base2d([lon, lat])!;
+      const expX2 = cx + AFRICA_2D.pan2d.x + (exp2[0] - cx) * AFRICA_2D.zoom2d;
+      const expY2 = cy + AFRICA_2D.pan2d.y + (exp2[1] - cy) * AFRICA_2D.zoom2d;
+      assert.ok(Math.abs(p0[0] - expX2) < 1e-3 && Math.abs(p0[1] - expY2) < 1e-3 && Math.abs(p0[2]) < 1e-6);
+
+      const p1 = evaluateContinuousSurfacePoint3D(lon, lat, 1, AFRICA_2D, AFRICA_3D);
+      const exp3 = expected3d([lon, lat])!;
+      assert.ok(Math.abs(p1[0] - exp3[0]) < 1e-3 && Math.abs(p1[1] - exp3[1]) < 1e-3 && p1[2] > 0);
+    }
+
+    // Verify smooth step-to-step velocity (C2 continuity, no midpoint snap)
+    let prev = evaluateContinuousSurfacePoint3D(19, 1.5, 0, AFRICA_2D, AFRICA_3D);
+    for (let i = 1; i <= 40; i++) {
+      const cur = evaluateContinuousSurfacePoint3D(19, 1.5, i / 40, AFRICA_2D, AFRICA_3D);
+      const stepDist = Math.hypot(cur[0] - prev[0], cur[1] - prev[1]);
+      assert.ok(Number.isFinite(stepDist) && stepDist < 40, `Step jump too large (${stepDist}) at step ${i}`);
+      prev = cur;
+    }
+  });
 });

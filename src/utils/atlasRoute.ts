@@ -10,6 +10,7 @@ const ATLAS_QUERY_KEYS = [
   'air',
   'rail',
   'cables',
+  'mapType',
 ] as const;
 
 /** Old `/?country=COD` links open the atlas. A bare `/` is the landing page. */

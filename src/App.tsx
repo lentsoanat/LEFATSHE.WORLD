@@ -46,6 +46,8 @@ import type {
   GlobalWeatherDisruptionsPayload,
   IndustrySectorId,
   MapParticleLayers,
+  MapTypeId,
+  MapTypeSubOptions,
   OceanTurmoilEvent,
   OceanTurmoilPayload,
   ProjectionMode,
@@ -59,6 +61,7 @@ import type {
   WeatherDisruptionEvent,
   YouTubeNewsContext,
 } from './types/atlas';
+import { DEFAULT_MAP_TYPE_SUB_OPTIONS } from './data/mapTypes';
 import {
   computeChoroplethScale,
   computeContinentalAverages,
@@ -90,6 +93,7 @@ const AtlasMap = lazyWithRetry(() =>
 );
 import { TopBar } from './components/TopBar';
 import { MapControlsHud } from './components/MapControlsHud';
+import { MapTypeGallery } from './components/MapTypeGallery';
 import { MapLegend } from './components/MapLegend';
 import { MobileCommandDock } from './components/MobileCommandDock';
 import { TradeChannelInspector } from './components/TradeChannelInspector';
@@ -326,6 +330,13 @@ export default function App() {
   const [activeMetric, setActiveMetric] = useState<ChoroplethMetricKey>(
     initialDeepLink.metric ?? 'gdp'
   );
+  const [activeMapType, setActiveMapType] = useState<MapTypeId>(
+    initialDeepLink.mapType ?? 'choropleth'
+  );
+  const [mapSubOptions, setMapSubOptions] = useState<MapTypeSubOptions>(
+    DEFAULT_MAP_TYPE_SUB_OPTIONS
+  );
+  const [mapGalleryOpen, setMapGalleryOpen] = useState(false);
   const [particleLayers, setParticleLayers] = useState<MapParticleLayers>({
     shippingLanes: Boolean(initialDeepLink.shipping),
     airRoutes: Boolean(initialDeepLink.air),
@@ -543,7 +554,32 @@ export default function App() {
     );
   }, []);
 
+  const handleToggleMapGallery = useCallback(() => {
+    setMapGalleryOpen((prev) => {
+      const next = !prev;
+      if (next) {
+        setOverlayState((o) => dismissTransientOverlays(o, isMobile));
+      }
+      return next;
+    });
+  }, [isMobile]);
+
+  const handleSelectMapType = useCallback(
+    (id: MapTypeId) => {
+      setActiveMapType(id);
+      if (isMobile) {
+        setMapGalleryOpen(false);
+      }
+    },
+    [isMobile]
+  );
+
+  const handleChangeMapSubOptions = useCallback((next: Partial<MapTypeSubOptions>) => {
+    setMapSubOptions((prev) => ({ ...prev, ...next }));
+  }, []);
+
   const handleToggleStudio = useCallback(() => {
+    setMapGalleryOpen(false);
     setOverlayState((prev) => toggleStudioPanel(prev, isMobile));
   }, [isMobile]);
 
@@ -556,6 +592,7 @@ export default function App() {
   }, []);
 
   const handleToggleLegend = useCallback(() => {
+    if (isMobile) setMapGalleryOpen(false);
     setOverlayState((prev) => toggleLegendPanel(prev, isMobile));
   }, [isMobile]);
 
@@ -572,6 +609,7 @@ export default function App() {
   }, [isMobile]);
 
   const handleOpenWeatherPanel = useCallback(() => {
+    setMapGalleryOpen(false);
     setOverlayState((prev) =>
       isMobile
         ? {
@@ -598,6 +636,7 @@ export default function App() {
   }, []);
 
   const handleSelectMobileSheet = useCallback((sheet: Exclude<MobileSheetId, 'none'>) => {
+    setMapGalleryOpen(false);
     setOverlayState((prev) => toggleMobileSheet(prev, sheet));
   }, []);
 
@@ -1207,6 +1246,7 @@ export default function App() {
       // on every country click. If the user explicitly opened News TV, keep it synced to this country.
       if (presentation === 'drawer') {
         setFlowPopup((prev) => ({ ...prev, open: false }));
+        setMapGalleryOpen(false);
         setOverlayState((prev) => dismissTransientOverlays(prev, isMobile));
         setDrawerOpen(true);
       }
@@ -1499,6 +1539,7 @@ export default function App() {
       subSector: activeSubSectorId ?? undefined,
       horizon: trendsHorizon,
       metric: activeMetric,
+      mapType: activeMapType,
       region: regionFocus,
       projection: projectionMode,
       shipping: particleLayers.shippingLanes,
@@ -1525,6 +1566,7 @@ export default function App() {
     activeSubSectorId,
     trendsHorizon,
     activeMetric,
+    activeMapType,
     regionFocus,
     projectionMode,
     particleLayers,
@@ -1901,8 +1943,12 @@ export default function App() {
         handleExploreRandom();
       } else if (e.key === 'b' || e.key === 'B') {
         handleOpenLiveRadio();
-      } else if ((e.key === 'm' || e.key === 'M') && radio.tunerVisible) {
-        radio.toggleMute();
+      } else if (e.key === 'm' || e.key === 'M') {
+        if (radio.tunerVisible) {
+          radio.toggleMute();
+        } else {
+          handleToggleMapGallery();
+        }
       } else if (e.key === 'h' || e.key === 'H') {
         setFocusMode((v) => !v);
       } else if ((e.key === '+' || e.key === '=') && !drawerOpen && !flowPopup.open && !compareOpen && !sourcesOpen) {
@@ -1914,6 +1960,8 @@ export default function App() {
       } else if (e.key === '0' && !drawerOpen && !flowPopup.open && !compareOpen && !sourcesOpen) {
         e.preventDefault();
         setZoomCommand((c) => ({ seq: c.seq + 1, type: 'reset' }));
+      } else if (e.key === 'Escape' && mapGalleryOpen) {
+        setMapGalleryOpen(false);
       } else if (
         e.key === 'Escape' &&
         focusMode &&
@@ -1931,6 +1979,8 @@ export default function App() {
   }, [
     handleExploreRandom,
     handleOpenLiveRadio,
+    handleToggleMapGallery,
+    mapGalleryOpen,
     radio.tunerVisible,
     radio.toggleMute,
     focusMode,
@@ -2068,6 +2118,7 @@ export default function App() {
         visualTheme,
         photorealOverlayOpacity,
         activeMetric,
+        activeMapType,
         particleLayers: { ...particleLayers },
         viewVisibility: { ...viewVisibility },
       },
@@ -2081,6 +2132,7 @@ export default function App() {
     visualTheme,
     photorealOverlayOpacity,
     activeMetric,
+    activeMapType,
     particleLayers,
     viewVisibility,
     selectedIso3,
@@ -2142,6 +2194,9 @@ export default function App() {
       setVisualTheme(bookmark.layers.visualTheme);
       setPhotorealOverlayOpacity(bookmark.layers.photorealOverlayOpacity);
       setActiveMetric(bookmark.layers.activeMetric);
+      if (bookmark.layers.activeMapType) {
+        setActiveMapType(bookmark.layers.activeMapType);
+      }
       setParticleLayers({ ...bookmark.layers.particleLayers });
       setViewVisibility({ ...bookmark.layers.viewVisibility });
 
@@ -2386,6 +2441,8 @@ export default function App() {
             focusCoords={focusCoords}
             selectedCorridorId={selectedCorridorId}
             activeMetric={activeMetric}
+            activeMapType={activeMapType}
+            mapSubOptions={mapSubOptions}
             choroplethScale={choroplethScale}
             selectedIso3={selectedIso3}
             compareIso3s={activeCompareIso3s}
@@ -2425,6 +2482,8 @@ export default function App() {
               weatherDisruptionsCount={weatherDisruptionsPayload?.events.length ?? 0}
               weatherPanelOpen={weatherPanelOpen}
               activeMetric={activeMetric}
+              activeMapType={activeMapType}
+              mapGalleryOpen={mapGalleryOpen}
               projectionMode={projectionMode}
               studioOpen={studioOpen}
               isMobile={isMobile}
@@ -2435,6 +2494,7 @@ export default function App() {
               activeBookmarkId={activeBookmarkId}
               isCapturingBookmark={isCapturingBookmark}
               bookmarkNotice={bookmarkNotice}
+              onToggleMapGallery={handleToggleMapGallery}
               onToggleStudio={handleToggleStudio}
               onCloseStudio={handleCloseStudio}
               onSaveBookmark={handleSaveBookmark}
@@ -2472,11 +2532,27 @@ export default function App() {
           />
         )}
 
+        {/* Searchable 27-Map-Type Cartographic Gallery Popover / Mobile Sheet */}
+        {!focusMode && (
+          <MapTypeGallery
+            isOpen={mapGalleryOpen}
+            onClose={() => setMapGalleryOpen(false)}
+            activeMapType={activeMapType}
+            onSelectMapType={handleSelectMapType}
+            subOptions={mapSubOptions}
+            onChangeSubOptions={handleChangeMapSubOptions}
+            visualTheme={visualTheme}
+            isMobile={isMobile}
+          />
+        )}
+
         {/* Collapsible Liquid-Glass Map Legend (Desktop) / Legend Bottom Sheet (Mobile) */}
         {!focusMode && legendVisible && (
           <MapLegend
             key="atlas-map-legend"
             activeMetric={activeMetric}
+            activeMapType={activeMapType}
+            mapSubOptions={mapSubOptions}
             choroplethScale={choroplethScale}
             visualTheme={visualTheme}
             photorealOverlayOpacity={photorealOverlayOpacity}
@@ -2582,7 +2658,9 @@ export default function App() {
             isRefreshing={isRefreshing}
             youtubePlayerOpen={youtubeOpen}
             radioActive={radio.status === 'playing' || radio.tunerVisible}
+            mapGalleryOpen={mapGalleryOpen}
             freshnessLabel={metricFreshnessLabel}
+            onToggleMapGallery={handleToggleMapGallery}
             onSelectSheet={handleSelectMobileSheet}
             onCloseSheet={handleCloseMobileSheet}
             onSelectCountry={handleSelectCountry}

@@ -6,6 +6,7 @@ import {
   Check,
   ChevronRight,
   CloudLightning,
+  Compass,
   Download,
   Globe2,
   Layers,
@@ -38,10 +39,12 @@ import {
   getSubregionHeadingForRegion,
   getSubregionOptionsForRegion,
 } from '../data/continents';
+import { MAP_TYPE_BY_ID } from '../data/mapTypes';
 import type {
   AtlasBookmark,
   ChoroplethMetricKey,
   MapParticleLayers,
+  MapTypeId,
   ProjectionMode,
   RegionFocus,
   SubregionFilter,
@@ -73,6 +76,8 @@ interface MapControlsHudProps {
   weatherDisruptionsCount: number;
   weatherPanelOpen: boolean;
   activeMetric: ChoroplethMetricKey;
+  activeMapType?: MapTypeId;
+  mapGalleryOpen?: boolean;
   projectionMode: ProjectionMode;
   studioOpen: boolean;
   isMobile?: boolean;
@@ -83,6 +88,7 @@ interface MapControlsHudProps {
   activeBookmarkId: string | null;
   isCapturingBookmark: boolean;
   bookmarkNotice: string | null;
+  onToggleMapGallery?: () => void;
   onToggleStudio: () => void;
   onCloseStudio: () => void;
   onSaveBookmark: (customName?: string) => Promise<void> | void;
@@ -124,6 +130,8 @@ export function MapControlsHud({
   weatherDisruptionsCount,
   weatherPanelOpen,
   activeMetric,
+  activeMapType = 'choropleth',
+  mapGalleryOpen = false,
   projectionMode,
   studioOpen,
   isMobile = false,
@@ -134,6 +142,7 @@ export function MapControlsHud({
   activeBookmarkId,
   isCapturingBookmark,
   bookmarkNotice,
+  onToggleMapGallery,
   onToggleStudio,
   onCloseStudio,
   onSaveBookmark,
@@ -1204,40 +1213,68 @@ export function MapControlsHud({
           >
             <AnimatePresence initial={false} mode="popLayout">
               {!studioOpen ? (
-                <motion.button
-                  key="studio-tucked"
-                  variants={leftPanelVariants}
-                  initial="hidden"
-                  animate="visible"
-                  exit="exit"
-                  type="button"
-                  data-testid="map-studio-toggle"
-                  onClick={onToggleStudio}
-                  aria-expanded={false}
-                  title="Open Map Studio (Data metrics, trade flows, weather & saved views)"
-                  className="pointer-events-auto glass-interactive flex items-center gap-2.5 rounded-2xl liquid-glass px-3.5 py-2 text-xs font-medium text-slate-800 dark:text-slate-100 hover:border-cyan-500/40"
-                >
-                  <Layers className="h-3.5 w-3.5 text-cyan-600 dark:text-cyan-400 shrink-0" aria-hidden="true" />
-                  <span className="font-semibold">Layers</span>
-                  <span aria-hidden="true" className="text-slate-400 dark:text-slate-500">·</span>
-                  <span className="text-slate-600 dark:text-slate-300">{activeMeta.shortLabel}</span>
-                  {/* Mini choropleth preview bar */}
-                  <span
-                    aria-hidden="true"
-                    className="flex h-1.5 w-10 overflow-hidden rounded-full ring-1 ring-slate-900/10 dark:ring-white/15"
-                  >
-                    {CHOROPLETH_PALETTE.map((hex) => (
-                      <span key={hex} className="flex-1" style={{ backgroundColor: hex }} />
-                    ))}
-                  </span>
-                  {activeFlowsCount > 0 && (
-                    <span className="flex items-center gap-1 font-mono text-[10px] font-semibold text-amber-700 dark:text-amber-300 tabular-nums">
-                      <span className="h-1.5 w-1.5 rounded-full bg-amber-400" />
-                      +{activeFlowsCount}
-                    </span>
+                <div className="pointer-events-auto flex items-center gap-2">
+                  {onToggleMapGallery && (
+                    <motion.button
+                      key="map-types-trigger"
+                      variants={leftPanelVariants}
+                      initial="hidden"
+                      animate="visible"
+                      exit="exit"
+                      type="button"
+                      data-testid="map-types-toggle"
+                      onClick={onToggleMapGallery}
+                      aria-expanded={mapGalleryOpen}
+                      title="Browse all 27 cartographic map types (Press M)"
+                      className={`glass-interactive flex items-center gap-2 rounded-2xl liquid-glass px-3.5 py-2 text-xs font-medium whitespace-nowrap transition-colors ${
+                        mapGalleryOpen
+                          ? 'border-sky-500/60 bg-sky-500/15 text-sky-950 dark:text-sky-100'
+                          : 'text-slate-800 dark:text-slate-100 hover:border-sky-500/45'
+                      }`}
+                    >
+                      <Compass className="h-3.5 w-3.5 text-sky-500 shrink-0" aria-hidden="true" />
+                      <span className="font-semibold">Maps</span>
+                      <span aria-hidden="true" className="text-slate-400 dark:text-slate-500">·</span>
+                      <span className="text-slate-600 dark:text-slate-300">
+                        {MAP_TYPE_BY_ID[activeMapType]?.shortName ?? 'Choropleth'}
+                      </span>
+                      <span
+                        aria-hidden="true"
+                        className="flex h-1.5 w-7 overflow-hidden rounded-full ring-1 ring-slate-900/10 dark:ring-white/15"
+                      >
+                        {(MAP_TYPE_BY_ID[activeMapType]?.previewPalette ?? CHOROPLETH_PALETTE.slice(0, 4)).map((hex, idx) => (
+                          <span key={`${hex}-${idx}`} className="flex-1" style={{ backgroundColor: hex }} />
+                        ))}
+                      </span>
+                    </motion.button>
                   )}
-                  <ChevronRight className="h-3.5 w-3.5 text-slate-400" aria-hidden="true" />
-                </motion.button>
+
+                  <motion.button
+                    key="studio-tucked"
+                    variants={leftPanelVariants}
+                    initial="hidden"
+                    animate="visible"
+                    exit="exit"
+                    type="button"
+                    data-testid="map-studio-toggle"
+                    onClick={onToggleStudio}
+                    aria-expanded={false}
+                    title="Open Map Studio (Data metrics, trade flows, weather & saved views)"
+                    className="glass-interactive flex items-center gap-2.5 rounded-2xl liquid-glass px-3.5 py-2 text-xs font-medium text-slate-800 dark:text-slate-100 hover:border-cyan-500/40 whitespace-nowrap"
+                  >
+                    <Layers className="h-3.5 w-3.5 text-cyan-600 dark:text-cyan-400 shrink-0" aria-hidden="true" />
+                    <span className="font-semibold">Layers</span>
+                    <span aria-hidden="true" className="text-slate-400 dark:text-slate-500">·</span>
+                    <span className="text-slate-600 dark:text-slate-300">{activeMeta.shortLabel}</span>
+                    {activeFlowsCount > 0 && (
+                      <span className="flex items-center gap-1 font-mono text-[10px] font-semibold text-amber-700 dark:text-amber-300 tabular-nums">
+                        <span className="h-1.5 w-1.5 rounded-full bg-amber-400" />
+                        +{activeFlowsCount}
+                      </span>
+                    )}
+                    <ChevronRight className="h-3.5 w-3.5 text-slate-400" aria-hidden="true" />
+                  </motion.button>
+                </div>
               ) : (
                 <motion.div
                   key="studio-expanded"

@@ -37,6 +37,51 @@ export type ChoroplethMetricKey =
   | 'lifeExpectancy'
   | 'urbanPopulation';
 
+export type MapTypeCategoryId = 'reference' | 'thematic' | 'scientific' | 'historical';
+
+export type MapTypeId =
+  // Reference & General Purpose (9)
+  | 'political'
+  | 'physical'
+  | 'topographic'
+  | 'road'
+  | 'cadastral'
+  | 'nautical'
+  | 'aeronautical'
+  | 'bathymetric'
+  | 'planar'
+  // Thematic Maps (9)
+  | 'choropleth'
+  | 'dot-density'
+  | 'proportional-symbol'
+  | 'heat-map'
+  | 'cartogram'
+  | 'flow-map'
+  | 'isoline'
+  | 'dasymetric'
+  | 'bivariate'
+  // Scientific & Environmental (6)
+  | 'climate'
+  | 'weather-synoptic'
+  | 'geological'
+  | 'soil'
+  | 'lulc'
+  | 'hazard'
+  // Historical & Conceptual (3)
+  | 'historical'
+  | 'time-zone'
+  | 'transit-schematic';
+
+export type IsolineVariable = 'temperature' | 'pressure' | 'rainfall';
+export type HistoricalEraId = 'ancient' | 'exploration' | 'modern-1900';
+
+export interface MapTypeSubOptions {
+  bivariateX: ChoroplethMetricKey;
+  bivariateY: ChoroplethMetricKey;
+  isolineVariable: IsolineVariable;
+  historicalEra: HistoricalEraId;
+}
+
 export type TimeHorizon = '24h' | '7d' | '30d' | '1y' | '5y';
 
 export type DrawerTab =
@@ -525,6 +570,7 @@ export interface DeepLinkState {
   subSector?: string;
   horizon?: TimeHorizon;
   metric?: ChoroplethMetricKey;
+  mapType?: MapTypeId;
   region?: RegionFocus;
   projection?: ProjectionMode;
   /** Display appearance. `photoreal` is the Satellite mode. */
@@ -785,6 +831,7 @@ export interface AtlasBookmarkLayers {
   visualTheme: VisualTheme;
   photorealOverlayOpacity: number;
   activeMetric: ChoroplethMetricKey;
+  activeMapType?: MapTypeId;
   particleLayers: MapParticleLayers;
   viewVisibility: ViewVisibilityConfig;
 }

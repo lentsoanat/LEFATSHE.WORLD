@@ -15,7 +15,7 @@ const TWO_PI = Math.PI * 2;
 /**
  * Duration in milliseconds for the 2D <-> 3D folding/flattening animation.
  */
-export const PROJECTION_MORPH_DURATION_MS = 960;
+export const PROJECTION_MORPH_DURATION_MS = 860;
 
 export interface MorphEndpoint2D {
   centerLonLat: [number, number];
@@ -67,14 +67,12 @@ export function smoothstep(edge0: number, edge1: number, x: number): number {
 }
 
 /**
- * Smooth S-curve (cubic ease-in-out) tuned for physical folding/flattening:
- * gentle acceleration out of flat/sphere, crisp fluid wrap through the midpoint, soft settle.
+ * C2-continuous quintic S-curve (Ken Perlin smootherstep) tuned for physical folding/flattening:
+ * zero velocity AND zero acceleration jerk at both 2D and 3D endpoints for one continuous motion.
  */
 export function easeFoldProgress(t: number): number {
   const c = clamp01(t);
-  return c < 0.5
-    ? 4 * c * c * c
-    : 1 - Math.pow(-2 * c + 2, 3) / 2;
+  return c * c * c * (c * (c * 6 - 15) + 10);
 }
 
 /**
@@ -291,9 +289,11 @@ export function computeMorphFrameParams(
   ];
 
   const clipAngleDeg = computeFoldClipAngleDeg(w);
-  const sphereShading = smoothstep(0.12, 0.9, w);
-  const atmosphereAlpha = smoothstep(0.22, 0.96, w);
-  const threeRevealAlpha = smoothstep(0.78, 0.99, w);
+  const sphereShading = smoothstep(0.08, 0.92, w);
+  const atmosphereAlpha = smoothstep(0.18, 0.95, w);
+  // Keep static 3D WebGL globe hidden until the morphing surface has converged (>91%)
+  // so there is zero double-image ghosting in either direction.
+  const threeRevealAlpha = smoothstep(0.91, 0.995, w);
 
   return {
     rawT: t,
@@ -306,6 +306,69 @@ export function computeMorphFrameParams(
     atmosphereAlpha,
     threeRevealAlpha,
   };
+}
+
+/**
+ * Evaluates a geographic vertex (lonDeg, latDeg) along the continuous 3D folding path
+ * matching the WebGL GPU morph vertex shader.
+ * At rawT = 0 -> exact 2D NaturalEarth1 screen position (z = 0).
+ * At rawT = 1 -> exact 3D Orthographic sphere position (z = depth toward viewer).
+ */
+export function evaluateContinuousSurfacePoint3D(
+  lonDeg: number,
+  latDeg: number,
+  rawT: number,
+  endpoint2d: MorphEndpoint2D,
+  endpoint3d: MorphEndpoint3D
+): [number, number, number] {
+  const w = easeFoldProgress(rawT);
+  const eff2d = computeEffective2DEndpoint(endpoint2d);
+  const lam = lonDeg * DEG_TO_RAD;
+  const phi = latDeg * DEG_TO_RAD;
+
+  // 1. Exact NaturalEarth1 2D position
+  const p2 = geoNaturalEarth1Raw(lam, phi);
+  const x2d = eff2d.translate[0] + p2[0] * eff2d.scale;
+  const y2d = eff2d.translate[1] - p2[1] * eff2d.scale;
+
+  // 2. Exact rotated 3D Orthographic sphere position matching d3-geo Euler [lambda, phi, gamma]
+  const rLam = (endpoint3d.rotation3d[0] ?? 0) * DEG_TO_RAD;
+  const rPhi = (endpoint3d.rotation3d[1] ?? 0) * DEG_TO_RAD;
+  const rGam = (endpoint3d.rotation3d[2] ?? 0) * DEG_TO_RAD;
+
+  const lamRot = lam + rLam;
+  const cosPhi = Math.cos(phi);
+  const sinPhi = Math.sin(phi);
+  const x0 = cosPhi * Math.sin(lamRot);
+  const y0 = sinPhi;
+  const z0 = cosPhi * Math.cos(lamRot);
+
+  // Rotate around X axis by -rPhi (tilts latitude rPhi toward camera)
+  const cosP = Math.cos(rPhi);
+  const sinP = Math.sin(rPhi);
+  const y1 = y0 * cosP + z0 * sinP;
+  const z1 = -y0 * sinP + z0 * cosP;
+  const x1 = x0;
+
+  // Rotate around Z axis by rGam
+  const cosG = Math.cos(rGam);
+  const sinG = Math.sin(rGam);
+  const sx = x1 * cosG - y1 * sinG;
+  const sy = x1 * sinG + y1 * cosG;
+  const sz = z1;
+
+  const r3d = Math.max(1, endpoint3d.baseRadius * Math.max(0.1, endpoint3d.zoom3d));
+  const x3d = endpoint3d.translate[0] + sx * r3d;
+  const y3d = endpoint3d.translate[1] - sy * r3d;
+  const z3d = sz * r3d;
+
+  // 3. Continuous 3D physical fold with gentle front-dome bow so front hemisphere stays cleanly in front
+  const domeLift = Math.sin(Math.PI * w) * r3d * 0.22 * sz;
+  const x = x2d + (x3d - x2d) * w;
+  const y = y2d + (y3d - y2d) * w;
+  const z = z3d * w + domeLift;
+
+  return [x, y, z];
 }
 
 /**

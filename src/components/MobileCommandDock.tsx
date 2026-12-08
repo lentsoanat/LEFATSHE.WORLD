@@ -1,6 +1,7 @@
 import {
   BarChart3,
   CloudLightning,
+  Compass,
   EyeOff,
   Factory,
   GitCompareArrows,
@@ -53,7 +54,9 @@ interface MobileCommandDockProps {
   isRefreshing: boolean;
   youtubePlayerOpen: boolean;
   radioActive?: boolean;
+  mapGalleryOpen?: boolean;
   freshnessLabel: string;
+  onToggleMapGallery?: () => void;
   onSelectSheet: (sheet: Exclude<MobileSheetId, 'none'>) => void;
   onCloseSheet: () => void;
   onSelectCountry: (country: CountryMetadata) => void;
@@ -92,7 +95,9 @@ export function MobileCommandDock({
   isRefreshing,
   youtubePlayerOpen,
   radioActive = false,
+  mapGalleryOpen = false,
   freshnessLabel,
+  onToggleMapGallery,
   onSelectSheet,
   onCloseSheet,
   onSelectCountry,
@@ -130,7 +135,23 @@ export function MobileCommandDock({
             : 'bottom-[max(0.6rem,env(safe-area-inset-bottom,0px))]'
         }`}
       >
-        <div className="mx-auto grid h-[56px] max-w-md grid-cols-4 items-center gap-1 rounded-2xl liquid-glass px-1.5 py-1">
+        <div className={`mx-auto grid h-[56px] max-w-md ${onToggleMapGallery ? 'grid-cols-5' : 'grid-cols-4'} items-center gap-1 rounded-2xl liquid-glass px-1.5 py-1`}>
+          {onToggleMapGallery && (
+            <button
+              type="button"
+              data-testid="mobile-dock-maps"
+              aria-expanded={mapGalleryOpen}
+              onClick={onToggleMapGallery}
+              className={`flex h-full min-h-[44px] flex-col items-center justify-center gap-0.5 rounded-xl px-1 transition-colors ${
+                mapGalleryOpen
+                  ? 'bg-sky-600/20 dark:bg-sky-500/25 text-sky-950 dark:text-sky-100'
+                  : 'text-slate-700 dark:text-slate-200 active:bg-slate-900/8 dark:active:bg-white/10'
+              }`}
+            >
+              <Compass className="h-[18px] w-[18px]" aria-hidden="true" />
+              <span className="text-[10.5px] font-semibold leading-none">Maps</span>
+            </button>
+          )}
           <button
             type="button"
             data-testid="mobile-dock-layers"

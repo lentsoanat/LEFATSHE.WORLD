@@ -1,4 +1,5 @@
 import { CONTINENT_BY_ID, isContinentId } from '../data/continents';
+import { isMapTypeId } from '../data/mapTypes';
 import type {
   AiReadinessBaseline,
   ChoroplethMetricKey,
@@ -401,6 +402,9 @@ export function buildDeepLinkSearchParams(state: DeepLinkState): string {
   if (state.metric && VALID_METRICS.has(state.metric) && state.metric !== 'gdp') {
     params.set('metric', state.metric);
   }
+  if (state.mapType && isMapTypeId(state.mapType) && state.mapType !== 'choropleth') {
+    params.set('mapType', state.mapType);
+  }
   if (state.region && state.region !== 'global') {
     params.set('region', state.region);
   }
@@ -494,6 +498,11 @@ export function parseDeepLinkSearchParams(search: string): DeepLinkState {
   const rawMetric = params.get('metric') as ChoroplethMetricKey | null;
   if (rawMetric && VALID_METRICS.has(rawMetric)) {
     out.metric = rawMetric;
+  }
+
+  const rawMapType = params.get('mapType')?.trim().toLowerCase();
+  if (isMapTypeId(rawMapType)) {
+    out.mapType = rawMapType;
   }
 
   const rawRegion = params.get('region');

@@ -4,6 +4,7 @@ import React, {
   useCallback,
   useEffect,
   useImperativeHandle,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -38,6 +39,8 @@ import type {
   CountryOverviewMetrics,
   FlowCorridor,
   MapParticleLayers,
+  MapTypeId,
+  MapTypeSubOptions,
   OceanTurmoilEvent,
   ProjectionMode,
   RegionFocus,
@@ -46,6 +49,13 @@ import type {
   VisualTheme,
   WeatherDisruptionEvent,
 } from '../types/atlas';
+import { DEFAULT_MAP_TYPE_SUB_OPTIONS } from '../data/mapTypes';
+import {
+  computeTertileThresholds,
+  getMetricNumericValue,
+  resolveMapTypeCountryFill,
+} from '../utils/mapTypeEngine';
+import { MapTypeOverlayLayer } from './MapTypeOverlayLayer';
 import type { WorldFeatureProperties } from '../services/dataService';
 import {
   computeRegionRank,
@@ -162,6 +172,8 @@ interface AtlasMapProps {
   focusCoords?: { lon: number; lat: number; seq: number; label?: string } | null;
   selectedCorridorId?: string | null;
   activeMetric: ChoroplethMetricKey;
+  activeMapType?: MapTypeId;
+  mapSubOptions?: MapTypeSubOptions;
   choroplethScale: ChoroplethScale;
   selectedIso3: string | null;
   compareIso3s: string[];
@@ -261,6 +273,8 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
     focusCoords = null,
     selectedCorridorId = null,
     activeMetric,
+    activeMapType = 'choropleth',
+    mapSubOptions = DEFAULT_MAP_TYPE_SUB_OPTIONS,
     choroplethScale,
     selectedIso3,
     compareIso3s,
@@ -1187,8 +1201,9 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
     safeCorridor.offsetY,
   ]);
 
-  // Smooth 2D <-> 3D folding/flattening morph transition whenever projectionMode toggles
-  useEffect(() => {
+  // Smooth 2D <-> 3D folding/flattening morph transition whenever projectionMode toggles.
+  // Committed synchronously in useLayoutEffect BEFORE paint to eliminate any 1-frame snap/flash.
+  useLayoutEffect(() => {
     const prevMode = prevProjectionModeRef.current;
     if (prevMode === projectionMode) return;
     prevProjectionModeRef.current = projectionMode;
@@ -2164,18 +2179,25 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
   }, [hoveredMetricPoint, choroplethScale]);
 
   const isMorphing = morphState !== null;
+  const isMorphPending = prevProjectionModeRef.current !== projectionMode;
+  const hideLiveSurfaces = isMorphing || isMorphPending;
   const useThreeGlobe = projectionMode === '3d' && !webglFallback;
   // Mount ThreeEarthCanvas once the first 2D->3D fold completes (or immediately if starting in 3D),
   // then keep it warm & paused in 2D so repeat folds never re-init WebGL or block the main thread.
   const shouldKeepThreeMounted =
-    !webglFallback && (threeMountedOnce || (useThreeGlobe && !isMorphing));
+    !webglFallback && (threeMountedOnce || (useThreeGlobe && !hideLiveSurfaces));
+  // Pause ThreeEarthCanvas during flattening (3D -> 2D) so 100% of GPU bandwidth drives the continuous morph
+  // and zero stale globe frames ghost behind the flattening sheet.
   const isThreeActive =
-    !webglFallback && ((useThreeGlobe && !isMorphing) || (threeMountedOnce && isMorphing));
+    !webglFallback &&
+    ((useThreeGlobe && !hideLiveSurfaces) ||
+      (threeMountedOnce && isMorphing && morphState.direction === 'folding'));
 
   const handleMorphProgress = useCallback((rawT: number, threeRevealAlpha: number) => {
     morphProgressRef.current = rawT;
     if (threeRevealWrapRef.current && threeMountedOnce) {
-      threeRevealWrapRef.current.style.opacity = String(threeRevealAlpha);
+      const alpha = morphStateRef.current?.direction === 'folding' ? threeRevealAlpha : 0;
+      threeRevealWrapRef.current.style.opacity = String(alpha);
     }
   }, [threeMountedOnce]);
 
@@ -2190,6 +2212,23 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
     setMorphState(null);
     onCameraSettledRef.current?.();
   }, [webglFallback]);
+
+  // Precompute tertile thresholds for the 3x3 Bivariate Choropleth matrix when active
+  const bivariateThresholds = useMemo(() => {
+    if (activeMapType !== 'bivariate') return undefined;
+    const xs: number[] = [];
+    const ys: number[] = [];
+    for (const ov of Object.values(overviewByIso3)) {
+      const vx = getMetricNumericValue(ov, mapSubOptions.bivariateX);
+      const vy = getMetricNumericValue(ov, mapSubOptions.bivariateY);
+      if (vx !== null) xs.push(vx);
+      if (vy !== null) ys.push(vy);
+    }
+    return {
+      x: computeTertileThresholds(xs),
+      y: computeTertileThresholds(ys),
+    };
+  }, [activeMapType, overviewByIso3, mapSubOptions.bivariateX, mapSubOptions.bivariateY]);
 
   // Decimate 50m world polygons ONCE on atlas load (~100k -> ~17k vertices) for locked 60fps 2D <-> 3D folding/flattening & magnetic assembly
   const simplifiedMorphFeatures = useMemo(() => {
@@ -2278,7 +2317,23 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
           : isLight
             ? '#DCE5F0'
             : '#182538';
-        baseFill = viewVisibility.heatmap ? metricColor : neutralLandFill;
+        const resolvedMapColor = resolveMapTypeCountryFill({
+          mapType: activeMapType,
+          iso3: country.cca3,
+          country,
+          overview: overviewByIso3[country.cca3],
+          isLight,
+          visualTheme,
+          defaultChoroplethFill: viewVisibility.heatmap ? metricColor : neutralLandFill,
+          bivariateThresholds,
+          subOptions: mapSubOptions,
+        });
+        baseFill =
+          activeMapType === 'choropleth'
+            ? viewVisibility.heatmap
+              ? metricColor
+              : neutralLandFill
+            : resolvedMapColor;
 
         if (isPhotoreal) {
           const baseBorder = viewVisibility.countryBorders ? 'rgba(255, 255, 255, 0.45)' : 'none';
@@ -2303,7 +2358,7 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
         isInteractive,
         isSubregionMatch,
         visualTheme,
-        heatmapEnabled: viewVisibility.heatmap,
+        heatmapEnabled: viewVisibility.heatmap || activeMapType !== 'choropleth',
         photorealOverlayOpacity,
         baseFill,
       });
@@ -2311,13 +2366,17 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
       const fillOpacity =
         isPhotoreal && !hasSelection && !isInteractive
           ? 0.72
-          : isPhotoreal && !hasSelection && isInteractive && !viewVisibility.heatmap
-            ? 0.6
-            : isPhotoreal && !hasSelection && isInteractive && viewVisibility.heatmap
-              ? isSubregionMatch
-                ? Math.max(0.45, photorealOverlayOpacity + 0.14)
-                : 0.12
-              : focusStyle.fillOpacity;
+          : isPhotoreal && !hasSelection && isInteractive && activeMapType !== 'choropleth'
+            ? isSubregionMatch
+              ? Math.max(0.62, photorealOverlayOpacity + 0.32)
+              : 0.14
+            : isPhotoreal && !hasSelection && isInteractive && !viewVisibility.heatmap
+              ? 0.6
+              : isPhotoreal && !hasSelection && isInteractive && viewVisibility.heatmap
+                ? isSubregionMatch
+                  ? Math.max(0.45, photorealOverlayOpacity + 0.14)
+                  : 0.12
+                : focusStyle.fillOpacity;
 
       out.push({
         feature: f as Feature<Geometry, WorldFeatureProperties>,
@@ -2347,6 +2406,9 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
     viewVisibility.countryBorders,
     overviewByIso3,
     activeMetric,
+    activeMapType,
+    mapSubOptions,
+    bivariateThresholds,
     choroplethScale,
     photorealOverlayOpacity,
   ]);
@@ -2437,7 +2499,23 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
               : isLight
                 ? '#DCE5F0'
                 : '#182538';
-            baseFill = viewVisibility.heatmap ? metricColor : neutralLandFill;
+            const resolvedMapColor = resolveMapTypeCountryFill({
+              mapType: activeMapType,
+              iso3: country.cca3,
+              country,
+              overview: overviewByIso3[country.cca3],
+              isLight,
+              visualTheme,
+              defaultChoroplethFill: viewVisibility.heatmap ? metricColor : neutralLandFill,
+              bivariateThresholds,
+              subOptions: mapSubOptions,
+            });
+            baseFill =
+              activeMapType === 'choropleth'
+                ? viewVisibility.heatmap
+                  ? metricColor
+                  : neutralLandFill
+                : resolvedMapColor;
 
             if (isPhotoreal) {
               const baseBorder = viewVisibility.countryBorders ? 'rgba(255, 255, 255, 0.42)' : 'none';
@@ -2480,13 +2558,18 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
             isInteractive,
             isSubregionMatch,
             visualTheme,
-            heatmapEnabled: viewVisibility.heatmap,
+            heatmapEnabled: viewVisibility.heatmap || activeMapType !== 'choropleth',
             photorealOverlayOpacity,
             baseFill,
           });
 
           let fill = focusStyle.fill;
-          let fillOpacity = focusStyle.fillOpacity;
+          let fillOpacity =
+            isPhotoreal && isInteractive && activeMapType !== 'choropleth' && !focusStyle.isDimmed
+              ? Math.max(0.62, photorealOverlayOpacity + 0.32)
+              : activeMapType === 'cartogram'
+                ? Math.min(focusStyle.fillOpacity, 0.24)
+                : focusStyle.fillOpacity;
           let strokeOpacity = focusStyle.strokeOpacity;
 
           if (isInteractive && country && useThreeGlobe && isSelected) {
@@ -2556,6 +2639,9 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
     viewVisibility.countryBorders,
     overviewByIso3,
     activeMetric,
+    activeMapType,
+    mapSubOptions,
+    bivariateThresholds,
     choroplethScale,
     photorealOverlayOpacity,
     updateCountryHover,
@@ -2565,9 +2651,21 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
 
   const canvasBgClass = isPhotoreal
     ? 'bg-[#030712]'
-    : isLight
-      ? 'bg-[#DBE7F4]'
-      : 'bg-[#070B14]';
+    : activeMapType === 'bathymetric'
+      ? isLight
+        ? 'bg-[#BFE3F7]'
+        : 'bg-[#031326]'
+      : activeMapType === 'historical'
+        ? isLight
+          ? 'bg-[#EAE0C8]'
+          : 'bg-[#17120C]'
+        : activeMapType === 'nautical'
+          ? isLight
+            ? 'bg-[#CFE7F5]'
+            : 'bg-[#061826]'
+          : isLight
+            ? 'bg-[#DBE7F4]'
+            : 'bg-[#070B14]';
 
   return (
     <div
@@ -2577,6 +2675,7 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
       data-projection-transition={morphState ? morphState.direction : 'idle'}
       data-region={regionFocus}
       data-metric={activeMetric}
+      data-map-type={activeMapType}
       data-subregion={subregion}
       data-visual-theme={visualTheme}
       data-webgl-fallback={webglFallback ? 'on' : 'off'}
@@ -2596,7 +2695,7 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
       />
 
       {/* Orbital starfield backdrop in Photorealism Mode whenever WebGL starfield is inactive */}
-      {isPhotoreal && !useThreeGlobe && !isMorphing && (
+      {isPhotoreal && !useThreeGlobe && !hideLiveSurfaces && (
         <svg
           aria-hidden="true"
           className="pointer-events-none absolute inset-0 z-[1] h-full w-full"
@@ -2624,10 +2723,8 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
           style={{
             opacity: assemblyActive
               ? assemblyThreeOpacityRef.current
-              : isMorphing
-                ? morphState.direction === 'flattening'
-                  ? 1
-                  : 0
+              : hideLiveSurfaces
+                ? 0
                 : useThreeGlobe
                   ? 1
                   : 0,
@@ -2663,7 +2760,7 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
       )}
 
       {/* NASA Blue Marble 2D Flat Satellite Earth (or 3D canvas fallback if WebGL unavailable) */}
-      {isPhotoreal && !useThreeGlobe && !isMorphing && !assemblyActive && (
+      {isPhotoreal && !useThreeGlobe && !hideLiveSurfaces && !assemblyActive && (
         <PhotorealEarthCanvas
           width={size.width}
           height={size.height}
@@ -2678,12 +2775,12 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
       )}
 
       {/* Living 2D Topographical Ocean Contours & 24-48h Turmoil Layer */}
-      {projectionMode === '2d' && !isMorphing && !assemblyActive && showOceanWaves && viewVisibility.oceanContours && (
+      {projectionMode === '2d' && !hideLiveSurfaces && !assemblyActive && showOceanWaves && viewVisibility.oceanContours && (
         <LivingOceanCanvas
           width={size.width}
           height={size.height}
           visualTheme={visualTheme}
-          enabled={showOceanWaves && viewVisibility.oceanContours && !isMorphing && !assemblyActive}
+          enabled={showOceanWaves && viewVisibility.oceanContours && !hideLiveSurfaces && !assemblyActive}
           pan2d={pan2d}
           zoom2d={zoom2d}
           oceanTurmoil={oceanTurmoil}
@@ -2692,7 +2789,7 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
       )}
 
       {/* Subtle topographical contour background (2D Vector Dark & Light modes only) */}
-      {!isPhotoreal && projectionMode === '2d' && !isMorphing && !assemblyActive && viewVisibility.oceanContours && (
+      {!isPhotoreal && projectionMode === '2d' && !hideLiveSurfaces && !assemblyActive && viewVisibility.oceanContours && (
         <svg
           aria-hidden="true"
           className={`pointer-events-none absolute -inset-12 w-[calc(100%+6rem)] h-[calc(100%+6rem)] topo-bg-drift ${
@@ -2736,7 +2833,7 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
         />
       )}
 
-      {/* 60fps Folding / Flattening 2D <-> 3D Morph Transition Canvas */}
+      {/* 60fps Continuous WebGL Vertex-Shader Folding / Flattening 2D <-> 3D Morph Canvas */}
       {morphState && (
         <ProjectionMorphCanvas
           key={morphState.seq}
@@ -2749,6 +2846,7 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
           styledFeatures={morphStyledFeatures}
           pins={morphPins}
           visualTheme={visualTheme}
+          activeMapType={activeMapType}
           showGraticule={viewVisibility.graticule}
           showSmallPins={viewVisibility.smallNationPins}
           useThreeUnderlay={!webglFallback && threeMountedOnce && threeReady}
@@ -2773,7 +2871,7 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
             : undefined
         }
         className={`atlas-map-svg relative z-10 block w-full h-full touch-none ${
-          isMorphing
+          hideLiveSurfaces
             ? 'invisible opacity-0 pointer-events-none'
             : assemblyActive
               ? 'pointer-events-none'
@@ -2897,6 +2995,25 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
 
           {/* Country Polygons (memoized for 60fps zoom, pan, hover & aircraft flyovers) */}
           {countryPolygonsLayer}
+
+          {/* Specialized Cartographic Vector Overlays for all 27 Map Types */}
+          {activeMapType !== 'choropleth' && (
+            <MapTypeOverlayLayer
+              activeMapType={activeMapType}
+              subOptions={mapSubOptions}
+              activeMetric={activeMetric}
+              projectionMode={projectionMode}
+              projection={projection}
+              pathGenerator={pathGen}
+              rotation3d={rotation3d}
+              zoomScale={projectionMode === '2d' ? zoom2d : zoom3d}
+              visualTheme={visualTheme}
+              countries={Object.values(countriesByIso3)}
+              overviewByIso3={overviewByIso3}
+              worldFeatures={features?.features ?? []}
+              selectedIso3={selectedIso3}
+            />
+          )}
 
           {/* Elevated 3D Country Pop-Out Relief + Luminous Pulsing Border Glow (Zero Center Dot) */}
           <g pointerEvents="none">

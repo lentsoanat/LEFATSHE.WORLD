@@ -5,12 +5,16 @@ import {
   CHOROPLETH_PALETTE,
   NO_DATA_FILL,
 } from '../data/africaConstants';
+import { DEFAULT_MAP_TYPE_SUB_OPTIONS, MAP_TYPE_BY_ID } from '../data/mapTypes';
 import type {
   ChoroplethMetricKey,
   MapParticleLayers,
+  MapTypeId,
+  MapTypeSubOptions,
   ViewVisibilityConfig,
   VisualTheme,
 } from '../types/atlas';
+import { BIVARIATE_3X3_PALETTE, BIVARIATE_3X3_PALETTE_DARK } from '../utils/mapTypeEngine';
 import {
   DATA_NA_LABEL,
   formatMetricValue,
@@ -23,6 +27,8 @@ import { MobileBottomSheet } from './MobileBottomSheet';
 
 interface MapLegendProps {
   activeMetric: ChoroplethMetricKey;
+  activeMapType?: MapTypeId;
+  mapSubOptions?: MapTypeSubOptions;
   choroplethScale: ChoroplethScale;
   visualTheme: VisualTheme;
   photorealOverlayOpacity: number;
@@ -57,6 +63,8 @@ const HAZARD_LEGEND_KEYS = ['storm', 'flood', 'wildfire', 'volcano', 'earthquake
 
 export function MapLegend({
   activeMetric,
+  activeMapType = 'choropleth',
+  mapSubOptions = DEFAULT_MAP_TYPE_SUB_OPTIONS,
   choroplethScale,
   visualTheme,
   photorealOverlayOpacity,
@@ -76,12 +84,18 @@ export function MapLegend({
 }: MapLegendProps) {
   const activeMeta =
     CHOROPLETH_METRICS.find((m) => m.key === activeMetric) ?? CHOROPLETH_METRICS[0];
+  const mapTypeDef = MAP_TYPE_BY_ID[activeMapType];
+  const isLight = visualTheme === 'light';
   const minStop = choroplethScale.stops[0];
   const midStop = choroplethScale.stops[Math.floor(choroplethScale.stops.length / 2)];
   const maxStop = choroplethScale.stops[choroplethScale.stops.length - 1];
   const hasRealRange = !(choroplethScale.min === 0 && choroplethScale.max === 1);
 
   const sourceCredit = activeMeta.sourceCredit;
+  const bivXMeta =
+    CHOROPLETH_METRICS.find((m) => m.key === mapSubOptions.bivariateX) ?? CHOROPLETH_METRICS[2];
+  const bivYMeta =
+    CHOROPLETH_METRICS.find((m) => m.key === mapSubOptions.bivariateY) ?? CHOROPLETH_METRICS[10];
 
   // Position dynamically above the desktop bottom dock and/or live ticker so zero overlap occurs
   const bottomOffsetClass =
@@ -95,74 +109,193 @@ export function MapLegend({
 
   const legendContent = (
     <div className="space-y-3">
-              {/* 1. Choropleth Heatmap Color Scale */}
-              <section aria-label="Choropleth heatmap scale">
-                <div className="flex items-baseline justify-between gap-2">
-                  <span className="text-[11px] font-semibold text-slate-900 dark:text-slate-100 truncate">
-                    {activeMeta.label}
-                  </span>
-                  <span className="font-mono text-[9.5px] uppercase tracking-wide text-slate-500 dark:text-slate-400 shrink-0">
-                    {activeMeta.scaleType === 'log' ? 'Log scale' : 'Linear'}
-                  </span>
-                </div>
-                <div className="mt-0.5 text-[10px] leading-snug text-slate-500 dark:text-slate-400">
-                  Source: {sourceCredit}
-                  {freshnessLabel ? ` · ${freshnessLabel}` : ''}
-                </div>
+              {/* 1. Active Cartographic Map Type Legend */}
+              {activeMapType !== 'choropleth' && mapTypeDef ? (
+                <section aria-label={`${mapTypeDef.name} legend`} data-testid="active-maptype-legend">
+                  <div className="flex items-baseline justify-between gap-2">
+                    <span className="text-[11.5px] font-semibold text-slate-900 dark:text-slate-100 truncate">
+                      {mapTypeDef.name}
+                    </span>
+                    <span className="font-mono text-[9.5px] uppercase tracking-wide text-sky-600 dark:text-sky-400 shrink-0">
+                      {mapTypeDef.category}
+                    </span>
+                  </div>
+                  <p className="mt-0.5 text-[10.5px] leading-snug text-slate-500 dark:text-slate-400">
+                    {mapTypeDef.tagline}
+                  </p>
 
-                {/* 5-Step Choropleth Ramp */}
-                <div
-                  className="mt-2 flex h-2.5 w-full overflow-hidden rounded-full ring-1 ring-slate-900/15 dark:ring-white/15"
-                  aria-label="5-step choropleth color gradient from low to high"
-                >
-                  {CHOROPLETH_PALETTE.map((hex) => (
-                    <span key={hex} className="flex-1" style={{ backgroundColor: hex }} />
-                  ))}
-                </div>
-
-                {/* Dynamic Formatted Scale Stops */}
-                <div className="mt-1.5 flex items-center justify-between font-mono text-[10.5px] font-medium text-slate-700 dark:text-slate-300 tabular-nums">
-                  {hasRealRange ? (
-                    <>
-                      <span>{formatMetricValue(activeMetric, minStop)}</span>
-                      <span className="text-slate-500 dark:text-slate-400">
-                        {formatMetricValue(activeMetric, midStop)}
-                      </span>
-                      <span className="text-cyan-800 dark:text-cyan-300">
-                        {formatMetricValue(activeMetric, maxStop)}
-                      </span>
-                    </>
-                  ) : (
-                    <>
-                      <span>Low</span>
-                      <span>Mid</span>
-                      <span>High</span>
-                    </>
+                  {/* Bivariate 3x3 Color Matrix */}
+                  {mapTypeDef.legendKind === 'bivariate-3x3' && (
+                    <div className="mt-2.5 flex items-center gap-3">
+                      <div className="flex flex-col items-center">
+                        <span className="mb-1 text-[9.5px] font-semibold text-slate-600 dark:text-slate-300">
+                          ↑ {bivYMeta.shortLabel}
+                        </span>
+                        <div className="grid grid-cols-3 gap-0.5 rounded-md border border-slate-900/15 dark:border-white/15 p-0.5">
+                          {[2, 1, 0].map((row) =>
+                            [0, 1, 2].map((col) => {
+                              const pal = isLight ? BIVARIATE_3X3_PALETTE : BIVARIATE_3X3_PALETTE_DARK;
+                              return (
+                                <span
+                                  key={`${row}-${col}`}
+                                  className="h-5 w-5 rounded-[3px]"
+                                  style={{ backgroundColor: pal[row][col] }}
+                                  title={`${bivXMeta.shortLabel} tier ${col + 1}, ${bivYMeta.shortLabel} tier ${row + 1}`}
+                                />
+                              );
+                            })
+                          )}
+                        </div>
+                        <span className="mt-1 text-[9.5px] font-semibold text-slate-600 dark:text-slate-300">
+                          {bivXMeta.shortLabel} →
+                        </span>
+                      </div>
+                      <div className="flex-1 space-y-1 text-[10px] text-slate-600 dark:text-slate-400">
+                        <div>Top-Right: High {bivXMeta.shortLabel} &amp; High {bivYMeta.shortLabel}</div>
+                        <div>Bottom-Left: Low on both indicators</div>
+                      </div>
+                    </div>
                   )}
-                </div>
 
-                {/* No Data & Blend Context */}
-                <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-[10.5px] text-slate-600 dark:text-slate-400">
-                  <span className="inline-flex items-center gap-1.5">
-                    <span
-                      aria-hidden="true"
-                      className="inline-block h-2.5 w-2.5 rounded-sm border border-slate-900/20 dark:border-white/20"
-                      style={{ backgroundColor: NO_DATA_FILL }}
-                    />
-                    <span>{DATA_NA_LABEL}</span>
-                  </span>
+                  {/* Gradient Scale (Topographic, Bathymetric, Heat Map, Isoline) */}
+                  {mapTypeDef.legendGradient && (
+                    <div className="mt-2.5">
+                      <div
+                        className="flex h-2.5 w-full overflow-hidden rounded-full ring-1 ring-slate-900/15 dark:ring-white/15"
+                        aria-label={`${mapTypeDef.name} color gradient`}
+                      >
+                        {mapTypeDef.legendGradient.stops.map((hex, i) => (
+                          <span key={`${hex}-${i}`} className="flex-1" style={{ backgroundColor: hex }} />
+                        ))}
+                      </div>
+                      <div className="mt-1 flex items-center justify-between font-mono text-[10px] text-slate-700 dark:text-slate-300">
+                        <span>{mapTypeDef.legendGradient.lowLabel}</span>
+                        {mapTypeDef.legendGradient.midLabel && (
+                          <span className="text-slate-500 dark:text-slate-400">
+                            {mapTypeDef.legendGradient.midLabel}
+                          </span>
+                        )}
+                        <span>{mapTypeDef.legendGradient.highLabel}</span>
+                      </div>
+                    </div>
+                  )}
 
-                  {!viewVisibility.heatmap ? (
-                    <span className="font-mono text-[10px] text-amber-700 dark:text-amber-300">
-                      Fill OFF
+                  {/* Swatch / Symbol Legend Items */}
+                  {mapTypeDef.legendItems && mapTypeDef.legendItems.length > 0 && (
+                    <div className="mt-2.5 space-y-1.5">
+                      {mapTypeDef.legendItems.map((item) => (
+                        <div key={item.label} className="flex items-center gap-2 text-[10.5px] text-slate-700 dark:text-slate-300">
+                          {item.shape === 'line' || item.shape === 'dashed' ? (
+                            <span
+                              aria-hidden="true"
+                              className="inline-block w-4 shrink-0 border-t-2"
+                              style={{
+                                borderColor: item.color,
+                                borderStyle: item.shape === 'dashed' ? 'dashed' : 'solid',
+                              }}
+                            />
+                          ) : item.shape === 'circle' || item.shape === 'dot' ? (
+                            <span
+                              aria-hidden="true"
+                              className={`inline-block shrink-0 rounded-full border border-white/50 ${
+                                item.shape === 'dot' ? 'h-2 w-2' : 'h-3 w-3'
+                              }`}
+                              style={{ backgroundColor: item.color }}
+                            />
+                          ) : item.shape === 'triangle' ? (
+                            <span
+                              aria-hidden="true"
+                              className="inline-block h-0 w-0 shrink-0 border-x-[5px] border-b-[9px] border-x-transparent"
+                              style={{ borderBottomColor: item.color }}
+                            />
+                          ) : (
+                            <span
+                              aria-hidden="true"
+                              className="inline-block h-2.5 w-3.5 shrink-0 rounded-[3px] border border-slate-900/15 dark:border-white/20"
+                              style={{ backgroundColor: item.color }}
+                            />
+                          )}
+                          <span className="leading-tight">{item.label}</span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+
+                  {mapTypeDef.supportsMetricPicker && (
+                    <div className="mt-2 font-mono text-[10px] text-cyan-700 dark:text-cyan-300">
+                      Metric: {activeMeta.label}
+                    </div>
+                  )}
+                </section>
+              ) : (
+                <section aria-label="Choropleth heatmap scale">
+                  <div className="flex items-baseline justify-between gap-2">
+                    <span className="text-[11px] font-semibold text-slate-900 dark:text-slate-100 truncate">
+                      {activeMeta.label}
                     </span>
-                  ) : visualTheme === 'photoreal' ? (
-                    <span className="font-mono text-[10px] text-sky-700 dark:text-sky-300 tabular-nums">
-                      Satellite blend {Math.round(photorealOverlayOpacity * 100)}%
+                    <span className="font-mono text-[9.5px] uppercase tracking-wide text-slate-500 dark:text-slate-400 shrink-0">
+                      {activeMeta.scaleType === 'log' ? 'Log scale' : 'Linear'}
                     </span>
-                  ) : null}
-                </div>
-              </section>
+                  </div>
+                  <div className="mt-0.5 text-[10px] leading-snug text-slate-500 dark:text-slate-400">
+                    Source: {sourceCredit}
+                    {freshnessLabel ? ` · ${freshnessLabel}` : ''}
+                  </div>
+
+                  {/* 5-Step Choropleth Ramp */}
+                  <div
+                    className="mt-2 flex h-2.5 w-full overflow-hidden rounded-full ring-1 ring-slate-900/15 dark:ring-white/15"
+                    aria-label="5-step choropleth color gradient from low to high"
+                  >
+                    {CHOROPLETH_PALETTE.map((hex) => (
+                      <span key={hex} className="flex-1" style={{ backgroundColor: hex }} />
+                    ))}
+                  </div>
+
+                  {/* Dynamic Formatted Scale Stops */}
+                  <div className="mt-1.5 flex items-center justify-between font-mono text-[10.5px] font-medium text-slate-700 dark:text-slate-300 tabular-nums">
+                    {hasRealRange ? (
+                      <>
+                        <span>{formatMetricValue(activeMetric, minStop)}</span>
+                        <span className="text-slate-500 dark:text-slate-400">
+                          {formatMetricValue(activeMetric, midStop)}
+                        </span>
+                        <span className="text-cyan-800 dark:text-cyan-300">
+                          {formatMetricValue(activeMetric, maxStop)}
+                        </span>
+                      </>
+                    ) : (
+                      <>
+                        <span>Low</span>
+                        <span>Mid</span>
+                        <span>High</span>
+                      </>
+                    )}
+                  </div>
+
+                  {/* No Data & Blend Context */}
+                  <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-[10.5px] text-slate-600 dark:text-slate-400">
+                    <span className="inline-flex items-center gap-1.5">
+                      <span
+                        aria-hidden="true"
+                        className="inline-block h-2.5 w-2.5 rounded-sm border border-slate-900/20 dark:border-white/20"
+                        style={{ backgroundColor: NO_DATA_FILL }}
+                      />
+                      <span>{DATA_NA_LABEL}</span>
+                    </span>
+
+                    {!viewVisibility.heatmap ? (
+                      <span className="font-mono text-[10px] text-amber-700 dark:text-amber-300">
+                        Fill OFF
+                      </span>
+                    ) : visualTheme === 'photoreal' ? (
+                      <span className="font-mono text-[10px] text-sky-700 dark:text-sky-300 tabular-nums">
+                        Satellite blend {Math.round(photorealOverlayOpacity * 100)}%
+                      </span>
+                    ) : null}
+                  </div>
+                </section>
+              )}
 
               {/* 2. Country & Territory Map Symbols */}
               <section
@@ -425,12 +558,19 @@ export function MapLegend({
               aria-hidden="true"
               className="flex h-2 w-14 overflow-hidden rounded-full ring-1 ring-slate-900/12 dark:ring-white/15"
             >
-              {CHOROPLETH_PALETTE.map((hex) => (
-                <span key={hex} className="flex-1" style={{ backgroundColor: hex }} />
+              {(activeMapType !== 'choropleth' && mapTypeDef
+                ? mapTypeDef.previewPalette
+                : CHOROPLETH_PALETTE
+              ).map((hex, i) => (
+                <span key={`${hex}-${i}`} className="flex-1" style={{ backgroundColor: hex }} />
               ))}
             </span>
             <span className="max-w-[9rem] truncate font-mono text-[10.5px] text-slate-600 dark:text-slate-300">
-              {freshnessLabel ? freshnessLabel.split(' · ')[0] : activeMeta.shortLabel}
+              {activeMapType !== 'choropleth' && mapTypeDef
+                ? mapTypeDef.shortName
+                : freshnessLabel
+                  ? freshnessLabel.split(' · ')[0]
+                  : activeMeta.shortLabel}
             </span>
             <ChevronUp className="h-3.5 w-3.5 text-slate-400" aria-hidden="true" />
           </motion.button>
