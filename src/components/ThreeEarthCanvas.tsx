@@ -51,6 +51,7 @@ interface ThreeEarthCanvasProps {
   worldFeatures: FeatureCollection<Geometry, WorldFeatureProperties> | null;
   active?: boolean;
   revealOpacity?: number;
+  centerOffset?: { x: number; y: number };
   captureRef?: MutableRefObject<(() => HTMLCanvasElement | null) | null>;
   onReady?: () => void;
   onWebglFallback?: () => void;
@@ -265,6 +266,7 @@ export function ThreeEarthCanvas({
   worldFeatures,
   active = true,
   revealOpacity = 1,
+  centerOffset = { x: 0, y: 0 },
   captureRef,
   onReady,
   onWebglFallback,
@@ -293,6 +295,7 @@ export function ThreeEarthCanvas({
     oceanTurmoil,
     worldFeatures,
     active,
+    centerOffset,
   });
   stateRef.current = {
     width,
@@ -312,6 +315,7 @@ export function ThreeEarthCanvas({
     oceanTurmoil,
     worldFeatures,
     active,
+    centerOffset,
   };
 
   const requestRenderRef = useRef<(() => void) | null>(null);
@@ -1426,6 +1430,11 @@ export function ThreeEarthCanvas({
       const s = stateRef.current;
       const radius = Math.min(s.width, s.height) * 0.4 * s.zoom3d;
       globeRoot.scale.setScalar(Math.max(1, radius));
+      globeRoot.position.set(
+        s.centerOffset?.x ?? 0,
+        -(s.centerOffset?.y ?? 0),
+        0
+      );
 
       const euler = d3RotationToGlobeEuler(s.rotation3d);
       globeBody.rotation.set(euler.x, euler.y, euler.z);
@@ -1695,6 +1704,8 @@ export function ThreeEarthCanvas({
     active,
     rotation3d,
     zoom3d,
+    centerOffset.x,
+    centerOffset.y,
     selectedCoords,
     selectedFeature,
     selectedFillColor,

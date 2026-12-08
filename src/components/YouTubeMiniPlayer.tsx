@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
 import type {
+  YouTubeContentPerspective,
   YouTubeNewsChannel,
   YouTubeNewsContext,
   YouTubeNewsPayload,
@@ -22,11 +23,13 @@ import type {
 import { fetchYouTubeAreaNews } from '../services/dataService';
 import { PanelErrorBoundary } from './PanelErrorBoundary';
 import {
+  YOUTUBE_PERSPECTIVE_OPTIONS,
   buildYouTubeChannelUrl,
   buildYouTubeEmbedUrl,
   buildYouTubeWatchUrl,
   clampMiniPlayerPosition,
   computeInitialMiniPlayerPosition,
+  formatPerspectiveLabel,
   type MiniPlayerPosition,
 } from '../utils/youtubeNews';
 import { modalBackdropVariants, modalZoomVariants } from '../utils/motionPresets';
@@ -41,19 +44,46 @@ interface YouTubeMiniPlayerProps {
   onClose: () => void;
 }
 
-const FLOATING_WIDTH = 396;
+const FLOATING_WIDTH = 408;
 const FLOATING_HEIGHT_COLLAPSED = 326;
-const FLOATING_HEIGHT_EXPANDED = 528;
+const FLOATING_HEIGHT_EXPANDED = 512;
 const MINIMIZED_WIDTH = 316;
 const MINIMIZED_HEIGHT = 56;
 
 const KIND_LABELS: Record<YouTubeNewsContext['kind'], string> = {
-  country: 'Country News',
+  country: 'Explore TV',
   corridor: 'Trade Corridor',
   disruption: 'Weather & Hazard Watch',
   turmoil: 'Ocean Watch',
-  region: 'Regional News',
+  region: 'Regional TV',
 };
+
+function getDefaultPerspectiveForContext(
+  ctx: YouTubeNewsContext | null
+): YouTubeContentPerspective {
+  if (!ctx) return 'all';
+  if (ctx.perspective) return ctx.perspective;
+  return ctx.kind === 'country' || ctx.kind === 'region' ? 'all' : 'news';
+}
+
+function getPerspectiveTextAccent(perspective?: YouTubeContentPerspective): string {
+  switch (perspective) {
+    case 'tourism':
+      return 'text-teal-700 dark:text-teal-300';
+    case 'leisure':
+      return 'text-fuchsia-700 dark:text-fuchsia-300';
+    case 'social':
+      return 'text-orange-700 dark:text-orange-300';
+    case 'economy':
+      return 'text-emerald-700 dark:text-emerald-300';
+    case 'sports':
+      return 'text-lime-700 dark:text-lime-300';
+    case 'news':
+      return 'text-cyan-700 dark:text-cyan-300';
+    default:
+      return 'text-slate-600 dark:text-slate-400';
+  }
+}
 
 function VideoThumb({
   video,
@@ -117,7 +147,9 @@ export function YouTubeMiniPlayer({
   const [channelFeedLoading, setChannelFeedLoading] = useState(false);
   const [channelSpecificVideos, setChannelSpecificVideos] = useState<YouTubeVideoItem[] | null>(null);
   const [queueOpen, setQueueOpen] = useState(true);
-  const [topicMode, setTopicMode] = useState<'breaking' | 'economy'>('breaking');
+  const [perspective, setPerspective] = useState<YouTubeContentPerspective>(() =>
+    getDefaultPerspectiveForContext(context)
+  );
 
   // Draggable viewport position
   const hasUserDraggedRef = useRef(false);
@@ -201,16 +233,19 @@ export function YouTubeMiniPlayer({
     return () => window.removeEventListener('keydown', onKey, true);
   }, [open, mode, onChangeMode]);
 
+  const supportsMultiPerspective =
+    context?.kind === 'country' || context?.kind === 'region';
+
   const effectiveContext = useMemo<YouTubeNewsContext | null>(() => {
     if (!context) return null;
-    if (topicMode === 'economy' && context.kind === 'country') {
+    if (supportsMultiPerspective) {
       return {
         ...context,
-        queryOverride: `${context.areaName} economy business infrastructure news`,
+        perspective,
       };
     }
     return context;
-  }, [context, topicMode]);
+  }, [context, perspective, supportsMultiPerspective]);
 
   const loadAreaVideos = useCallback(
     async (ctx: YouTubeNewsContext, forceRefresh = false, signal?: AbortSignal) => {
@@ -227,7 +262,7 @@ export function YouTubeMiniPlayer({
         setAutoplayNext(false);
       } catch (err) {
         if (signal?.aborted) return;
-        setError(err instanceof Error ? err.message : 'Unable to fetch YouTube news for this area.');
+        setError(err instanceof Error ? err.message : 'Unable to fetch videos for this area.');
       } finally {
         if (!signal?.aborted) {
           setLoading(false);
@@ -237,11 +272,11 @@ export function YouTubeMiniPlayer({
     []
   );
 
-  // Reset topic mode when user selects a brand-new country or point of interest
+  // Reset perspective when user selects a brand-new country or point of interest
   useEffect(() => {
-    setTopicMode('breaking');
+    setPerspective(getDefaultPerspectiveForContext(context));
     setActiveTab('latest');
-  }, [context?.id]);
+  }, [context?.id, context?.perspective]);
 
   // Automatically pick up latest YouTube news whenever the selected country or POI changes
   useEffect(() => {
@@ -354,69 +389,79 @@ export function YouTubeMiniPlayer({
   // Shared Playlist & Regional News Channels Panel (used in both Floating Tray & Fullscreen Sidebar)
   const renderPlaylistContent = (isTheater: boolean) => (
     <div className={`flex flex-col ${isTheater ? 'h-full min-h-0' : ''}`}>
-      {/* Segmented Tabs: Latest News vs Local & Regional News Channels */}
-      <div className="shrink-0 flex items-center justify-between gap-2 border-b border-slate-900/10 dark:border-white/10 px-3 py-2">
-        <div
-          role="tablist"
-          aria-label="YouTube news feed tabs"
-          className="flex items-center rounded-lg bg-slate-900/[0.06] dark:bg-white/[0.06] p-0.5"
-        >
-          <button
-            type="button"
-            role="tab"
-            aria-selected={activeTab === 'latest'}
-            data-testid="yt-tab-latest"
-            onClick={() => setActiveTab('latest')}
-            className={`rounded-md px-2 py-1 text-[11px] font-medium transition-colors whitespace-nowrap ${
-              activeTab === 'latest'
-                ? 'bg-cyan-600 text-white shadow-sm'
-                : 'text-slate-700 dark:text-slate-300 hover:text-slate-950 dark:hover:text-white'
-            }`}
+      {/* Segmented Tabs: Videos vs Channels & Creators */}
+      <div className="shrink-0 border-b border-slate-900/10 dark:border-white/10 px-3 py-2 space-y-1.5">
+        <div className="flex items-center justify-between gap-2">
+          <div
+            role="tablist"
+            aria-label="Country TV feed tabs"
+            className="flex items-center rounded-lg bg-slate-900/[0.06] dark:bg-white/[0.06] p-0.5"
           >
-            {isTheater ? 'Latest Videos' : 'Videos'} ({displayedLatestVideos.length})
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={activeTab === 'channels'}
-            data-testid="yt-tab-channels"
-            onClick={() => setActiveTab('channels')}
-            className={`rounded-md px-2 py-1 text-[11px] font-medium transition-colors whitespace-nowrap ${
-              activeTab === 'channels'
-                ? 'bg-cyan-600 text-white shadow-sm'
-                : 'text-slate-700 dark:text-slate-300 hover:text-slate-950 dark:hover:text-white'
-            }`}
-          >
-            {isTheater ? 'News Channels' : 'Channels'} ({channels.length})
-          </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === 'latest'}
+              data-testid="yt-tab-latest"
+              onClick={() => setActiveTab('latest')}
+              className={`rounded-md px-2 py-1 text-[11px] font-medium transition-colors whitespace-nowrap shrink-0 ${
+                activeTab === 'latest'
+                  ? 'bg-cyan-600 text-white shadow-sm'
+                  : 'text-slate-700 dark:text-slate-300 hover:text-slate-950 dark:hover:text-white'
+              }`}
+            >
+              {isTheater ? 'Explore Videos' : 'Videos'} ({displayedLatestVideos.length})
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === 'channels'}
+              data-testid="yt-tab-channels"
+              onClick={() => setActiveTab('channels')}
+              className={`rounded-md px-2 py-1 text-[11px] font-medium transition-colors whitespace-nowrap shrink-0 ${
+                activeTab === 'channels'
+                  ? 'bg-cyan-600 text-white shadow-sm'
+                  : 'text-slate-700 dark:text-slate-300 hover:text-slate-950 dark:hover:text-white'
+              }`}
+            >
+              {isTheater ? 'Channels & Creators' : 'Channels'} ({channels.length})
+            </button>
+          </div>
+
+          {supportsMultiPerspective && activeTab === 'latest' && (
+            <span className="text-[10.5px] font-medium text-slate-500 dark:text-slate-400 truncate">
+              {formatPerspectiveLabel(perspective)}
+            </span>
+          )}
         </div>
 
-        {context.kind === 'country' && activeTab === 'latest' && (
-          <div className="flex items-center gap-1">
-            <button
-              type="button"
-              aria-pressed={topicMode === 'breaking'}
-              onClick={() => setTopicMode('breaking')}
-              className={`rounded-md px-2 py-0.5 text-[10.5px] font-medium transition-colors whitespace-nowrap ${
-                topicMode === 'breaking'
-                  ? 'bg-slate-900/12 dark:bg-white/14 text-slate-950 dark:text-white'
-                  : 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
-              }`}
-            >
-              Headlines
-            </button>
-            <button
-              type="button"
-              aria-pressed={topicMode === 'economy'}
-              onClick={() => setTopicMode('economy')}
-              className={`rounded-md px-2 py-0.5 text-[10.5px] font-medium transition-colors whitespace-nowrap ${
-                topicMode === 'economy'
-                  ? 'bg-slate-900/12 dark:bg-white/14 text-slate-950 dark:text-white'
-                  : 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
-              }`}
-            >
-              Economy
-            </button>
+        {/* Multi-perspective filter bar: Tourism, Culture & Leisure, Social, News, Economy, Sports */}
+        {supportsMultiPerspective && activeTab === 'latest' && (
+          <div
+            role="group"
+            aria-label="Country video perspectives"
+            data-testid="yt-perspective-bar"
+            className="flex items-center gap-1 overflow-x-auto pb-0.5 atlas-scroll"
+          >
+            {YOUTUBE_PERSPECTIVE_OPTIONS.map((opt) => {
+              const selected = perspective === opt.id;
+              return (
+                <button
+                  key={opt.id}
+                  type="button"
+                  aria-pressed={selected}
+                  data-testid={`yt-perspective-${opt.id}`}
+                  title={opt.label}
+                  onClick={() => setPerspective(opt.id)}
+                  className={`rounded-md px-2 py-1 text-[10.5px] font-medium transition-colors whitespace-nowrap shrink-0 ${
+                    selected
+                      ? 'bg-slate-900/14 dark:bg-white/16 text-slate-950 dark:text-white'
+                      : 'text-slate-600 dark:text-slate-400 hover:bg-slate-900/[0.06] dark:hover:bg-white/[0.08] hover:text-slate-950 dark:hover:text-white'
+                  }`}
+                >
+                  {opt.shortLabel}
+                </button>
+              );
+            })}
           </div>
         )}
       </div>
@@ -424,7 +469,7 @@ export function YouTubeMiniPlayer({
       {/* Scrollable Video / Broadcaster List */}
       <div
         className={`flex-1 overflow-y-auto px-2.5 py-2 space-y-1.5 atlas-scroll ${
-          isTheater ? 'min-h-0' : 'max-h-[196px]'
+          isTheater ? 'min-h-0' : 'max-h-[164px]'
         }`}
       >
         {loading && !payload ? (
@@ -445,11 +490,17 @@ export function YouTubeMiniPlayer({
         ) : activeTab === 'latest' ? (
           displayedLatestVideos.length === 0 ? (
             <div className="rounded-xl border border-slate-900/10 dark:border-white/10 p-4 text-center text-xs text-slate-600 dark:text-slate-400">
-              {error ? error : `No recent YouTube news videos found for ${context.areaName}.`}
+              {error
+                ? error
+                : `No recent ${formatPerspectiveLabel(perspective).toLowerCase()} videos found for ${context.areaName}.`}
             </div>
           ) : (
             displayedLatestVideos.map((vid) => {
               const isActive = activeVideo?.videoId === vid.videoId;
+              const showInlinePerspective =
+                supportsMultiPerspective &&
+                perspective === 'all' &&
+                Boolean(vid.perspective);
               return (
                 <button
                   key={vid.videoId}
@@ -471,6 +522,18 @@ export function YouTubeMiniPlayer({
                       {vid.title}
                     </div>
                     <div className="mt-1 flex items-center gap-1.5 truncate text-[10.5px] text-slate-600 dark:text-slate-400">
+                      {showInlinePerspective && (
+                        <>
+                          <span
+                            className={`shrink-0 font-semibold ${getPerspectiveTextAccent(
+                              vid.perspective
+                            )}`}
+                          >
+                            {formatPerspectiveLabel(vid.perspective)}
+                          </span>
+                          <span aria-hidden="true">·</span>
+                        </>
+                      )}
                       <span className="truncate font-medium">{vid.channelName}</span>
                       <span aria-hidden="true">·</span>
                       <span className="shrink-0 font-mono tabular-nums">{vid.publishedText}</span>
@@ -615,12 +678,14 @@ export function YouTubeMiniPlayer({
                 </span>
                 <div className="min-w-0">
                   <h2 className="truncate font-display text-sm sm:text-base font-bold text-slate-950 dark:text-white">
-                    {context.areaName} — Live News &amp; YouTube Coverage
+                    {context.areaName} — Explore TV
                   </h2>
                   <p className="truncate text-[11px] text-slate-600 dark:text-slate-400">
                     {kindLabel}
+                    {supportsMultiPerspective
+                      ? ` · ${formatPerspectiveLabel(perspective)}`
+                      : ''}
                     {context.subtitle ? ` · ${context.subtitle}` : ''}
-                    {payload?.query ? ` · Query: ${payload.query}` : ''}
                   </p>
                 </div>
               </div>
@@ -702,6 +767,14 @@ export function YouTubeMiniPlayer({
                         {activeVideo.title}
                       </h3>
                       <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-slate-300">
+                        {activeVideo.perspective && (
+                          <>
+                            <span className="font-semibold text-teal-300">
+                              {formatPerspectiveLabel(activeVideo.perspective)}
+                            </span>
+                            <span aria-hidden="true">·</span>
+                          </>
+                        )}
                         <span className="font-medium text-cyan-300">{activeVideo.channelName}</span>
                         <span aria-hidden="true">·</span>
                         <span className="font-mono tabular-nums">{activeVideo.publishedText}</span>
@@ -787,8 +860,8 @@ export function YouTubeMiniPlayer({
                 {mode === 'minimized' && (
                   <div className="truncate text-[10.5px] text-slate-600 dark:text-slate-400">
                     {loading
-                      ? 'Finding latest YouTube news…'
-                      : activeVideo?.title || 'Click expand to watch live area news'}
+                      ? 'Loading tourism, culture, social & news videos…'
+                      : activeVideo?.title || 'Click expand to explore country videos & TV'}
                   </div>
                 )}
               </div>
@@ -876,7 +949,7 @@ export function YouTubeMiniPlayer({
                     <Tv className="h-7 w-7 text-cyan-400/70" aria-hidden="true" />
                     <span className="text-xs font-medium">
                       {loading
-                        ? `Tuning latest YouTube news for ${context.areaName}…`
+                        ? `Exploring tourism, culture, social & news for ${context.areaName}…`
                         : error || `No video loaded yet for ${context.areaName}`}
                     </span>
                     {error && (
@@ -899,11 +972,23 @@ export function YouTubeMiniPlayer({
               <div className="flex items-start justify-between gap-2 border-b border-slate-900/10 dark:border-white/10 px-3 py-2">
                 <div className="min-w-0 flex-1">
                   <div className="truncate text-xs font-semibold text-slate-950 dark:text-white">
-                    {activeVideo?.title || `Latest ${context.areaName} News`}
+                    {activeVideo?.title || `Explore ${context.areaName} TV`}
                   </div>
                   <div className="mt-0.5 flex items-center gap-1.5 truncate text-[10.5px] text-slate-600 dark:text-slate-400">
+                    {activeVideo?.perspective && (
+                      <>
+                        <span
+                          className={`shrink-0 font-semibold ${getPerspectiveTextAccent(
+                            activeVideo.perspective
+                          )}`}
+                        >
+                          {formatPerspectiveLabel(activeVideo.perspective)}
+                        </span>
+                        <span aria-hidden="true">·</span>
+                      </>
+                    )}
                     <span className="truncate font-medium">
-                      {activeVideo?.channelName || 'YouTube News'}
+                      {activeVideo?.channelName || 'Explore TV'}
                     </span>
                     {activeVideo?.publishedText && (
                       <>

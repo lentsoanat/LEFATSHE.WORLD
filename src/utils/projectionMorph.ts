@@ -1,4 +1,5 @@
 import {
+  geoArea,
   geoNaturalEarth1Raw,
   geoOrthographicRaw,
   geoProjection,
@@ -9,11 +10,12 @@ import type { Feature, Geometry, Position } from 'geojson';
 
 const DEG_TO_RAD = Math.PI / 180;
 const RAD_TO_DEG = 180 / Math.PI;
+const TWO_PI = Math.PI * 2;
 
 /**
  * Duration in milliseconds for the 2D <-> 3D folding/flattening animation.
  */
-export const PROJECTION_MORPH_DURATION_MS = 950;
+export const PROJECTION_MORPH_DURATION_MS = 960;
 
 export interface MorphEndpoint2D {
   centerLonLat: [number, number];
@@ -65,7 +67,7 @@ export function smoothstep(edge0: number, edge1: number, x: number): number {
 }
 
 /**
- * Smooth S-curve (quartic-cubic hybrid ease-in-out) tuned for physical folding/flattening:
+ * Smooth S-curve (cubic ease-in-out) tuned for physical folding/flattening:
  * gentle acceleration out of flat/sphere, crisp fluid wrap through the midpoint, soft settle.
  */
 export function easeFoldProgress(t: number): number {
@@ -88,9 +90,7 @@ export function shortestAngleDeltaDeg(fromDeg: number, toDeg: number): number {
  * (1 - w) * NaturalEarth1 + w * Orthographic raw projection.
  *
  * Ensures back-facing polygons tuck cleanly behind the curling limb as the map
- * folds into a sphere (never folding back over the front face) and equals 90° at w = 1.
- * Returns null while the analytical limb exceeds ~177.5° (w <= ~0.466) so d3-geo
- * skips redundant full-sphere polygon clipping during the initial curl.
+ * folds into a sphere (never folding back over the front face) and equals 90 deg at w = 1.
  */
 export function computeFoldClipAngleDeg(morphWeight: number): number | null {
   const w = clamp01(morphWeight);
@@ -105,6 +105,22 @@ export function computeFoldClipAngleDeg(morphWeight: number): number | null {
   }
   const exactDeg = Math.acos(Math.max(-0.999, Math.min(0, cosLimb))) * RAD_TO_DEG;
   return Math.max(90, Math.min(177.5, exactDeg));
+}
+
+function ringAngularSpan(ring: Position[]): number {
+  let minLon = Infinity;
+  let maxLon = -Infinity;
+  let minLat = Infinity;
+  let maxLat = -Infinity;
+  for (let i = 0; i < ring.length; i++) {
+    const lon = ring[i][0];
+    const lat = ring[i][1];
+    if (lon < minLon) minLon = lon;
+    if (lon > maxLon) maxLon = lon;
+    if (lat < minLat) minLat = lat;
+    if (lat > maxLat) maxLat = lat;
+  }
+  return Math.max(maxLon - minLon, maxLat - minLat);
 }
 
 function simplifyLinearRing(ring: Position[], minDegStep: number): Position[] {
@@ -127,31 +143,42 @@ function simplifyLinearRing(ring: Position[], minDegStep: number): Position[] {
     }
   }
 
-  // Ensure closed ring matching start point
   const first = ring[0];
   const lastOut = out[out.length - 1];
   if (lastOut[0] !== first[0] || lastOut[1] !== first[1]) {
     out.push(first);
   }
 
-  // Keep valid polygon topology (at least 4 vertices including closing vertex)
   if (out.length < 4) {
-    const stride = Math.max(1, Math.floor((n - 1) / 4));
-    const fallback: Position[] = [ring[0]];
-    for (let i = stride; i < n - 1 && fallback.length < 4; i += stride) {
-      fallback.push(ring[i]);
-    }
-    fallback.push(ring[0]);
-    return fallback.length >= 4 ? fallback : ring;
+    return ring;
+  }
+
+  // Spherical winding & area guard:
+  // If decimation inverted ring orientation (exterior <-> hole flip, which makes d3-geo
+  // fill the entire Earth sphere!), or distorted area drastically, keep the original ring.
+  const origArea = geoArea({ type: 'Polygon', coordinates: [ring] });
+  const newArea = geoArea({ type: 'Polygon', coordinates: [out] });
+  if (!Number.isFinite(origArea) || !Number.isFinite(newArea)) {
+    return ring;
+  }
+  const origIsExterior = origArea < TWO_PI;
+  const newIsExterior = newArea < TWO_PI;
+  if (origIsExterior !== newIsExterior) {
+    return ring;
+  }
+  const effOrig = origIsExterior ? origArea : Math.max(0, 4 * Math.PI - origArea);
+  const effNew = newIsExterior ? newArea : Math.max(0, 4 * Math.PI - newArea);
+  if (Math.abs(effNew - effOrig) > Math.max(0.05, effOrig * 0.55)) {
+    return ring;
   }
 
   return out;
 }
 
 /**
- * Lightweight, topology-safe GeoJSON ring decimation tailored for the 950ms 2D <-> 3D morph.
- * Reduces 50m world polygons (~100k vertices) to ~6k crisp vertices once on atlas load,
- * cutting per-frame projection + Canvas2D rasterization time by ~12x with zero visible pop.
+ * Lightweight, winding-safe GeoJSON ring decimation tailored for the 2D <-> 3D morph.
+ * Verifies spherical area on every decimated ring so zero polygons can ever invert
+ * and flood the canvas, while reducing 50m world polygons (~100k vertices) for locked 60fps.
  */
 export function simplifyFeatureForMorph<P>(
   feature: Feature<Geometry, P>,
@@ -162,26 +189,40 @@ export function simplifyFeatureForMorph<P>(
 
   if (geom.type === 'Polygon') {
     const coords = geom.coordinates.map((ring) => simplifyLinearRing(ring, minDegStep));
-    return {
+    const candidate: Feature<Geometry, P> = {
       ...feature,
       geometry: {
         ...geom,
         coordinates: coords,
       },
     };
+    return geoArea(candidate.geometry) < TWO_PI ? candidate : feature;
   }
 
   if (geom.type === 'MultiPolygon') {
-    const coords = geom.coordinates.map((poly) =>
+    // Inside large multi-island countries, drop sub-0.45 deg micro-islets during the 960ms morph
+    // while keeping every standalone small island nation completely intact.
+    const spans = geom.coordinates.map((poly) =>
+      poly[0] ? ringAngularSpan(poly[0]) : 0
+    );
+    const hasMajorBody = spans.some((s) => s >= 1.2);
+    const keptPolys =
+      hasMajorBody && geom.coordinates.length > 3
+        ? geom.coordinates.filter((_, idx) => spans[idx] >= 0.45)
+        : geom.coordinates;
+    const sourcePolys = keptPolys.length > 0 ? keptPolys : geom.coordinates;
+
+    const coords = sourcePolys.map((poly) =>
       poly.map((ring) => simplifyLinearRing(ring, minDegStep))
     );
-    return {
+    const candidate: Feature<Geometry, P> = {
       ...feature,
       geometry: {
         ...geom,
         coordinates: coords,
       },
     };
+    return geoArea(candidate.geometry) < TWO_PI ? candidate : feature;
   }
 
   return feature;
@@ -252,7 +293,7 @@ export function computeMorphFrameParams(
   const clipAngleDeg = computeFoldClipAngleDeg(w);
   const sphereShading = smoothstep(0.12, 0.9, w);
   const atmosphereAlpha = smoothstep(0.22, 0.96, w);
-  const threeRevealAlpha = smoothstep(0.74, 0.99, w);
+  const threeRevealAlpha = smoothstep(0.78, 0.99, w);
 
   return {
     rawT: t,
@@ -288,6 +329,83 @@ export function createBlendedRawProjection(morphWeight: number): GeoRawProjectio
 }
 
 /**
+ * Builds the exact smooth, convex, monotonic screen-space outer silhouette of the
+ * folding/flattening planet from the Natural Earth 1 oval (w = 0) to the circular
+ * Orthographic ball (w = 1).
+ *
+ * Unlike `geoPath(proj)({ type: 'Sphere' })`, this analytical boundary never suffers
+ * from antipode clip-ring pinching at intermediate clip angles.
+ */
+export function buildMorphSilhouettePoints(
+  params: MorphFrameParams,
+  sideSegments = 36,
+  capSegments = 16
+): Array<[number, number]> {
+  const w = clamp01(params.morphWeight);
+  const raw = createBlendedRawProjection(w);
+  const limbRad =
+    params.clipAngleDeg !== null
+      ? Math.min(Math.PI, Math.max(Math.PI * 0.5, params.clipAngleDeg * DEG_TO_RAD))
+      : Math.PI;
+
+  const [tx, ty] = params.translate;
+  const s = params.scale;
+  const pts: Array<[number, number]> = [];
+
+  const pushRaw = (lam: number, phi: number) => {
+    const p = raw(lam, phi);
+    if (!p || !Number.isFinite(p[0]) || !Number.isFinite(p[1])) return;
+    pts.push([tx + p[0] * s, ty - p[1] * s]);
+  };
+
+  // 1. Right curling limb: phi from -pi/2 -> +pi/2 at lambda = +limbRad
+  for (let i = 0; i <= sideSegments; i++) {
+    const phi = -Math.PI * 0.5 + (i / sideSegments) * Math.PI;
+    pushRaw(limbRad, phi);
+  }
+
+  // 2. North polar cap: lambda from +limbRad -> -limbRad at phi = +pi/2
+  // Smoothly collapses to a single point as w -> 1
+  if (w < 0.995) {
+    for (let i = 1; i < capSegments; i++) {
+      const lam = limbRad - (i / capSegments) * (limbRad * 2);
+      pushRaw(lam, Math.PI * 0.5);
+    }
+  }
+
+  // 3. Left curling limb: phi from +pi/2 -> -pi/2 at lambda = -limbRad
+  for (let i = 0; i <= sideSegments; i++) {
+    const phi = Math.PI * 0.5 - (i / sideSegments) * Math.PI;
+    pushRaw(-limbRad, phi);
+  }
+
+  // 4. South polar cap: lambda from -limbRad -> +limbRad at phi = -pi/2
+  if (w < 0.995) {
+    for (let i = 1; i < capSegments; i++) {
+      const lam = -limbRad + (i / capSegments) * (limbRad * 2);
+      pushRaw(lam, -Math.PI * 0.5);
+    }
+  }
+
+  return pts;
+}
+
+/**
+ * Computes the screen-space polygon area (shoelace formula) of a silhouette ring.
+ */
+export function computePolygonScreenArea(points: Array<[number, number]>): number {
+  const n = points.length;
+  if (n < 3) return 0;
+  let sum = 0;
+  for (let i = 0; i < n; i++) {
+    const [x1, y1] = points[i];
+    const [x2, y2] = points[(i + 1) % n];
+    sum += x1 * y2 - x2 * y1;
+  }
+  return Math.abs(sum) * 0.5;
+}
+
+/**
  * Builds a complete, ready-to-render D3 GeoProjection for any morph frame.
  */
 export function buildMorphProjection(params: MorphFrameParams): GeoProjection {
@@ -296,7 +414,7 @@ export function buildMorphProjection(params: MorphFrameParams): GeoProjection {
     .scale(params.scale)
     .translate(params.translate)
     .rotate(params.rotate)
-    .precision(2.6);
+    .precision(4);
 
   if (params.clipAngleDeg !== null) {
     proj.clipAngle(params.clipAngleDeg);

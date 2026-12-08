@@ -172,8 +172,9 @@ export function computeOrbit3DFrame(params: {
   scope: OrbitScope;
   regionFocus: RegionFocus;
   preferredZoom?: number;
+  tightOrbit?: boolean;
 }): Orbit3DFrame {
-  const { anchor, elapsedSec, scope, regionFocus, preferredZoom } = params;
+  const { anchor, elapsedSec, scope, regionFocus, preferredZoom, tightOrbit = false } = params;
   const [anchorLon, anchorLat] = anchor;
   const continentZoom = isContinentId(regionFocus) ? CONTINENT_BY_ID[regionFocus].zoom3d : 0.96;
 
@@ -181,10 +182,10 @@ export function computeOrbit3DFrame(params: {
     scope === 'country'
       ? {
           angularSpeed: 0.34, // ~18.5s full elliptical orbit around country
-          lonRadiusDeg: 13.5,
-          latRadiusDeg: 8.5,
-          defaultZoom: Math.max(1.58, continentZoom + 0.35),
-          zoomPulse: 0.13,
+          lonRadiusDeg: tightOrbit ? 4.8 : 11.5,
+          latRadiusDeg: tightOrbit ? 3.2 : 7.2,
+          defaultZoom: Math.max(1.75, continentZoom + 0.45),
+          zoomPulse: tightOrbit ? 0.08 : 0.13,
           zoomFreq: 0.5,
         }
       : scope === 'subregion'
@@ -230,7 +231,7 @@ export function computeOrbit3DFrame(params: {
 
   const baseZoom =
     preferredZoom !== undefined && Number.isFinite(preferredZoom)
-      ? clamp(preferredZoom, 0.85, 3.2)
+      ? clamp(preferredZoom, 0.85, 3.3)
       : config.defaultZoom;
 
   const targetZoom = clamp(
@@ -257,10 +258,29 @@ export function computeOrbit2DFrame(params: {
   elapsedSec: number;
   scope: OrbitScope;
   regionFocus: RegionFocus;
+  targetCenterX?: number;
+  targetCenterY?: number;
+  preferredZoom?: number;
+  tightOrbit?: boolean;
 }): Orbit2DFrame {
-  const { anchorScreen, viewportWidth, viewportHeight, elapsedSec, scope, regionFocus } = params;
+  const {
+    anchorScreen,
+    viewportWidth,
+    viewportHeight,
+    elapsedSec,
+    scope,
+    regionFocus,
+    targetCenterX,
+    targetCenterY,
+    preferredZoom,
+    tightOrbit = false,
+  } = params;
   const cx = viewportWidth * 0.5;
   const cy = viewportHeight * 0.5;
+  const focusCx =
+    targetCenterX !== undefined && Number.isFinite(targetCenterX) ? targetCenterX : cx;
+  const focusCy =
+    targetCenterY !== undefined && Number.isFinite(targetCenterY) ? targetCenterY : cy;
   const isContinent = isContinentId(regionFocus);
   const minDim = Math.min(viewportWidth, viewportHeight);
 
@@ -268,10 +288,10 @@ export function computeOrbit2DFrame(params: {
     scope === 'country'
       ? {
           angularSpeed: 0.36,
-          baseZoom: isContinent ? 1.85 : 2.35,
-          zoomPulse: 0.14,
-          radiusX: Math.min(58, minDim * 0.068),
-          radiusY: Math.min(36, minDim * 0.044),
+          baseZoom: isContinent ? 1.95 : 2.55,
+          zoomPulse: tightOrbit ? 0.08 : 0.14,
+          radiusX: tightOrbit ? Math.min(22, minDim * 0.026) : Math.min(54, minDim * 0.064),
+          radiusY: tightOrbit ? Math.min(16, minDim * 0.02) : Math.min(34, minDim * 0.042),
         }
       : scope === 'subregion'
         ? {
@@ -298,11 +318,15 @@ export function computeOrbit2DFrame(params: {
             };
 
   const theta = elapsedSec * config.angularSpeed;
-  const zoom = clamp(config.baseZoom + Math.sin(theta * 0.5) * config.zoomPulse, 0.85, 5.5);
+  const baseZ =
+    preferredZoom !== undefined && Number.isFinite(preferredZoom)
+      ? clamp(preferredZoom, 0.9, 4.8)
+      : config.baseZoom;
+  const zoom = clamp(baseZ + Math.sin(theta * 0.5) * config.zoomPulse, 0.85, 5.5);
 
-  // Orbit the framing center in a gentle ellipse around the anchor so the target stays centered
-  const desiredScreenX = cx + Math.sin(theta) * config.radiusX;
-  const desiredScreenY = cy + Math.cos(theta) * config.radiusY;
+  // Orbit the framing center in a gentle ellipse around the safe corridor center
+  const desiredScreenX = focusCx + Math.sin(theta) * config.radiusX;
+  const desiredScreenY = focusCy + Math.cos(theta) * config.radiusY;
 
   const panX = desiredScreenX - (cx + (anchorScreen[0] - cx) * zoom);
   const panY = desiredScreenY - (cy + (anchorScreen[1] - cy) * zoom);

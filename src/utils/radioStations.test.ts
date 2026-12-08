@@ -1,15 +1,19 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
+  CURATED_COUNTRY_CODES,
+  classifyRadioGenre,
+  filterRadioStations,
   formatRadioStationMeta,
   getCuratedFallbackStations,
   isBrowserPlayableCodec,
   isSafeRadioStreamUrl,
+  mergeWithCuratedStations,
   normalizeStationNameKey,
   rankAndSelectTopStations,
   resolvePlaybackUrl,
   type RawRadioBrowserStation,
-} from './radioStations';
+} from './radioStations.ts';
 
 test('isSafeRadioStreamUrl accepts public HTTP(S) URLs and rejects SSRF / private / non-HTTP targets', () => {
   assert.equal(isSafeRadioStreamUrl('https://icecast.radiofrance.fr/fip-midfi.mp3'), true);
@@ -29,7 +33,7 @@ test('isSafeRadioStreamUrl accepts public HTTP(S) URLs and rejects SSRF / privat
   assert.equal(isSafeRadioStreamUrl(''), false);
 });
 
-test('isBrowserPlayableCodec accepts MP3/AAC/OGG/OPUS and rejects HLS/playlists/WMA', () => {
+test('isBrowserPlayableCodec accepts MP3/AAC/OGG/OPUS and rejects HLS/playlists/WMA/FLV', () => {
   assert.equal(isBrowserPlayableCodec('MP3', 'https://radio.example.com/live.mp3', 0), true);
   assert.equal(isBrowserPlayableCodec('AAC+', 'https://radio.example.com/live.aac', 0), true);
   assert.equal(isBrowserPlayableCodec('OGG', 'https://radio.example.com/live.ogg', 0), true);
@@ -39,6 +43,7 @@ test('isBrowserPlayableCodec accepts MP3/AAC/OGG/OPUS and rejects HLS/playlists/
   assert.equal(isBrowserPlayableCodec('MP3', 'https://radio.example.com/stream', 1), false);
   assert.equal(isBrowserPlayableCodec('MP3', 'https://radio.example.com/listen.pls', 0), false);
   assert.equal(isBrowserPlayableCodec('WMA', 'https://radio.example.com/live.wma', 0), false);
+  assert.equal(isBrowserPlayableCodec('FLV', 'https://radio.example.com/live', 0), false);
 });
 
 test('normalizeStationNameKey collapses bitrate and stream format suffixes', () => {
@@ -49,9 +54,8 @@ test('normalizeStationNameKey collapses bitrate and stream format suffixes', () 
   assert.equal(normalizeStationNameKey('BBC World Service HD'), 'bbc world service');
 });
 
-test('rankAndSelectTopStations deduplicates broadcasters, excludes unplayable streams, and caps strictly at Top 10', () => {
+test('rankAndSelectTopStations deduplicates broadcasters, excludes unplayable streams, and supports up to 20 stations', () => {
   const raw: RawRadioBrowserStation[] = [
-    // Duplicate broadcaster at lower bitrate & HTTP should collapse into the HTTPS 128k entry
     {
       stationuuid: 's1-low',
       name: 'Capital FM 64k MP3',
@@ -75,7 +79,6 @@ test('rankAndSelectTopStations deduplicates broadcasters, excludes unplayable st
       tags: 'news,pop,nairobi',
       state: 'Nairobi',
     },
-    // HLS stream should be excluded
     {
       stationuuid: 's-hls',
       name: 'HLS Only FM',
@@ -85,7 +88,6 @@ test('rankAndSelectTopStations deduplicates broadcasters, excludes unplayable st
       lastcheckok: 1,
       clickcount: 99999,
     },
-    // Private SSRF URL should be excluded
     {
       stationuuid: 's-ssrf',
       name: 'Internal Radio',
@@ -94,127 +96,33 @@ test('rankAndSelectTopStations deduplicates broadcasters, excludes unplayable st
       lastcheckok: 1,
       clickcount: 99999,
     },
-    {
-      stationuuid: 's2',
-      name: 'Kiss 100 Kenya',
-      url_resolved: 'https://radio.example.co.ke/kiss100.aac',
-      codec: 'AAC',
-      bitrate: 96,
-      lastcheckok: 1,
-      clickcount: 1900,
-      votes: 120,
-    },
-    {
-      stationuuid: 's3',
-      name: 'Classic 105',
-      url_resolved: 'http://radio.example.co.ke/classic105.mp3',
+    ...Array.from({ length: 22 }, (_, i) => ({
+      stationuuid: `s-extra-${i + 2}`,
+      name: `Kenya Station ${i + 2}`,
+      url_resolved: i === 1 ? `http://radio.example.co.ke/st${i + 2}.mp3` : `https://radio.example.co.ke/st${i + 2}.mp3`,
       codec: 'MP3',
       bitrate: 128,
       lastcheckok: 1,
-      clickcount: 1400,
-      votes: 80,
-    },
-    {
-      stationuuid: 's4',
-      name: 'Radio Jambo',
-      url_resolved: 'https://radio.example.co.ke/jambo.mp3',
-      codec: 'MP3',
-      bitrate: 128,
-      lastcheckok: 1,
-      clickcount: 1100,
-      votes: 60,
-    },
-    {
-      stationuuid: 's5',
-      name: 'NRG Radio',
-      url_resolved: 'https://radio.example.co.ke/nrg.mp3',
-      codec: 'MP3',
-      bitrate: 128,
-      lastcheckok: 1,
-      clickcount: 900,
-      votes: 55,
-    },
-    {
-      stationuuid: 's6',
-      name: 'Radio Citizen',
-      url_resolved: 'https://radio.example.co.ke/citizen.mp3',
-      codec: 'MP3',
-      bitrate: 128,
-      lastcheckok: 1,
-      clickcount: 820,
-      votes: 50,
-    },
-    {
-      stationuuid: 's7',
-      name: 'Kameme FM',
-      url_resolved: 'https://radio.example.co.ke/kameme.aac',
-      codec: 'AAC',
-      bitrate: 128,
-      lastcheckok: 1,
-      clickcount: 740,
-      votes: 44,
-    },
-    {
-      stationuuid: 's8',
-      name: 'Radio Maisha',
-      url_resolved: 'https://radio.example.co.ke/maisha.mp3',
-      codec: 'MP3',
-      bitrate: 128,
-      lastcheckok: 1,
-      clickcount: 680,
-      votes: 40,
-    },
-    {
-      stationuuid: 's9',
-      name: 'Homeboyz Radio',
-      url_resolved: 'https://radio.example.co.ke/homeboyz.mp3',
-      codec: 'MP3',
-      bitrate: 128,
-      lastcheckok: 1,
-      clickcount: 610,
-      votes: 36,
-    },
-    {
-      stationuuid: 's10',
-      name: 'Smooth FM Nairobi',
-      url_resolved: 'https://radio.example.co.ke/smooth.mp3',
-      codec: 'MP3',
-      bitrate: 128,
-      lastcheckok: 1,
-      clickcount: 540,
-      votes: 30,
-    },
-    {
-      stationuuid: 's11',
-      name: 'Extra Station #11',
-      url_resolved: 'https://radio.example.co.ke/extra11.mp3',
-      codec: 'MP3',
-      bitrate: 64,
-      lastcheckok: 1,
-      clickcount: 100,
-      votes: 10,
-    },
+      clickcount: i === 1 ? 3500 : 2000 - i * 40,
+      votes: 100 - i * 2,
+    })),
   ];
 
-  const top10 = rankAndSelectTopStations(raw, {
+  const top20 = rankAndSelectTopStations(raw, {
     iso2: 'KE',
     countryName: 'Kenya',
   });
 
-  assert.equal(top10.length, 10);
-  assert.deepEqual(
-    top10.map((s) => s.rank),
-    [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
-  );
-  assert.equal(top10[0].id, 's1-high');
-  assert.equal(top10.some((s) => s.id === 's1-low'), false);
-  assert.equal(top10.some((s) => s.id === 's-hls'), false);
-  assert.equal(top10.some((s) => s.id === 's-ssrf'), false);
-  assert.equal(top10.some((s) => s.id === 's11'), false);
-  const classic = top10.find((s) => s.id === 's3');
-  assert.ok(classic);
-  assert.equal(classic.needsProxy, true);
-  assert.equal(classic.isHttps, false);
+  assert.equal(top20.length, 20);
+  assert.equal(top20[0].id, 's1-high');
+  assert.equal(top20[19].rank, 20);
+  assert.equal(top20.some((s) => s.id === 's1-low'), false);
+  assert.equal(top20.some((s) => s.id === 's-hls'), false);
+  assert.equal(top20.some((s) => s.id === 's-ssrf'), false);
+  const httpSt = top20.find((s) => s.id === 's-extra-3');
+  assert.ok(httpSt);
+  assert.equal(httpSt.needsProxy, true);
+  assert.equal(httpSt.isHttps, false);
 });
 
 test('resolvePlaybackUrl routes HTTP streams and forceProxy failovers through /api/radio/stream', () => {
@@ -232,15 +140,35 @@ test('resolvePlaybackUrl routes HTTP streams and forceProxy failovers through /a
   );
 });
 
-test('getCuratedFallbackStations returns natively playable stations and formatRadioStationMeta joins cleanly', () => {
+test('getCuratedFallbackStations includes Metro FM for South Africa and validates all curated streams across 30+ nations', () => {
+  assert.ok(CURATED_COUNTRY_CODES.length >= 30, `Expected >= 30 curated nations, got ${CURATED_COUNTRY_CODES.length}`);
+
   const za = getCuratedFallbackStations('ZA', 'South Africa');
-  assert.equal(za.length, 5);
+  assert.ok(za.length >= 15, `Expected expanded ZA stations, got ${za.length}`);
+  assert.equal(za[0].name, 'Metro FM');
   assert.equal(za[0].rank, 1);
-  assert.equal(za[0].countryCode, 'ZA');
   assert.match(formatRadioStationMeta(za[0]), /kbps AAC/);
 
-  // JP seed #1 is HLS and must be automatically filtered out by playability check
-  const jp = getCuratedFallbackStations('JP', 'Japan');
-  assert.ok(jp.length >= 4);
-  assert.equal(jp.some((s) => s.streamUrl.includes('.m3u8')), false);
+  const talk702 = za.find((s) => s.name.includes('702'));
+  assert.ok(talk702);
+  assert.equal(classifyRadioGenre(talk702), 'news');
+  const newsOnly = filterRadioStations(za, 'news', '');
+  assert.ok(newsOnly.length >= 3);
+  const capeSearch = filterRadioStations(za, 'all', 'cape');
+  assert.ok(capeSearch.some((s) => s.name.includes('Cape Town')));
+
+  // Validate every curated station across every nation passes URL safety & browser codec checks
+  for (const iso2 of CURATED_COUNTRY_CODES) {
+    const list = getCuratedFallbackStations(iso2, iso2);
+    assert.ok(list.length >= 2, `Expected >= 2 stations for ${iso2}, got ${list.length}`);
+    for (const s of list) {
+      assert.equal(isSafeRadioStreamUrl(s.streamUrl), true, `Unsafe URL for ${iso2}/${s.name}`);
+      assert.equal(isBrowserPlayableCodec(s.codec, s.streamUrl, 0), true, `Unplayable codec for ${iso2}/${s.name}`);
+      assert.equal(s.isHttps, true, `Expected HTTPS curated stream for ${iso2}/${s.name}`);
+    }
+  }
+
+  const merged = mergeWithCuratedStations(za.slice(0, 2), za, 20);
+  assert.equal(merged.length, za.length);
+  assert.equal(merged[0].name, 'Metro FM');
 });

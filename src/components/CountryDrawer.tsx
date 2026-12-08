@@ -10,11 +10,14 @@ import {
   CloudLightning,
   CloudSun,
   Compass,
+  Database,
   Droplets,
   Flame,
   GitBranch,
   GitCompareArrows,
+  GraduationCap,
   History,
+  Landmark,
   Link2,
   Loader2,
   Maximize2,
@@ -657,8 +660,8 @@ export function CountryDrawer({
               data-overlay-anchor="youtube"
               onClick={() => onOpenYouTubeNews(country)}
               aria-pressed={youtubePlayerOpen}
-              aria-label={`Watch live YouTube news and channels for ${country.name}`}
-              title={`Watch live YouTube news and channels for ${country.name}`}
+              aria-label={`Watch tourism, culture, social and news TV for ${country.name}`}
+              title={`Watch tourism, culture, leisure, social & news videos for ${country.name}`}
               className={`glass-interactive flex h-8 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium whitespace-nowrap ${
                 youtubePlayerOpen
                   ? 'border-rose-500/45 bg-rose-500/18 text-rose-900 dark:text-rose-100'
@@ -666,7 +669,7 @@ export function CountryDrawer({
               }`}
             >
               <Tv className="h-3.5 w-3.5 text-rose-600 dark:text-rose-400" aria-hidden="true" />
-              <span>News TV</span>
+              <span>Explore TV</span>
             </button>
           )}
 
@@ -1002,9 +1005,9 @@ export function CountryDrawer({
               </section>
             )}
 
-            {/* In-App Grokipedia & Wikipedia Historical Deep Dive Launchers */}
+            {/* Multi-Perspective In-App Country Research Sources */}
             <section
-              aria-label="In-app encyclopedia and history research"
+              aria-label="In-app multi-source research library"
               data-testid="inapp-encyclopedia-bar"
               className="rounded-xl content-surface p-3.5"
             >
@@ -1015,40 +1018,64 @@ export function CountryDrawer({
                     aria-hidden="true"
                   />
                   <h3 className="font-display text-xs font-semibold text-slate-950 dark:text-white">
-                    History &amp; Encyclopedia (In-App)
+                    Multi-Source Research (In-App)
                   </h3>
                 </div>
                 <span className="text-[10.5px] text-slate-500 dark:text-slate-400">
                   {isLoadingIndicators || isLoadingDossier
                     ? 'Pulling fresh live sources…'
                     : syncedTimeLabel
-                      ? `Live sync ${syncedTimeLabel}`
-                      : 'World Bank · Wikipedia · Open-Meteo'}
+                      ? `6 independent sources · ${syncedTimeLabel}`
+                      : 'OpenAlex · World Bank · Wikivoyage · Wikidata'}
                 </span>
               </div>
 
-              <div className="mt-2.5 grid grid-cols-2 gap-2">
+              <div className="mt-2.5 grid grid-cols-2 gap-1.5">
                 <button
                   type="button"
-                  data-testid="open-grokipedia-btn"
-                  onClick={() => onOpenResearchWindow(country, 'grokipedia')}
-                  className="glass-interactive flex items-center justify-between gap-1.5 rounded-lg border border-cyan-600/30 dark:border-cyan-400/30 bg-cyan-50/75 dark:bg-cyan-500/10 px-2.5 py-2 text-left text-xs font-semibold text-cyan-950 dark:text-cyan-100 hover:border-cyan-600/60 dark:hover:border-cyan-400/60"
+                  data-testid="open-openalex-btn"
+                  onClick={() => onOpenResearchWindow(country, 'openalex-research')}
+                  className="glass-interactive flex items-center justify-between gap-1.5 rounded-lg border border-emerald-600/30 dark:border-emerald-400/30 bg-emerald-50/75 dark:bg-emerald-500/10 px-2.5 py-2 text-left text-xs font-semibold text-emerald-950 dark:text-emerald-100 hover:border-emerald-600/60 dark:hover:border-emerald-400/60"
                 >
                   <span className="flex items-center gap-1.5 truncate">
-                    <Sparkles className="h-3.5 w-3.5 text-cyan-600 dark:text-cyan-400 shrink-0" aria-hidden="true" />
-                    <span className="truncate">Grokipedia</span>
+                    <GraduationCap className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" aria-hidden="true" />
+                    <span className="truncate">OpenAlex Papers</span>
                   </span>
                 </button>
 
                 <button
                   type="button"
-                  data-testid="open-grokipedia-history-btn"
-                  onClick={() => onOpenResearchWindow(country, 'grokipedia-history')}
-                  className="glass-interactive flex items-center justify-between gap-1.5 rounded-lg border border-amber-500/35 bg-amber-50/80 dark:bg-amber-500/10 px-2.5 py-2 text-left text-xs font-semibold text-amber-950 dark:text-amber-100 hover:border-amber-500/65"
+                  data-testid="open-worldbank-profile-btn"
+                  onClick={() => onOpenResearchWindow(country, 'worldbank-profile')}
+                  className="glass-interactive flex items-center justify-between gap-1.5 rounded-lg border border-sky-600/30 dark:border-sky-400/30 bg-sky-50/75 dark:bg-sky-500/10 px-2.5 py-2 text-left text-xs font-semibold text-sky-950 dark:text-sky-100 hover:border-sky-600/60 dark:hover:border-sky-400/60"
                 >
                   <span className="flex items-center gap-1.5 truncate">
-                    <History className="h-3.5 w-3.5 text-amber-600 dark:text-amber-400 shrink-0" aria-hidden="true" />
-                    <span className="truncate">Grokipedia · History</span>
+                    <Landmark className="h-3.5 w-3.5 text-sky-600 dark:text-sky-400 shrink-0" aria-hidden="true" />
+                    <span className="truncate">World Bank Profile</span>
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  data-testid="open-wikivoyage-btn"
+                  onClick={() => onOpenResearchWindow(country, 'wikivoyage')}
+                  className="glass-interactive flex items-center justify-between gap-1.5 rounded-lg border border-amber-500/35 bg-amber-50/75 dark:bg-amber-500/10 px-2.5 py-2 text-left text-xs font-semibold text-amber-950 dark:text-amber-100 hover:border-amber-500/65"
+                >
+                  <span className="flex items-center gap-1.5 truncate">
+                    <Compass className="h-3.5 w-3.5 text-amber-600 dark:text-amber-400 shrink-0" aria-hidden="true" />
+                    <span className="truncate">Wikivoyage Guide</span>
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  data-testid="open-wikidata-civic-btn"
+                  onClick={() => onOpenResearchWindow(country, 'wikidata-civic')}
+                  className="glass-interactive flex items-center justify-between gap-1.5 rounded-lg border border-violet-500/35 bg-violet-50/75 dark:bg-violet-500/10 px-2.5 py-2 text-left text-xs font-semibold text-violet-950 dark:text-violet-100 hover:border-violet-500/65"
+                >
+                  <span className="flex items-center gap-1.5 truncate">
+                    <Database className="h-3.5 w-3.5 text-violet-600 dark:text-violet-400 shrink-0" aria-hidden="true" />
+                    <span className="truncate">Wikidata Civic</span>
                   </span>
                 </button>
 
@@ -1073,6 +1100,30 @@ export function CountryDrawer({
                   <span className="flex items-center gap-1.5 truncate">
                     <History className="h-3.5 w-3.5 text-indigo-600 dark:text-indigo-400 shrink-0" aria-hidden="true" />
                     <span className="truncate">Wikipedia · History</span>
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  data-testid="open-grokipedia-btn"
+                  onClick={() => onOpenResearchWindow(country, 'grokipedia')}
+                  className="glass-interactive flex items-center justify-between gap-1.5 rounded-lg border border-cyan-600/30 dark:border-cyan-400/30 bg-cyan-50/75 dark:bg-cyan-500/10 px-2.5 py-2 text-left text-xs font-semibold text-cyan-950 dark:text-cyan-100 hover:border-cyan-600/60 dark:hover:border-cyan-400/60"
+                >
+                  <span className="flex items-center gap-1.5 truncate">
+                    <Sparkles className="h-3.5 w-3.5 text-cyan-600 dark:text-cyan-400 shrink-0" aria-hidden="true" />
+                    <span className="truncate">Grokipedia</span>
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  data-testid="open-grokipedia-history-btn"
+                  onClick={() => onOpenResearchWindow(country, 'grokipedia-history')}
+                  className="glass-interactive flex items-center justify-between gap-1.5 rounded-lg border border-slate-900/12 dark:border-white/12 bg-slate-50/75 dark:bg-white/[0.03] px-2.5 py-2 text-left text-xs font-semibold text-slate-900 dark:text-slate-100 hover:border-amber-500/55"
+                >
+                  <span className="flex items-center gap-1.5 truncate">
+                    <History className="h-3.5 w-3.5 text-amber-600 dark:text-amber-400 shrink-0" aria-hidden="true" />
+                    <span className="truncate">Grokipedia · History</span>
                   </span>
                 </button>
               </div>

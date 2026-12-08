@@ -394,14 +394,14 @@ export function ContinentalSummaryBar({
                       aria-pressed={youtubePlayerOpen}
                       aria-label={
                         youtubePlayerOpen
-                          ? 'Hide area YouTube news player'
-                          : 'Open area YouTube news player'
+                          ? 'Hide Explore TV player'
+                          : 'Open Explore TV for tourism, culture, social and news videos'
                       }
                       data-testid="dock-youtube-btn"
                       title={
                         youtubePlayerOpen
-                          ? 'Hide YouTube news mini player'
-                          : 'Watch live YouTube news & local channels for this area'
+                          ? 'Hide Explore TV mini player'
+                          : 'Watch tourism, culture, leisure, social & news videos for this area'
                       }
                       className={`glass-interactive flex items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-xs font-medium whitespace-nowrap transition-colors ${
                         youtubePlayerOpen
@@ -410,7 +410,7 @@ export function ContinentalSummaryBar({
                       }`}
                     >
                       <Tv className="h-3.5 w-3.5 text-rose-600 dark:text-rose-400" aria-hidden="true" />
-                      <span>News TV</span>
+                      <span>Explore TV</span>
                     </button>
                   )}
 
@@ -420,7 +420,11 @@ export function ContinentalSummaryBar({
                       onClick={onToggleLiveFeed}
                       aria-pressed={liveFeedVisible}
                       data-testid="toggle-live-feed-pill"
-                      title={liveFeedVisible ? 'Hide live news ticker' : 'Show country live news ticker'}
+                      title={
+                        liveFeedVisible
+                          ? 'Hide country pulse feed'
+                          : 'Show tourism, culture, social & news country pulse feed'
+                      }
                       className={`glass-interactive flex h-8 w-8 items-center justify-center rounded-xl border transition-colors ${
                         liveFeedVisible
                           ? 'border-cyan-500/45 bg-cyan-500/18 text-cyan-700 dark:text-cyan-300 glow-cyan'

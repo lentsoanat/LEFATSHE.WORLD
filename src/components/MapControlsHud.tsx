@@ -22,6 +22,7 @@ import {
   RotateCcw,
   Satellite,
   Ship,
+  Sparkles,
   TrainFront,
   Trash2,
   Waves,
@@ -180,6 +181,125 @@ export function MapControlsHud({
     (particleLayers.railCorridors ? 1 : 0) +
     (particleLayers.internetCables ? 1 : 0);
 
+  const activeOverlaysCount =
+    activeFlowsCount +
+    (showOceanWaves ? 1 : 0) +
+    (showWeatherDisruptions ? 1 : 0);
+
+  type MapLensPresetId = 'clean' | 'trade' | 'climate' | 'telemetry';
+
+  const applyMapLensPreset = (preset: MapLensPresetId) => {
+    const target: {
+      shippingLanes: boolean;
+      airRoutes: boolean;
+      railCorridors: boolean;
+      internetCables: boolean;
+      oceanWaves: boolean;
+      hazards: boolean;
+      atmosphereClouds: boolean;
+      graticule: boolean;
+    } =
+      preset === 'clean'
+        ? {
+            shippingLanes: false,
+            airRoutes: false,
+            railCorridors: false,
+            internetCables: false,
+            oceanWaves: false,
+            hazards: false,
+            atmosphereClouds: false,
+            graticule: false,
+          }
+        : preset === 'trade'
+          ? {
+              shippingLanes: true,
+              airRoutes: true,
+              railCorridors: true,
+              internetCables: true,
+              oceanWaves: false,
+              hazards: false,
+              atmosphereClouds: false,
+              graticule: true,
+            }
+          : preset === 'climate'
+            ? {
+                shippingLanes: false,
+                airRoutes: false,
+                railCorridors: false,
+                internetCables: false,
+                oceanWaves: true,
+                hazards: true,
+                atmosphereClouds: true,
+                graticule: true,
+              }
+            : {
+                shippingLanes: true,
+                airRoutes: true,
+                railCorridors: true,
+                internetCables: true,
+                oceanWaves: true,
+                hazards: true,
+                atmosphereClouds: true,
+                graticule: true,
+              };
+
+    if (particleLayers.shippingLanes !== target.shippingLanes) {
+      onToggleParticleLayer('shippingLanes');
+    }
+    if (particleLayers.airRoutes !== target.airRoutes) {
+      onToggleParticleLayer('airRoutes');
+    }
+    if (particleLayers.railCorridors !== target.railCorridors) {
+      onToggleParticleLayer('railCorridors');
+    }
+    if (particleLayers.internetCables !== target.internetCables) {
+      onToggleParticleLayer('internetCables');
+    }
+    if (showOceanWaves !== target.oceanWaves) {
+      onToggleOceanWaves();
+    }
+    if (showWeatherDisruptions !== target.hazards) {
+      onToggleWeatherDisruptions();
+    }
+    if (viewVisibility.atmosphereClouds !== target.atmosphereClouds) {
+      onToggleViewVisibility('atmosphereClouds');
+    }
+    if (viewVisibility.graticule !== target.graticule) {
+      onToggleViewVisibility('graticule');
+    }
+  };
+
+  const activeLensPreset: MapLensPresetId | null =
+    !particleLayers.shippingLanes &&
+    !particleLayers.airRoutes &&
+    !particleLayers.railCorridors &&
+    !particleLayers.internetCables &&
+    !showOceanWaves &&
+    !showWeatherDisruptions
+      ? 'clean'
+      : particleLayers.shippingLanes &&
+          particleLayers.airRoutes &&
+          particleLayers.railCorridors &&
+          particleLayers.internetCables &&
+          showOceanWaves &&
+          showWeatherDisruptions
+        ? 'telemetry'
+        : particleLayers.shippingLanes &&
+            particleLayers.airRoutes &&
+            particleLayers.railCorridors &&
+            particleLayers.internetCables &&
+            !showOceanWaves &&
+            !showWeatherDisruptions
+          ? 'trade'
+          : !particleLayers.shippingLanes &&
+              !particleLayers.airRoutes &&
+              !particleLayers.railCorridors &&
+              !particleLayers.internetCables &&
+              showOceanWaves &&
+              showWeatherDisruptions
+            ? 'climate'
+            : null;
+
   const suggestedBookmarkName = buildDefaultBookmarkName({
     regionFocus,
     subregion,
@@ -242,7 +362,7 @@ export function MapControlsHud({
           { id: 'data' as const, label: 'Data' },
           {
             id: 'overlays' as const,
-            label: activeFlowsCount > 0 ? `Overlays (${activeFlowsCount})` : 'Overlays',
+            label: activeOverlaysCount > 0 ? `Layers (${activeOverlaysCount})` : 'Layers',
           },
           {
             id: 'views' as const,
@@ -415,15 +535,94 @@ export function MapControlsHud({
                     </div>
                   )}
 
-                  {/* TAB 2: OVERLAYS (Trade Flows, Weather & Ocean, Cartographic Detail) */}
+                  {/* TAB 2: LAYERS & SCENE LENSES (1-Click Presets, Global Networks, Live Signals, Cartography) */}
                   {studioTab === 'overlays' && (
-                    <div className="space-y-3">
-                      <div>
+                    <div className="space-y-3.5">
+                      {/* 1-Click Visual Scene Lenses */}
+                      <div data-testid="map-lens-presets">
+                        <div className="mb-1.5 flex items-center justify-between text-[10.5px]">
+                          <span className="flex items-center gap-1 font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
+                            <Sparkles className="h-3 w-3 text-cyan-500" aria-hidden="true" />
+                            <span>Quick Scene Lenses</span>
+                          </span>
+                          <span className="text-[10px] text-slate-500">1-click setup</span>
+                        </div>
+                        <div className="grid grid-cols-2 gap-1.5">
+                          {(
+                            [
+                              {
+                                id: 'clean' as const,
+                                label: 'Clean Planet',
+                                desc: 'Borders & data only',
+                                accent: 'from-slate-500/25 to-cyan-500/20',
+                              },
+                              {
+                                id: 'trade' as const,
+                                label: 'Global Trade',
+                                desc: 'Sea, air, rail & fiber',
+                                accent: 'from-amber-500/25 to-cyan-500/20',
+                              },
+                              {
+                                id: 'climate' as const,
+                                label: 'Weather & Seas',
+                                desc: 'Storms, waves & clouds',
+                                accent: 'from-sky-500/25 to-rose-500/20',
+                              },
+                              {
+                                id: 'telemetry' as const,
+                                label: 'Full Telemetry',
+                                desc: 'Every live layer on',
+                                accent: 'from-emerald-500/25 to-indigo-500/20',
+                              },
+                            ] as const
+                          ).map((lens) => {
+                            const active = activeLensPreset === lens.id;
+                            return (
+                              <button
+                                key={lens.id}
+                                type="button"
+                                aria-pressed={active}
+                                data-testid={`lens-preset-${lens.id}`}
+                                onClick={() => applyMapLensPreset(lens.id)}
+                                className={`glass-interactive relative overflow-hidden rounded-xl border px-2.5 py-2 text-left transition-all ${
+                                  active
+                                    ? 'border-cyan-500/55 bg-cyan-500/15 text-cyan-950 dark:text-cyan-50 shadow-sm'
+                                    : 'border-slate-900/10 dark:border-white/10 bg-slate-900/[0.03] dark:bg-white/[0.03] text-slate-800 dark:text-slate-200 hover:border-cyan-500/35'
+                                }`}
+                              >
+                                <div
+                                  className={`pointer-events-none absolute inset-x-0 top-0 h-0.5 bg-gradient-to-r ${lens.accent}`}
+                                  aria-hidden="true"
+                                />
+                                <div className="flex items-center justify-between gap-1">
+                                  <span className="text-[11px] font-semibold truncate">
+                                    {lens.label}
+                                  </span>
+                                  {active && (
+                                    <Check
+                                      className="h-3 w-3 shrink-0 text-cyan-600 dark:text-cyan-300"
+                                      aria-hidden="true"
+                                    />
+                                  )}
+                                </div>
+                                <div className="mt-0.5 text-[10px] text-slate-500 dark:text-slate-400 truncate">
+                                  {lens.desc}
+                                </div>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+
+                      {/* Global Networks (Trade, Aviation, Rail, Fiber) */}
+                      <div className="border-t border-slate-900/10 dark:border-white/10 pt-3">
                         <div className="mb-1.5 flex items-center justify-between text-[10.5px]">
                           <span className="font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
-                            Trade &amp; Travel Flows
+                            Global Networks
                           </span>
-                          <span className="text-[10px] text-slate-500">2D &amp; 3D</span>
+                          <span className="font-mono text-[10px] text-slate-500 tabular-nums">
+                            {activeFlowsCount}/4 active
+                          </span>
                         </div>
                         <div className="grid grid-cols-1 gap-1.5">
                           <button
@@ -432,10 +631,10 @@ export function MapControlsHud({
                             aria-checked={particleLayers.shippingLanes}
                             data-testid="toggle-shipping-lanes"
                             onClick={() => onToggleParticleLayer('shippingLanes')}
-                            className={`glass-interactive flex items-center justify-between rounded-xl px-2.5 py-2 text-xs ${
+                            className={`glass-interactive flex items-center justify-between gap-2 rounded-xl px-2.5 py-2 text-xs ${
                               particleLayers.shippingLanes
-                                ? 'bg-amber-500/15 text-amber-950 dark:text-amber-100 border border-amber-500/40 font-medium glow-amber'
-                                : 'bg-slate-900/[0.04] dark:bg-white/[0.03] text-slate-700 dark:text-slate-300 border border-transparent hover:bg-slate-900/[0.08] dark:hover:bg-white/[0.07]'
+                                ? 'bg-amber-500/14 text-amber-950 dark:text-amber-100 border border-amber-500/40 font-medium'
+                                : 'bg-slate-900/[0.035] dark:bg-white/[0.03] text-slate-700 dark:text-slate-300 border border-transparent hover:bg-slate-900/[0.07] dark:hover:bg-white/[0.06]'
                             }`}
                           >
                             <span className="flex items-center gap-2 min-w-0">
@@ -445,15 +644,27 @@ export function MapControlsHud({
                                 }`}
                                 aria-hidden="true"
                               />
-                              <span className="truncate">Shipping Lanes</span>
+                              <span className="min-w-0 text-left">
+                                <span className="block truncate leading-tight">Shipping Lanes</span>
+                                <span className="block truncate text-[10px] font-normal text-slate-500 dark:text-slate-400">
+                                  Maritime chokepoints &amp; cargo routes
+                                </span>
+                              </span>
                             </span>
                             <span
-                              className={`h-2 w-2 rounded-full ${
+                              aria-hidden="true"
+                              className={`relative inline-flex h-4 w-7 shrink-0 items-center rounded-full transition-colors ${
                                 particleLayers.shippingLanes
-                                  ? 'bg-amber-400 shadow-[0_0_8px_rgba(251,191,36,0.9)]'
-                                  : 'bg-slate-400/40 dark:bg-slate-600'
+                                  ? 'bg-amber-500'
+                                  : 'bg-slate-300 dark:bg-slate-700'
                               }`}
-                            />
+                            >
+                              <span
+                                className={`inline-block h-3 w-3 transform rounded-full bg-white shadow transition-transform ${
+                                  particleLayers.shippingLanes ? 'translate-x-3.5' : 'translate-x-0.5'
+                                }`}
+                              />
+                            </span>
                           </button>
 
                           <button
@@ -462,10 +673,10 @@ export function MapControlsHud({
                             aria-checked={particleLayers.airRoutes}
                             data-testid="toggle-air-routes"
                             onClick={() => onToggleParticleLayer('airRoutes')}
-                            className={`glass-interactive flex items-center justify-between rounded-xl px-2.5 py-2 text-xs ${
+                            className={`glass-interactive flex items-center justify-between gap-2 rounded-xl px-2.5 py-2 text-xs ${
                               particleLayers.airRoutes
-                                ? 'bg-rose-500/15 text-rose-950 dark:text-rose-100 border border-rose-500/40 font-medium glow-rose'
-                                : 'bg-slate-900/[0.04] dark:bg-white/[0.03] text-slate-700 dark:text-slate-300 border border-transparent hover:bg-slate-900/[0.08] dark:hover:bg-white/[0.07]'
+                                ? 'bg-rose-500/14 text-rose-950 dark:text-rose-100 border border-rose-500/40 font-medium'
+                                : 'bg-slate-900/[0.035] dark:bg-white/[0.03] text-slate-700 dark:text-slate-300 border border-transparent hover:bg-slate-900/[0.07] dark:hover:bg-white/[0.06]'
                             }`}
                           >
                             <span className="flex items-center gap-2 min-w-0">
@@ -475,15 +686,27 @@ export function MapControlsHud({
                                 }`}
                                 aria-hidden="true"
                               />
-                              <span className="truncate">Air Cargo &amp; Aviation</span>
+                              <span className="min-w-0 text-left">
+                                <span className="block truncate leading-tight">Air Cargo &amp; Aviation</span>
+                                <span className="block truncate text-[10px] font-normal text-slate-500 dark:text-slate-400">
+                                  Intercontinental flight hubs
+                                </span>
+                              </span>
                             </span>
                             <span
-                              className={`h-2 w-2 rounded-full ${
+                              aria-hidden="true"
+                              className={`relative inline-flex h-4 w-7 shrink-0 items-center rounded-full transition-colors ${
                                 particleLayers.airRoutes
-                                  ? 'bg-rose-400 shadow-[0_0_8px_rgba(251,113,133,0.95)]'
-                                  : 'bg-slate-400/40 dark:bg-slate-600'
+                                  ? 'bg-rose-500'
+                                  : 'bg-slate-300 dark:bg-slate-700'
                               }`}
-                            />
+                            >
+                              <span
+                                className={`inline-block h-3 w-3 transform rounded-full bg-white shadow transition-transform ${
+                                  particleLayers.airRoutes ? 'translate-x-3.5' : 'translate-x-0.5'
+                                }`}
+                              />
+                            </span>
                           </button>
 
                           <button
@@ -492,10 +715,10 @@ export function MapControlsHud({
                             aria-checked={particleLayers.railCorridors}
                             data-testid="toggle-rail-corridors"
                             onClick={() => onToggleParticleLayer('railCorridors')}
-                            className={`glass-interactive flex items-center justify-between rounded-xl px-2.5 py-2 text-xs ${
+                            className={`glass-interactive flex items-center justify-between gap-2 rounded-xl px-2.5 py-2 text-xs ${
                               particleLayers.railCorridors
-                                ? 'bg-emerald-500/15 text-emerald-950 dark:text-emerald-100 border border-emerald-500/40 font-medium glow-emerald'
-                                : 'bg-slate-900/[0.04] dark:bg-white/[0.03] text-slate-700 dark:text-slate-300 border border-transparent hover:bg-slate-900/[0.08] dark:hover:bg-white/[0.07]'
+                                ? 'bg-emerald-500/14 text-emerald-950 dark:text-emerald-100 border border-emerald-500/40 font-medium'
+                                : 'bg-slate-900/[0.035] dark:bg-white/[0.03] text-slate-700 dark:text-slate-300 border border-transparent hover:bg-slate-900/[0.07] dark:hover:bg-white/[0.06]'
                             }`}
                           >
                             <span className="flex items-center gap-2 min-w-0">
@@ -505,15 +728,27 @@ export function MapControlsHud({
                                 }`}
                                 aria-hidden="true"
                               />
-                              <span className="truncate">Rail &amp; Land Freight</span>
+                              <span className="min-w-0 text-left">
+                                <span className="block truncate leading-tight">Rail &amp; Land Freight</span>
+                                <span className="block truncate text-[10px] font-normal text-slate-500 dark:text-slate-400">
+                                  Overland trade &amp; mineral lines
+                                </span>
+                              </span>
                             </span>
                             <span
-                              className={`h-2 w-2 rounded-full ${
+                              aria-hidden="true"
+                              className={`relative inline-flex h-4 w-7 shrink-0 items-center rounded-full transition-colors ${
                                 particleLayers.railCorridors
-                                  ? 'bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.95)]'
-                                  : 'bg-slate-400/40 dark:bg-slate-600'
+                                  ? 'bg-emerald-500'
+                                  : 'bg-slate-300 dark:bg-slate-700'
                               }`}
-                            />
+                            >
+                              <span
+                                className={`inline-block h-3 w-3 transform rounded-full bg-white shadow transition-transform ${
+                                  particleLayers.railCorridors ? 'translate-x-3.5' : 'translate-x-0.5'
+                                }`}
+                              />
+                            </span>
                           </button>
 
                           <button
@@ -522,10 +757,10 @@ export function MapControlsHud({
                             aria-checked={particleLayers.internetCables}
                             data-testid="toggle-internet-cables"
                             onClick={() => onToggleParticleLayer('internetCables')}
-                            className={`glass-interactive flex items-center justify-between rounded-xl px-2.5 py-2 text-xs ${
+                            className={`glass-interactive flex items-center justify-between gap-2 rounded-xl px-2.5 py-2 text-xs ${
                               particleLayers.internetCables
-                                ? 'bg-cyan-500/15 text-cyan-950 dark:text-cyan-100 border border-cyan-500/40 font-medium glow-cyan'
-                                : 'bg-slate-900/[0.04] dark:bg-white/[0.03] text-slate-700 dark:text-slate-300 border border-transparent hover:bg-slate-900/[0.08] dark:hover:bg-white/[0.07]'
+                                ? 'bg-cyan-500/14 text-cyan-950 dark:text-cyan-100 border border-cyan-500/40 font-medium'
+                                : 'bg-slate-900/[0.035] dark:bg-white/[0.03] text-slate-700 dark:text-slate-300 border border-transparent hover:bg-slate-900/[0.07] dark:hover:bg-white/[0.06]'
                             }`}
                           >
                             <span className="flex items-center gap-2 min-w-0">
@@ -535,15 +770,27 @@ export function MapControlsHud({
                                 }`}
                                 aria-hidden="true"
                               />
-                              <span className="truncate">Submarine Internet Cables</span>
+                              <span className="min-w-0 text-left">
+                                <span className="block truncate leading-tight">Submarine Fiber Cables</span>
+                                <span className="block truncate text-[10px] font-normal text-slate-500 dark:text-slate-400">
+                                  Global undersea internet backbone
+                                </span>
+                              </span>
                             </span>
                             <span
-                              className={`h-2 w-2 rounded-full ${
+                              aria-hidden="true"
+                              className={`relative inline-flex h-4 w-7 shrink-0 items-center rounded-full transition-colors ${
                                 particleLayers.internetCables
-                                  ? 'bg-cyan-400 shadow-[0_0_8px_rgba(34,211,238,0.95)]'
-                                  : 'bg-slate-400/40 dark:bg-slate-600'
+                                  ? 'bg-cyan-500'
+                                  : 'bg-slate-300 dark:bg-slate-700'
                               }`}
-                            />
+                            >
+                              <span
+                                className={`inline-block h-3 w-3 transform rounded-full bg-white shadow transition-transform ${
+                                  particleLayers.internetCables ? 'translate-x-3.5' : 'translate-x-0.5'
+                                }`}
+                              />
+                            </span>
                           </button>
                         </div>
                       </div>
@@ -552,9 +799,9 @@ export function MapControlsHud({
                       <div className="border-t border-slate-900/10 dark:border-white/10 pt-3">
                         <div className="mb-1.5 flex items-center justify-between text-[10.5px]">
                           <span className="font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
-                            Earth &amp; Ocean Live
+                            Atmosphere &amp; Ocean Live
                           </span>
-                          <span className="text-[10px] text-slate-500">24–48h</span>
+                          <span className="text-[10px] text-slate-500">24–48h telemetry</span>
                         </div>
                         <div className="grid grid-cols-1 gap-1.5">
                           <button
@@ -563,18 +810,34 @@ export function MapControlsHud({
                             aria-checked={showOceanWaves}
                             data-testid="toggle-ocean-waves"
                             onClick={onToggleOceanWaves}
-                            className={`glass-interactive flex items-center justify-between rounded-xl px-2.5 py-2 text-xs ${
+                            className={`glass-interactive flex items-center justify-between gap-2 rounded-xl px-2.5 py-2 text-xs ${
                               showOceanWaves
-                                ? 'bg-sky-500/15 text-sky-950 dark:text-sky-100 border border-sky-500/40 font-medium'
-                                : 'bg-slate-900/[0.04] dark:bg-white/[0.03] text-slate-700 dark:text-slate-300 border border-transparent'
+                                ? 'bg-sky-500/14 text-sky-950 dark:text-sky-100 border border-sky-500/40 font-medium'
+                                : 'bg-slate-900/[0.035] dark:bg-white/[0.03] text-slate-700 dark:text-slate-300 border border-transparent'
                             }`}
                           >
-                            <span className="flex items-center gap-2">
-                              <Waves className="h-3.5 w-3.5 text-sky-500" aria-hidden="true" />
-                              <span>Topo Wave Lines</span>
+                            <span className="flex items-center gap-2 min-w-0">
+                              <Waves className="h-3.5 w-3.5 text-sky-500 shrink-0" aria-hidden="true" />
+                              <span className="min-w-0 text-left">
+                                <span className="block truncate leading-tight">Ocean Wave Contours</span>
+                                <span className="block truncate text-[10px] font-normal text-slate-500 dark:text-slate-400">
+                                  {oceanTurmoilCount > 0
+                                    ? `${oceanTurmoilCount} active sea turmoil zones`
+                                    : 'Live coastal currents & swells'}
+                                </span>
+                              </span>
                             </span>
-                            <span className="font-mono text-[10px] tabular-nums">
-                              {showOceanWaves ? (oceanTurmoilCount > 0 ? `ON · ${oceanTurmoilCount}` : 'ON') : 'OFF'}
+                            <span
+                              aria-hidden="true"
+                              className={`relative inline-flex h-4 w-7 shrink-0 items-center rounded-full transition-colors ${
+                                showOceanWaves ? 'bg-sky-500' : 'bg-slate-300 dark:bg-slate-700'
+                              }`}
+                            >
+                              <span
+                                className={`inline-block h-3 w-3 transform rounded-full bg-white shadow transition-transform ${
+                                  showOceanWaves ? 'translate-x-3.5' : 'translate-x-0.5'
+                                }`}
+                              />
                             </span>
                           </button>
 
@@ -584,18 +847,37 @@ export function MapControlsHud({
                             aria-checked={showWeatherDisruptions}
                             data-testid="toggle-weather-disruptions"
                             onClick={onToggleWeatherDisruptions}
-                            className={`glass-interactive flex items-center justify-between rounded-xl px-2.5 py-2 text-xs ${
+                            className={`glass-interactive flex items-center justify-between gap-2 rounded-xl px-2.5 py-2 text-xs ${
                               showWeatherDisruptions
                                 ? 'bg-rose-500/14 text-rose-950 dark:text-rose-100 border border-rose-500/40 font-medium'
-                                : 'bg-slate-900/[0.04] dark:bg-white/[0.03] text-slate-700 dark:text-slate-300 border border-transparent'
+                                : 'bg-slate-900/[0.035] dark:bg-white/[0.03] text-slate-700 dark:text-slate-300 border border-transparent'
                             }`}
                           >
-                            <span className="flex items-center gap-2">
-                              <CloudLightning className="h-3.5 w-3.5 text-rose-500" aria-hidden="true" />
-                              <span>Hazards on Map</span>
+                            <span className="flex items-center gap-2 min-w-0">
+                              <CloudLightning
+                                className="h-3.5 w-3.5 text-rose-500 shrink-0"
+                                aria-hidden="true"
+                              />
+                              <span className="min-w-0 text-left">
+                                <span className="block truncate leading-tight">Live Natural Hazards</span>
+                                <span className="block truncate text-[10px] font-normal text-slate-500 dark:text-slate-400">
+                                  {weatherDisruptionsCount} storms, quakes &amp; wildfires
+                                </span>
+                              </span>
                             </span>
-                            <span className="font-mono text-[10px] tabular-nums">
-                              {showWeatherDisruptions ? `ON · ${weatherDisruptionsCount}` : 'OFF'}
+                            <span
+                              aria-hidden="true"
+                              className={`relative inline-flex h-4 w-7 shrink-0 items-center rounded-full transition-colors ${
+                                showWeatherDisruptions
+                                  ? 'bg-rose-500'
+                                  : 'bg-slate-300 dark:bg-slate-700'
+                              }`}
+                            >
+                              <span
+                                className={`inline-block h-3 w-3 transform rounded-full bg-white shadow transition-transform ${
+                                  showWeatherDisruptions ? 'translate-x-3.5' : 'translate-x-0.5'
+                                }`}
+                              />
                             </span>
                           </button>
 
@@ -610,23 +892,26 @@ export function MapControlsHud({
                                 : 'bg-slate-900/[0.04] dark:bg-white/[0.04] text-slate-700 dark:text-slate-200 border border-slate-900/10 dark:border-white/10'
                             }`}
                           >
-                            <span>Weather &amp; Ocean Watch</span>
-                            <span className="font-mono text-[10px] text-cyan-700 dark:text-cyan-300">
-                              {weatherPanelOpen ? 'Hide' : 'Open'}
-                            </span>
+                            <span>Open Weather &amp; Hazard Feed</span>
+                            <ChevronRight
+                              className={`h-3.5 w-3.5 text-cyan-600 dark:text-cyan-300 transition-transform ${
+                                weatherPanelOpen ? 'rotate-90' : ''
+                              }`}
+                              aria-hidden="true"
+                            />
                           </button>
                         </div>
                       </div>
 
-                      {/* Map Detail Switches */}
+                      {/* Cartography Details */}
                       <div className="border-t border-slate-900/10 dark:border-white/10 pt-3">
                         <div className="mb-1.5 text-[10.5px] font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
-                          Map Detail
+                          Cartography &amp; Surface
                         </div>
-                        <div className="grid grid-cols-2 gap-1">
+                        <div className="grid grid-cols-2 gap-1.5">
                           {(
                             [
-                              { key: 'heatmap' as const, label: 'Heatmap' },
+                              { key: 'heatmap' as const, label: 'Data Heatmap' },
                               { key: 'countryBorders' as const, label: 'Borders' },
                               { key: 'graticule' as const, label: 'Lat/Lon Grid' },
                               { key: 'smallNationPins' as const, label: 'Island Pins' },
@@ -642,14 +927,19 @@ export function MapControlsHud({
                                 aria-checked={on}
                                 data-testid={`hud-toggle-${item.key}`}
                                 onClick={() => onToggleViewVisibility(item.key)}
-                                className={`glass-interactive flex items-center justify-between gap-1 rounded-xl px-2.5 py-1.5 text-[11px] ${
+                                className={`glass-interactive flex items-center justify-between gap-1.5 rounded-xl px-2.5 py-1.5 text-[11px] ${
                                   on
-                                    ? 'bg-cyan-600/14 dark:bg-cyan-500/18 text-cyan-950 dark:text-cyan-50 border border-cyan-600/30 dark:border-cyan-400/30 font-medium'
+                                    ? 'bg-cyan-600/14 dark:bg-cyan-500/18 text-cyan-950 dark:text-cyan-50 border border-cyan-600/35 dark:border-cyan-400/35 font-medium'
                                     : 'bg-slate-900/[0.04] dark:bg-white/[0.03] text-slate-500 dark:text-slate-400 border border-transparent'
                                 }`}
                               >
                                 <span className="truncate">{item.label}</span>
-                                <span className="font-mono text-[9.5px] shrink-0">{on ? 'ON' : 'OFF'}</span>
+                                <span
+                                  aria-hidden="true"
+                                  className={`h-2 w-2 rounded-full shrink-0 ${
+                                    on ? 'bg-cyan-500' : 'bg-slate-400/40 dark:bg-slate-600'
+                                  }`}
+                                />
                               </button>
                             );
                           })}
@@ -956,7 +1246,7 @@ export function MapControlsHud({
                   animate="visible"
                   exit="exit"
                   data-testid="map-studio-panel"
-                  className="pointer-events-auto w-[296px] max-w-[calc(100vw-2.5rem)] max-h-[calc(100dvh-11.5rem)] flex flex-col overflow-hidden rounded-2xl liquid-glass modal-luminous-shell"
+                  className="pointer-events-auto w-[296px] max-w-[calc(100vw-2.5rem)] max-h-[calc(100dvh-14.5rem)] flex flex-col overflow-hidden rounded-2xl liquid-glass modal-luminous-shell"
                 >
                   {/* Studio Header with Clear X Close Button */}
                   <div className="shrink-0 flex items-center justify-between gap-2 border-b border-slate-900/10 dark:border-white/10 px-3.5 py-2.5">

@@ -1,3 +1,4 @@
+import { useMemo, useState } from 'react';
 import {
   AlertCircle,
   ChevronDown,
@@ -6,6 +7,8 @@ import {
   Pause,
   Play,
   Radio,
+  Search,
+  Shuffle,
   SkipBack,
   SkipForward,
   Volume2,
@@ -15,7 +18,7 @@ import {
 import { AnimatePresence, motion } from 'motion/react';
 import type { RadioPlayerController } from '../hooks/useRadioPlayer';
 import type { CountryMetadata } from '../types/atlas';
-import { formatRadioStationMeta } from '../utils/radioStations';
+import { filterRadioStations, formatRadioStationMeta } from '../utils/radioStations';
 import { dockSlideUpVariants, popoverZoomVariants } from '../utils/motionPresets';
 import { CountryFlag } from './CountryFlag';
 import { MobileBottomSheet } from './MobileBottomSheet';
@@ -61,6 +64,7 @@ export function GlobalRadioTuner({
   onCloseMobileSheet,
   onFocusActiveCountry,
 }: GlobalRadioTunerProps) {
+  const [stationSearch, setStationSearch] = useState('');
   const {
     activeCountry,
     activeStations,
@@ -82,6 +86,11 @@ export function GlobalRadioTuner({
     toggleMute,
   } = radio;
 
+  const filteredActiveStations = useMemo(
+    () => filterRadioStations(activeStations, 'all', stationSearch),
+    [activeStations, stationSearch]
+  );
+
   if (!tunerVisible || !activeCountry) return null;
 
   const isPlaying = status === 'playing';
@@ -92,11 +101,18 @@ export function GlobalRadioTuner({
     isOnline;
 
   const currentRank = currentStation?.rank ?? 1;
+  const volumePct = muted ? 0 : Math.round(volume * 100);
+
+  const handleShuffle = () => {
+    if (activeStations.length < 2) return;
+    const pool = activeStations.filter((s) => s.id !== currentStation?.id);
+    const pick = pool[Math.floor(Math.random() * pool.length)] ?? activeStations[0];
+    playStation(pick, activeCountry, activeStations);
+  };
 
   if (isMobile) {
     return (
       <>
-        {/* Compact Single-Line Mobile Mini Bar seated directly above MobileCommandDock */}
         <AnimatePresence>
           {!mobileSheetOpen && (
             <motion.div
@@ -175,11 +191,10 @@ export function GlobalRadioTuner({
           )}
         </AnimatePresence>
 
-        {/* Full Mobile Radio Sheet */}
         <MobileBottomSheet
           open={mobileSheetOpen}
           title={`${activeCountry.name} · Live Radio`}
-          subtitle={`Top ${activeStations.length} Live Broadcasts`}
+          subtitle={`${activeStations.length} Live Broadcasts`}
           icon={<Radio className="h-5 w-5 text-cyan-600 dark:text-cyan-400" aria-hidden="true" />}
           testId="mobile-radio-sheet"
           closeLabel="Close live radio tuner"
@@ -250,7 +265,6 @@ export function GlobalRadioTuner({
     );
   }
 
-  // Desktop Persistent Docked Tuner (bottom-left above MapLegend & clear of CountryDrawer)
   return (
     <motion.aside
       variants={dockSlideUpVariants}
@@ -259,11 +273,11 @@ export function GlobalRadioTuner({
       exit="exit"
       aria-label="Live world radio tuner"
       data-testid="global-radio-tuner"
-      className={`fixed left-4 z-30 hidden w-[348px] flex-col gap-2 md:flex transition-[bottom] duration-200 ${
+      className={`fixed left-4 z-30 hidden w-[364px] flex-col gap-2 md:flex transition-[bottom] duration-200 ${
         liveFeedVisible ? 'bottom-[7.5rem]' : 'bottom-[5.5rem]'
       }`}
     >
-      {/* Expandable Top 10 Station Switcher Popover */}
+      {/* Expandable Station Switcher Popover with Quick Search */}
       <AnimatePresence>
         {tunerExpanded && (
           <motion.div
@@ -288,16 +302,42 @@ export function GlobalRadioTuner({
                   size="xs"
                 />
                 <span className="truncate font-display text-xs font-bold text-slate-950 dark:text-white">
-                  {activeCountry.name} · Top {activeStations.length}
+                  {activeCountry.name} · {activeStations.length} Stations
                 </span>
               </button>
-              <span className="font-mono text-[10px] text-slate-500 dark:text-slate-400 shrink-0">
-                Live Radio
-              </span>
+              {activeStations.length > 1 && (
+                <button
+                  type="button"
+                  onClick={handleShuffle}
+                  title="Shuffle station"
+                  aria-label="Play random station"
+                  className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[10.5px] font-semibold text-cyan-700 dark:text-cyan-300 hover:bg-cyan-500/12"
+                >
+                  <Shuffle className="h-3 w-3" aria-hidden="true" />
+                  <span>Shuffle</span>
+                </button>
+              )}
             </div>
 
-            <div className="max-h-[310px] space-y-1 overflow-y-auto pr-0.5 atlas-scroll">
-              {activeStations.map((st) => {
+            {activeStations.length > 6 && (
+              <div className="relative mb-2">
+                <Search
+                  className="pointer-events-none absolute left-2.5 top-1/2 h-3 w-3 -translate-y-1/2 text-slate-400"
+                  aria-hidden="true"
+                />
+                <input
+                  type="search"
+                  value={stationSearch}
+                  onChange={(e) => setStationSearch(e.target.value)}
+                  placeholder="Find station or genre…"
+                  aria-label="Search tuner stations"
+                  className="h-7 w-full rounded-lg border border-slate-900/10 dark:border-white/10 bg-white/75 dark:bg-slate-950/60 pl-7 pr-2 text-[11px] text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:border-cyan-500/60 focus:outline-none"
+                />
+              </div>
+            )}
+
+            <div className="max-h-[300px] space-y-1 overflow-y-auto pr-0.5 atlas-scroll">
+              {filteredActiveStations.map((st) => {
                 const active = currentStation?.id === st.id;
                 const rowPlaying = active && isPlaying;
                 return (
@@ -312,7 +352,7 @@ export function GlobalRadioTuner({
                         : 'text-slate-700 dark:text-slate-200 hover:bg-slate-900/[0.06] dark:hover:bg-white/[0.06]'
                     }`}
                   >
-                    <span className="w-5 font-mono text-[10.5px] font-bold text-cyan-700 dark:text-cyan-300 tabular-nums shrink-0">
+                    <span className="w-6 font-mono text-[10.5px] font-bold text-cyan-700 dark:text-cyan-300 tabular-nums shrink-0">
                       #{st.rank}
                     </span>
                     <div className="min-w-0 flex-1">
@@ -339,17 +379,16 @@ export function GlobalRadioTuner({
                 className="mt-2 flex w-full items-center justify-between gap-2 rounded-xl border border-cyan-600/35 dark:border-cyan-400/35 bg-cyan-600/10 dark:bg-cyan-500/14 px-2.5 py-1.5 text-[11px] font-semibold text-cyan-950 dark:text-cyan-100 hover:bg-cyan-600/18"
               >
                 <span className="truncate">Tune into {selectedCountry.name}</span>
-                <span className="font-mono text-[10px] shrink-0">Top 10</span>
+                <span className="font-mono text-[10px] shrink-0">Switch</span>
               </button>
             )}
           </motion.div>
         )}
       </AnimatePresence>
 
-      {/* Main Docked Audio Bar */}
+      {/* Main Docked Studio Audio Bar */}
       <div className="rounded-2xl liquid-glass modal-luminous-shell p-2.5">
         <div className="flex items-center gap-2.5">
-          {/* Play / Pause Primary Button */}
           <button
             type="button"
             data-testid="tuner-play-pause-btn"
@@ -367,7 +406,6 @@ export function GlobalRadioTuner({
             )}
           </button>
 
-          {/* Station & Country Info */}
           <div className="min-w-0 flex-1">
             <div className="flex items-center gap-1.5 min-w-0">
               <button
@@ -413,7 +451,6 @@ export function GlobalRadioTuner({
             </div>
           </div>
 
-          {/* Prev / Next / Expand / Close Controls */}
           <div className="flex items-center gap-0.5 shrink-0">
             <button
               type="button"
@@ -421,7 +458,7 @@ export function GlobalRadioTuner({
               disabled={activeStations.length < 2}
               onClick={playPrevStation}
               aria-label="Previous station"
-              title="Previous station in Top 10"
+              title="Previous station"
               className="flex h-7 w-7 items-center justify-center rounded-lg text-slate-600 dark:text-slate-300 hover:bg-slate-900/10 dark:hover:bg-white/10 disabled:opacity-35"
             >
               <SkipBack className="h-3.5 w-3.5" aria-hidden="true" />
@@ -432,7 +469,7 @@ export function GlobalRadioTuner({
               disabled={activeStations.length < 2}
               onClick={playNextStation}
               aria-label="Next station"
-              title="Next station in Top 10"
+              title="Next station"
               className="flex h-7 w-7 items-center justify-center rounded-lg text-slate-600 dark:text-slate-300 hover:bg-slate-900/10 dark:hover:bg-white/10 disabled:opacity-35"
             >
               <SkipForward className="h-3.5 w-3.5" aria-hidden="true" />
@@ -442,8 +479,8 @@ export function GlobalRadioTuner({
               data-testid="tuner-expand-btn"
               onClick={() => setTunerExpanded(!tunerExpanded)}
               aria-expanded={tunerExpanded}
-              aria-label={tunerExpanded ? 'Collapse station list' : 'Show Top 10 stations'}
-              title={tunerExpanded ? 'Hide Top 10 list' : 'Switch between Top 10 stations'}
+              aria-label={tunerExpanded ? 'Collapse station list' : 'Show all stations'}
+              title={tunerExpanded ? 'Hide station list' : `Browse ${activeStations.length} stations`}
               className="flex h-7 w-7 items-center justify-center rounded-lg text-slate-600 dark:text-slate-300 hover:bg-slate-900/10 dark:hover:bg-white/10"
             >
               {tunerExpanded ? (
@@ -465,7 +502,7 @@ export function GlobalRadioTuner({
           </div>
         </div>
 
-        {/* Bottom Volume Strip + Smart Context Switch / Error Recovery */}
+        {/* Bottom Audio Controls: Volume with % readout + Context Switch / Codec */}
         <div className="mt-2 flex items-center justify-between gap-2 border-t border-slate-900/8 dark:border-white/8 pt-2">
           <div className="flex items-center gap-1.5">
             <button
@@ -492,6 +529,9 @@ export function GlobalRadioTuner({
               aria-label="Radio volume"
               className="h-1 w-20 cursor-pointer accent-cyan-600 dark:accent-cyan-400"
             />
+            <span className="w-7 font-mono text-[10px] text-slate-500 dark:text-slate-400 tabular-nums">
+              {volumePct}%
+            </span>
           </div>
 
           {status === 'error' && error ? (
@@ -513,7 +553,9 @@ export function GlobalRadioTuner({
             </button>
           ) : (
             <span className="font-mono text-[10px] text-slate-500 dark:text-slate-400 tabular-nums">
-              {currentStation?.bitrateKbps ? `${currentStation.bitrateKbps} kbps ${currentStation.codec}` : currentStation?.codec ?? 'Live'}
+              {currentStation?.bitrateKbps
+                ? `${currentStation.bitrateKbps} kbps ${currentStation.codec}`
+                : currentStation?.codec ?? 'Live'}
             </span>
           )}
         </div>

@@ -5,13 +5,17 @@ import {
   BookOpen,
   CloudLightning,
   CloudSun,
+  Compass,
   Crosshair,
+  Database,
   Download,
   Droplets,
   ExternalLink,
   FileSpreadsheet,
   Globe,
+  GraduationCap,
   History,
+  Landmark,
   RefreshCw,
   Sparkles,
   Wind,
@@ -173,110 +177,215 @@ export function CountryDossierTab({
         </div>
       </div>
 
-      {/* 2. IN-APP GROKIPEDIA & WIKIPEDIA HISTORICAL DEEP-DIVE LIBRARY */}
+      {/* 2. MULTI-PERSPECTIVE IN-APP COUNTRY KNOWLEDGE LIBRARY (6 INDEPENDENT SOURCES) */}
       <section
         className="rounded-xl content-surface p-4"
-        aria-label="In-app encyclopedia and historical deep dives"
+        aria-label="Multi-perspective country knowledge library"
         data-testid="dossier-encyclopedia-section"
       >
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
             <BookOpen className="h-4 w-4 text-cyan-600 dark:text-cyan-400" aria-hidden="true" />
             <h3 className="font-display text-sm font-semibold text-slate-950 dark:text-white">
-              In-App Grokipedia &amp; Wikipedia Library
+              Multi-Perspective Knowledge Library
             </h3>
           </div>
           <span className="text-[10.5px] font-medium text-slate-500 dark:text-slate-400">
-            Opens inside app · Minimize or Fullscreen
+            6 independent sources · In-app reader
           </span>
         </div>
 
         <p className="mt-1 text-[11.5px] text-slate-600 dark:text-slate-400">
-          Read complete national profiles and deep historical timelines for {country.name} without
-          leaving LEFATSHE.WORLD.
+          Cross-check {country.name} across peer-reviewed academia, multilateral records, regional
+          field guides, civic registries, and general encyclopedias to avoid single-source bias.
         </p>
 
-        {/* 4 In-App Research Window Launchers */}
-        <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-2">
-          <button
-            type="button"
-            data-testid="dossier-open-grokipedia"
-            onClick={() => onOpenResearchWindow(country, 'grokipedia')}
-            className="glass-interactive flex items-center justify-between gap-2 rounded-lg border border-cyan-600/30 dark:border-cyan-400/30 bg-cyan-50/75 dark:bg-cyan-500/10 px-3 py-2.5 text-left hover:border-cyan-600/60 dark:hover:border-cyan-400/60"
-          >
-            <div className="min-w-0">
-              <div className="flex items-center gap-1.5 text-xs font-semibold text-cyan-950 dark:text-cyan-100">
-                <Sparkles className="h-3.5 w-3.5 text-cyan-600 dark:text-cyan-400 shrink-0" aria-hidden="true" />
-                <span className="truncate">Grokipedia · {country.name}</span>
+        {/* Primary Independent Perspectives (Beyond General Encyclopedias) */}
+        <div className="mt-3">
+          <div className="mb-1.5 text-[10px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+            Independent Academic, Multilateral &amp; Field Sources
+          </div>
+          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+            <button
+              type="button"
+              data-testid="dossier-open-openalex-research"
+              onClick={() => onOpenResearchWindow(country, 'openalex-research')}
+              className="glass-interactive flex items-center justify-between gap-2 rounded-lg border border-emerald-600/30 dark:border-emerald-400/30 bg-emerald-50/75 dark:bg-emerald-500/10 px-3 py-2.5 text-left hover:border-emerald-600/60 dark:hover:border-emerald-400/60"
+            >
+              <div className="min-w-0">
+                <div className="flex items-center gap-1.5 text-xs font-semibold text-emerald-950 dark:text-emerald-100">
+                  <GraduationCap
+                    className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400 shrink-0"
+                    aria-hidden="true"
+                  />
+                  <span className="truncate">OpenAlex Academic Research</span>
+                </div>
+                <div className="mt-0.5 text-[11px] text-slate-600 dark:text-slate-400">
+                  Top cited peer-reviewed studies &amp; journals
+                </div>
               </div>
-              <div className="mt-0.5 text-[11px] text-slate-600 dark:text-slate-400">
-                Full structured national encyclopedia entry
-              </div>
-            </div>
-            <span className="shrink-0 font-mono text-[10px] font-semibold text-cyan-700 dark:text-cyan-300">
-              In-App
-            </span>
-          </button>
+              <span className="shrink-0 font-mono text-[10px] font-semibold text-emerald-700 dark:text-emerald-300">
+                Papers
+              </span>
+            </button>
 
-          <button
-            type="button"
-            data-testid="dossier-open-grokipedia-history"
-            onClick={() => onOpenResearchWindow(country, 'grokipedia-history')}
-            className="glass-interactive flex items-center justify-between gap-2 rounded-lg border border-amber-500/35 bg-amber-50/80 dark:bg-amber-500/10 px-3 py-2.5 text-left hover:border-amber-500/65"
-          >
-            <div className="min-w-0">
-              <div className="flex items-center gap-1.5 text-xs font-semibold text-amber-950 dark:text-amber-100">
-                <History className="h-3.5 w-3.5 text-amber-600 dark:text-amber-400 shrink-0" aria-hidden="true" />
-                <span className="truncate">Grokipedia · History</span>
+            <button
+              type="button"
+              data-testid="dossier-open-worldbank-profile"
+              onClick={() => onOpenResearchWindow(country, 'worldbank-profile')}
+              className="glass-interactive flex items-center justify-between gap-2 rounded-lg border border-sky-600/30 dark:border-sky-400/30 bg-sky-50/75 dark:bg-sky-500/10 px-3 py-2.5 text-left hover:border-sky-600/60 dark:hover:border-sky-400/60"
+            >
+              <div className="min-w-0">
+                <div className="flex items-center gap-1.5 text-xs font-semibold text-sky-950 dark:text-sky-100">
+                  <Landmark
+                    className="h-3.5 w-3.5 text-sky-600 dark:text-sky-400 shrink-0"
+                    aria-hidden="true"
+                  />
+                  <span className="truncate">World Bank Institutional</span>
+                </div>
+                <div className="mt-0.5 text-[11px] text-slate-600 dark:text-slate-400">
+                  Income group, lending taxonomy &amp; national accounts
+                </div>
               </div>
-              <div className="mt-0.5 text-[11px] text-slate-600 dark:text-slate-400">
-                Jump directly to historical chapters &amp; timeline
-              </div>
-            </div>
-            <span className="shrink-0 font-mono text-[10px] font-semibold text-amber-700 dark:text-amber-300">
-              In-App
-            </span>
-          </button>
+              <span className="shrink-0 font-mono text-[10px] font-semibold text-sky-700 dark:text-sky-300">
+                Official
+              </span>
+            </button>
 
-          <button
-            type="button"
-            data-testid="dossier-open-wikipedia"
-            onClick={() => onOpenResearchWindow(country, 'wikipedia')}
-            className="glass-interactive flex items-center justify-between gap-2 rounded-lg border border-slate-900/12 dark:border-white/12 bg-slate-50/85 dark:bg-white/[0.04] px-3 py-2.5 text-left hover:border-cyan-500/45"
-          >
-            <div className="min-w-0">
-              <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-950 dark:text-white">
-                <BookOpen className="h-3.5 w-3.5 text-slate-600 dark:text-slate-300 shrink-0" aria-hidden="true" />
-                <span className="truncate">Wikipedia · {country.name}</span>
+            <button
+              type="button"
+              data-testid="dossier-open-wikivoyage"
+              onClick={() => onOpenResearchWindow(country, 'wikivoyage')}
+              className="glass-interactive flex items-center justify-between gap-2 rounded-lg border border-amber-500/35 bg-amber-50/75 dark:bg-amber-500/10 px-3 py-2.5 text-left hover:border-amber-500/65"
+            >
+              <div className="min-w-0">
+                <div className="flex items-center gap-1.5 text-xs font-semibold text-amber-950 dark:text-amber-100">
+                  <Compass
+                    className="h-3.5 w-3.5 text-amber-600 dark:text-amber-400 shrink-0"
+                    aria-hidden="true"
+                  />
+                  <span className="truncate">Wikivoyage Field Guide</span>
+                </div>
+                <div className="mt-0.5 text-[11px] text-slate-600 dark:text-slate-400">
+                  Cities, local culture, cuisine, languages &amp; transit
+                </div>
               </div>
-              <div className="mt-0.5 text-[11px] text-slate-600 dark:text-slate-400">
-                Reader mode + live Wikipedia view inside app
-              </div>
-            </div>
-            <span className="shrink-0 font-mono text-[10px] font-semibold text-slate-600 dark:text-slate-300">
-              In-App
-            </span>
-          </button>
+              <span className="shrink-0 font-mono text-[10px] font-semibold text-amber-700 dark:text-amber-300">
+                Guide
+              </span>
+            </button>
 
-          <button
-            type="button"
-            data-testid="dossier-open-wikipedia-history"
-            onClick={() => onOpenResearchWindow(country, 'wikipedia-history')}
-            className="glass-interactive flex items-center justify-between gap-2 rounded-lg border border-indigo-500/35 bg-indigo-50/80 dark:bg-indigo-500/10 px-3 py-2.5 text-left hover:border-indigo-500/65"
-          >
-            <div className="min-w-0">
-              <div className="flex items-center gap-1.5 text-xs font-semibold text-indigo-950 dark:text-indigo-100">
-                <History className="h-3.5 w-3.5 text-indigo-600 dark:text-indigo-400 shrink-0" aria-hidden="true" />
-                <span className="truncate">History of {country.name}</span>
+            <button
+              type="button"
+              data-testid="dossier-open-wikidata-civic"
+              onClick={() => onOpenResearchWindow(country, 'wikidata-civic')}
+              className="glass-interactive flex items-center justify-between gap-2 rounded-lg border border-violet-500/35 bg-violet-50/75 dark:bg-violet-500/10 px-3 py-2.5 text-left hover:border-violet-500/65"
+            >
+              <div className="min-w-0">
+                <div className="flex items-center gap-1.5 text-xs font-semibold text-violet-950 dark:text-violet-100">
+                  <Database
+                    className="h-3.5 w-3.5 text-violet-600 dark:text-violet-400 shrink-0"
+                    aria-hidden="true"
+                  />
+                  <span className="truncate">Wikidata Civic Graph</span>
+                </div>
+                <div className="mt-0.5 text-[11px] text-slate-600 dark:text-slate-400">
+                  Multilingual names, treaties &amp; open identifiers
+                </div>
               </div>
-              <div className="mt-0.5 text-[11px] text-slate-600 dark:text-slate-400">
-                Dedicated Wikipedia historical deep dive
+              <span className="shrink-0 font-mono text-[10px] font-semibold text-violet-700 dark:text-violet-300">
+                Graph
+              </span>
+            </button>
+          </div>
+        </div>
+
+        {/* General Encyclopedias & Historical Timelines */}
+        <div className="mt-3.5">
+          <div className="mb-1.5 text-[10px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+            General Encyclopedias &amp; History Archives
+          </div>
+          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+            <button
+              type="button"
+              data-testid="dossier-open-wikipedia"
+              onClick={() => onOpenResearchWindow(country, 'wikipedia')}
+              className="glass-interactive flex items-center justify-between gap-2 rounded-lg border border-slate-900/12 dark:border-white/12 bg-slate-50/85 dark:bg-white/[0.04] px-3 py-2 text-left hover:border-cyan-500/45"
+            >
+              <div className="min-w-0">
+                <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-950 dark:text-white">
+                  <BookOpen className="h-3.5 w-3.5 text-slate-600 dark:text-slate-300 shrink-0" aria-hidden="true" />
+                  <span className="truncate">Wikipedia · {country.name}</span>
+                </div>
+                <div className="mt-0.5 text-[11px] text-slate-600 dark:text-slate-400">
+                  Reader mode + live page view
+                </div>
               </div>
-            </div>
-            <span className="shrink-0 font-mono text-[10px] font-semibold text-indigo-700 dark:text-indigo-300">
-              In-App
-            </span>
-          </button>
+              <span className="shrink-0 font-mono text-[10px] font-semibold text-slate-600 dark:text-slate-300">
+                In-App
+              </span>
+            </button>
+
+            <button
+              type="button"
+              data-testid="dossier-open-wikipedia-history"
+              onClick={() => onOpenResearchWindow(country, 'wikipedia-history')}
+              className="glass-interactive flex items-center justify-between gap-2 rounded-lg border border-indigo-500/35 bg-indigo-50/75 dark:bg-indigo-500/10 px-3 py-2 text-left hover:border-indigo-500/65"
+            >
+              <div className="min-w-0">
+                <div className="flex items-center gap-1.5 text-xs font-semibold text-indigo-950 dark:text-indigo-100">
+                  <History className="h-3.5 w-3.5 text-indigo-600 dark:text-indigo-400 shrink-0" aria-hidden="true" />
+                  <span className="truncate">History of {country.name}</span>
+                </div>
+                <div className="mt-0.5 text-[11px] text-slate-600 dark:text-slate-400">
+                  Dedicated historical timeline archive
+                </div>
+              </div>
+              <span className="shrink-0 font-mono text-[10px] font-semibold text-indigo-700 dark:text-indigo-300">
+                History
+              </span>
+            </button>
+
+            <button
+              type="button"
+              data-testid="dossier-open-grokipedia"
+              onClick={() => onOpenResearchWindow(country, 'grokipedia')}
+              className="glass-interactive flex items-center justify-between gap-2 rounded-lg border border-cyan-600/30 dark:border-cyan-400/30 bg-cyan-50/75 dark:bg-cyan-500/10 px-3 py-2 text-left hover:border-cyan-600/60 dark:hover:border-cyan-400/60"
+            >
+              <div className="min-w-0">
+                <div className="flex items-center gap-1.5 text-xs font-semibold text-cyan-950 dark:text-cyan-100">
+                  <Sparkles className="h-3.5 w-3.5 text-cyan-600 dark:text-cyan-400 shrink-0" aria-hidden="true" />
+                  <span className="truncate">Grokipedia · {country.name}</span>
+                </div>
+                <div className="mt-0.5 text-[11px] text-slate-600 dark:text-slate-400">
+                  Structured AI-curated overview
+                </div>
+              </div>
+              <span className="shrink-0 font-mono text-[10px] font-semibold text-cyan-700 dark:text-cyan-300">
+                In-App
+              </span>
+            </button>
+
+            <button
+              type="button"
+              data-testid="dossier-open-grokipedia-history"
+              onClick={() => onOpenResearchWindow(country, 'grokipedia-history')}
+              className="glass-interactive flex items-center justify-between gap-2 rounded-lg border border-slate-900/12 dark:border-white/12 bg-slate-50/75 dark:bg-white/[0.03] px-3 py-2 text-left hover:border-amber-500/50"
+            >
+              <div className="min-w-0">
+                <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-900 dark:text-slate-100">
+                  <History className="h-3.5 w-3.5 text-amber-600 dark:text-amber-400 shrink-0" aria-hidden="true" />
+                  <span className="truncate">Grokipedia · History</span>
+                </div>
+                <div className="mt-0.5 text-[11px] text-slate-600 dark:text-slate-400">
+                  Direct jump to historical chapters
+                </div>
+              </div>
+              <span className="shrink-0 font-mono text-[10px] font-semibold text-slate-600 dark:text-slate-300">
+                History
+              </span>
+            </button>
+          </div>
         </div>
 
         {/* Live Wikipedia Executive Extract */}

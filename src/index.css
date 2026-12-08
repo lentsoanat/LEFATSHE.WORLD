@@ -579,6 +579,40 @@
   }
 }
 
+.cta-topo-drift-a {
+  will-change: transform;
+  animation: cta-topo-drift-a 19s ease-in-out infinite alternate;
+}
+
+.cta-topo-drift-b {
+  will-change: transform;
+  animation: cta-topo-drift-b 25s ease-in-out infinite alternate;
+}
+
+@keyframes cta-topo-drift-a {
+  0% {
+    transform: translate3d(-10px, -4px, 0) scale(1.02);
+  }
+  50% {
+    transform: translate3d(4px, 5px, 0) scale(1.045);
+  }
+  100% {
+    transform: translate3d(12px, -3px, 0) scale(1.03);
+  }
+}
+
+@keyframes cta-topo-drift-b {
+  0% {
+    transform: translate3d(9px, 4px, 0) scale(1.03);
+  }
+  50% {
+    transform: translate3d(-5px, -5px, 0) scale(1.05);
+  }
+  100% {
+    transform: translate3d(-11px, 3px, 0) scale(1.02);
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .map-camera-smooth {
     transition: none;
@@ -595,7 +629,9 @@
   .country-border-glow-pulse,
   .flag-wind-fabric,
   .flag-wind-banner-fabric,
-  .flag-wind-sheen {
+  .flag-wind-sheen,
+  .cta-topo-drift-a,
+  .cta-topo-drift-b {
     animation: none;
   }
 }

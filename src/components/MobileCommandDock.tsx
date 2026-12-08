@@ -357,7 +357,7 @@ export function MobileCommandDock({
               }`}
             >
               <Tv className="h-4 w-4 text-rose-500" aria-hidden="true" />
-              <span>{youtubePlayerOpen ? 'Hide News TV' : 'Regional News TV'}</span>
+              <span>{youtubePlayerOpen ? 'Hide Explore TV' : 'Explore TV'}</span>
             </button>
           </div>
         </div>

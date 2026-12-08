@@ -31,8 +31,14 @@ import {
   type RawUsgsPayload,
 } from './src/utils/weatherDisruptions.ts';
 import {
+  formatOpenAlexResearchArticle,
+  formatWikidataCivicArticle,
+  formatWorldBankProfileArticle,
   parseGrokipediaHtml,
   parseWikipediaExtract,
+  type RawOpenAlexWork,
+  type RawWikidataEntity,
+  type RawWorldBankCountryEntry,
 } from './src/utils/encyclopediaParser.ts';
 import {
   deriveOceanTurmoilFromDisruptions,
@@ -45,16 +51,23 @@ import {
   formatOfficialMetricValue,
 } from './src/utils/officialSources.ts';
 import {
+  buildMultiPerspectiveQueries,
   buildYouTubeNewsQuery,
+  classifyVideoPerspective,
+  formatPerspectiveLabel,
   getNewsChannelsForContext,
+  interleavePerspectiveVideos,
   isValidYouTubeChannelId,
+  normalizeYouTubePerspective,
   parseYouTubeChannelRss,
   parseYouTubeInitialDataVideos,
   titleMatchesNewsArea,
 } from './src/utils/youtubeNews.ts';
 import {
+  DEFAULT_RADIO_STATION_LIMIT,
   getCuratedFallbackStations,
   isSafeRadioStreamUrl,
+  mergeWithCuratedStations,
   rankAndSelectTopStations,
   type RawRadioBrowserStation,
 } from './src/utils/radioStations.ts';
@@ -65,6 +78,7 @@ import type {
   CountryRadioPayload,
   OfficialAgencyStatus,
   OfficialStatMetric,
+  YouTubeContentPerspective,
   YouTubeNewsChannel,
   YouTubeNewsContextKind,
   YouTubeNewsPayload,
@@ -175,6 +189,10 @@ interface GoogleNewsRssItem {
 
 const NOISE_HEADLINE_REGEX =
   /\b(gossip|celebrity|kardashian|football|soccer|premier league|champions league|la liga|serie a|bundesliga|cricket|rugby|boxing|ufc|mma|nba|nfl|mlb|nhl|tennis|golf|olympics|concert|tour dates|actor|actress|singer|rapper|divorce|wedding|scandal|murder|homicide|arrested|lottery|horoscope|zodiac|reality tv|box office|netflix|trailer|album release|red carpet|fashion week)\b/i;
+
+// Narrow safety filter for the multi-perspective Country Pulse Feed so tourism, culture, leisure, social & sports stay visible
+const FEED_SPAM_OR_VIOLENCE_REGEX =
+  /\b(murder|homicide|mass shooting|serial killer|horoscope|zodiac|lottery numbers|porn|nsfw|onlyfans|gambling promo|casino bonus)\b/i;
 
 const POSITIVE_BUSINESS_REGEX =
   /\b(launch|launches|invest|investment|funding|raises|expansion|expands|growth|breakthrough|partnership|deal|innovation|opens|hub|record|milestone|approval|clean energy|renewable|upgrade|deploy|boost|accelerates|opportunity|unicorns|unicorn|ai center|data center)\b/i;
@@ -1364,14 +1382,27 @@ export async function createExpressApp(options?: {
   app.get('/api/encyclopedia-reader', async (req, res) => {
     const countryName = sanitizeShortString(req.query.name, 100);
     const officialName = sanitizeShortString(req.query.officialName, 140);
+    const iso3 = sanitizeShortString(req.query.iso3, 8).toUpperCase();
     const rawSource = sanitizeShortString(req.query.source, 32);
-    const source: 'grokipedia' | 'grokipedia-history' | 'wikipedia' | 'wikipedia-history' =
-      rawSource === 'grokipedia' ||
-      rawSource === 'grokipedia-history' ||
-      rawSource === 'wikipedia' ||
-      rawSource === 'wikipedia-history'
-        ? rawSource
-        : 'wikipedia';
+    const allowedSources = new Set([
+      'grokipedia',
+      'grokipedia-history',
+      'wikipedia',
+      'wikipedia-history',
+      'wikivoyage',
+      'worldbank-profile',
+      'openalex-research',
+      'wikidata-civic',
+    ]);
+    const source = (allowedSources.has(rawSource) ? rawSource : 'wikipedia') as
+      | 'grokipedia'
+      | 'grokipedia-history'
+      | 'wikipedia'
+      | 'wikipedia-history'
+      | 'wikivoyage'
+      | 'worldbank-profile'
+      | 'openalex-research'
+      | 'wikidata-civic';
 
     if (!countryName) {
       res.status(400).json({ error: 'Country name is required.' });
@@ -1392,6 +1423,273 @@ export async function createExpressApp(options?: {
     );
 
     try {
+      // 1. Wikivoyage — Regional, Cultural & Travel Field Guide
+      if (source === 'wikivoyage') {
+        for (const titleSlug of slugCandidates) {
+          const apiUrl = `https://en.wikivoyage.org/w/api.php?action=query&titles=${encodeURIComponent(
+            titleSlug
+          )}&redirects=1&prop=extracts|info&inprop=url&explaintext=1&exsectionformat=wiki&format=json`;
+          try {
+            const wRes = await fetch(apiUrl, {
+              signal: AbortSignal.timeout(7500),
+              headers: wikiHeaders,
+            });
+            if (!wRes.ok) continue;
+            const json = (await wRes.json()) as {
+              query?: {
+                pages?: Record<
+                  string,
+                  { missing?: string; title?: string; extract?: string; fullurl?: string }
+                >;
+              };
+            };
+            const pages = json.query?.pages ? Object.values(json.query.pages) : [];
+            const page = pages.find((p) => !('missing' in p) && p.extract && p.extract.length > 80);
+            if (!page || !page.extract) continue;
+
+            const parsed = parseWikipediaExtract(page.extract);
+            const canonicalUrl =
+              page.fullurl && isSafeHttpUrl(page.fullurl)
+                ? page.fullurl
+                : `https://en.wikivoyage.org/wiki/${encodeURIComponent(titleSlug)}`;
+            const mobileEmbedUrl = canonicalUrl.replace(
+              'https://en.wikivoyage.org/wiki/',
+              'https://en.m.wikivoyage.org/wiki/'
+            );
+
+            res.json({
+              source,
+              providerName: 'Wikivoyage',
+              perspectiveLabel: 'Regional, Cultural & Field Guide',
+              title: `${page.title || countryName} — Regional & Cultural Field Guide`,
+              canonicalUrl,
+              embeddableUrl: isSafeHttpUrl(mobileEmbedUrl) ? mobileEmbedUrl : canonicalUrl,
+              leadParagraphs: parsed.leadParagraphs,
+              sections: parsed.sections,
+              historySectionId: parsed.historySectionId,
+              wordCount: parsed.wordCount,
+              fetchedAt: new Date().toISOString(),
+            });
+            return;
+          } catch {
+            // Try next slug
+          }
+        }
+        res.status(404).json({
+          error: `No Wikivoyage regional guide found for ${countryName}. Switch to another source above.`,
+        });
+        return;
+      }
+
+      // 2. World Bank Institutional & Development Profile
+      if (source === 'worldbank-profile') {
+        const lookupCode = /^[A-Z]{3}$/.test(iso3) ? iso3 : 'WLD';
+        const wbUrl = `https://api.worldbank.org/v2/country/${encodeURIComponent(lookupCode)}?format=json`;
+        const wbRes = await fetch(wbUrl, {
+          signal: AbortSignal.timeout(7500),
+          headers: wikiHeaders,
+        });
+        if (!wbRes.ok) {
+          res.status(404).json({
+            error: `World Bank institutional record unavailable for ${countryName}.`,
+          });
+          return;
+        }
+        const wbJson = (await wbRes.json()) as [unknown, RawWorldBankCountryEntry[]?];
+        const entry = Array.isArray(wbJson) && Array.isArray(wbJson[1]) ? wbJson[1][0] : null;
+        if (!entry) {
+          res.status(404).json({
+            error: `No World Bank sovereign profile found for ${countryName} (${lookupCode}).`,
+          });
+          return;
+        }
+
+        // Pull 4 crisp live multilateral headline indicators in parallel (best-effort)
+        const indicatorSpecs: Array<{ code: string; label: string; unit: 'usd' | 'pct' | 'years' | 'pop' }> = [
+          { code: 'NY.GDP.MKTP.CD', label: 'Gross Domestic Product (Current USD)', unit: 'usd' },
+          { code: 'NY.GDP.PCAP.CD', label: 'GDP Per Capita (Current USD)', unit: 'usd' },
+          { code: 'SP.DYN.LE00.IN', label: 'Life Expectancy at Birth', unit: 'years' },
+          { code: 'IT.NET.USER.ZS', label: 'Internet Users (% of Population)', unit: 'pct' },
+        ];
+        const summaries = (
+          await Promise.all(
+            indicatorSpecs.map(async (spec) => {
+              try {
+                const iRes = await fetch(
+                  `https://api.worldbank.org/v2/country/${encodeURIComponent(lookupCode)}/indicator/${spec.code}?format=json&mrnev=1`,
+                  { signal: AbortSignal.timeout(5000), headers: wikiHeaders }
+                );
+                if (!iRes.ok) return null;
+                const iJson = (await iRes.json()) as [unknown, Array<{ value?: number | null; date?: string }>];
+                const pt = Array.isArray(iJson) && Array.isArray(iJson[1]) ? iJson[1].find((r) => typeof r.value === 'number') : null;
+                if (!pt || typeof pt.value !== 'number') return null;
+                let valueText = String(pt.value);
+                if (spec.unit === 'usd') {
+                  if (pt.value >= 1e12) valueText = `$${(pt.value / 1e12).toFixed(2)}T`;
+                  else if (pt.value >= 1e9) valueText = `$${(pt.value / 1e9).toFixed(2)}B`;
+                  else if (pt.value >= 1e6) valueText = `$${(pt.value / 1e6).toFixed(2)}M`;
+                  else valueText = `$${Math.round(pt.value).toLocaleString()}`;
+                } else if (spec.unit === 'pct') {
+                  valueText = `${pt.value.toFixed(1)}%`;
+                } else if (spec.unit === 'years') {
+                  valueText = `${pt.value.toFixed(1)} years`;
+                }
+                return {
+                  label: spec.label,
+                  valueText,
+                  year: pt.date ? Number(pt.date) || null : null,
+                };
+              } catch {
+                return null;
+              }
+            })
+          )
+        ).filter((x): x is { label: string; valueText: string; year: number | null } => Boolean(x));
+
+        const formatted = formatWorldBankProfileArticle(countryName, lookupCode, entry, summaries);
+        res.json({
+          source,
+          providerName: 'World Bank Open Data',
+          perspectiveLabel: 'Multilateral Institutional Record',
+          title: formatted.title,
+          canonicalUrl: formatted.canonicalUrl,
+          embeddableUrl: null,
+          leadParagraphs: formatted.leadParagraphs,
+          sections: formatted.sections,
+          historySectionId: formatted.historySectionId,
+          wordCount: formatted.wordCount,
+          fetchedAt: new Date().toISOString(),
+        });
+        return;
+      }
+
+      // 3. OpenAlex — Independent Peer-Reviewed Academic Research (country-titled studies first)
+      if (source === 'openalex-research') {
+        const cleanTitleFilter = countryName.replace(/[,|]/g, ' ').trim();
+        const titleUrl = `https://api.openalex.org/works?filter=title.search:${encodeURIComponent(
+          cleanTitleFilter
+        )}&sort=cited_by_count:desc&per-page=8&mailto=atlas@lefatshe.world`;
+        let works: RawOpenAlexWork[] = [];
+        try {
+          const oaRes = await fetch(titleUrl, {
+            signal: AbortSignal.timeout(7500),
+            headers: wikiHeaders,
+          });
+          if (oaRes.ok) {
+            const oaJson = (await oaRes.json()) as { results?: RawOpenAlexWork[] };
+            works = Array.isArray(oaJson.results) ? oaJson.results : [];
+          }
+        } catch {
+          // Fall through to broader search
+        }
+
+        if (works.length < 3) {
+          const fallbackUrl = `https://api.openalex.org/works?filter=title_and_abstract.search:${encodeURIComponent(
+            cleanTitleFilter
+          )}&sort=cited_by_count:desc&per-page=8&mailto=atlas@lefatshe.world`;
+          const fbRes = await fetch(fallbackUrl, {
+            signal: AbortSignal.timeout(7500),
+            headers: wikiHeaders,
+          });
+          if (fbRes.ok) {
+            const fbJson = (await fbRes.json()) as { results?: RawOpenAlexWork[] };
+            const extra = Array.isArray(fbJson.results) ? fbJson.results : [];
+            const seen = new Set(works.map((w) => w.id || w.display_name));
+            for (const item of extra) {
+              const k = item.id || item.display_name;
+              if (k && !seen.has(k)) {
+                works.push(item);
+                seen.add(k);
+              }
+            }
+          }
+        }
+
+        if (works.length === 0) {
+          res.status(404).json({
+            error: `No peer-reviewed academic publications were returned by OpenAlex for ${countryName}.`,
+          });
+          return;
+        }
+        const formatted = formatOpenAlexResearchArticle(countryName, works);
+        res.json({
+          source,
+          providerName: 'OpenAlex Academic Index',
+          perspectiveLabel: 'Peer-Reviewed Academic Scholarship',
+          title: formatted.title,
+          canonicalUrl: formatted.canonicalUrl,
+          embeddableUrl: null,
+          leadParagraphs: formatted.leadParagraphs,
+          sections: formatted.sections,
+          historySectionId: formatted.historySectionId,
+          wordCount: formatted.wordCount,
+          fetchedAt: new Date().toISOString(),
+        });
+        return;
+      }
+
+      // 4. Wikidata — Structured Civic Knowledge Graph
+      if (source === 'wikidata-civic') {
+        const searchUrl = `https://www.wikidata.org/w/api.php?action=wbsearchentities&search=${encodeURIComponent(
+          countryName
+        )}&language=en&format=json&limit=5`;
+        const searchRes = await fetch(searchUrl, {
+          signal: AbortSignal.timeout(7000),
+          headers: wikiHeaders,
+        });
+        if (!searchRes.ok) {
+          res.status(502).json({ error: `Wikidata lookup failed for ${countryName}.` });
+          return;
+        }
+        const searchJson = (await searchRes.json()) as {
+          search?: Array<{ id?: string; description?: string; label?: string }>;
+        };
+        const candidates = Array.isArray(searchJson.search) ? searchJson.search : [];
+        const picked =
+          candidates.find((c) => /country|sovereign|state|republic|kingdom|nation/i.test(c.description || '')) ??
+          candidates[0];
+        if (!picked?.id) {
+          res.status(404).json({ error: `No Wikidata entity found for ${countryName}.` });
+          return;
+        }
+
+        const entityUrl = `https://www.wikidata.org/w/api.php?action=wbgetentities&ids=${encodeURIComponent(
+          picked.id
+        )}&props=labels|descriptions|aliases|sitelinks|claims&format=json`;
+        const entityRes = await fetch(entityUrl, {
+          signal: AbortSignal.timeout(7500),
+          headers: wikiHeaders,
+        });
+        if (!entityRes.ok) {
+          res.status(502).json({ error: `Unable to load Wikidata record ${picked.id}.` });
+          return;
+        }
+        const entityJson = (await entityRes.json()) as {
+          entities?: Record<string, RawWikidataEntity>;
+        };
+        const entity = entityJson.entities?.[picked.id];
+        if (!entity) {
+          res.status(404).json({ error: `Wikidata entity ${picked.id} returned empty payload.` });
+          return;
+        }
+
+        const formatted = formatWikidataCivicArticle(countryName, entity);
+        res.json({
+          source,
+          providerName: 'Wikidata Knowledge Graph',
+          perspectiveLabel: 'Structured Open Civic Registry',
+          title: formatted.title,
+          canonicalUrl: formatted.canonicalUrl,
+          embeddableUrl: null,
+          leadParagraphs: formatted.leadParagraphs,
+          sections: formatted.sections,
+          historySectionId: formatted.historySectionId,
+          wordCount: formatted.wordCount,
+          fetchedAt: new Date().toISOString(),
+        });
+        return;
+      }
+
       if (source === 'grokipedia' || source === 'grokipedia-history') {
         for (const slug of slugCandidates) {
           const url = `https://grokipedia.com/page/${encodeURIComponent(slug)}`;
@@ -1411,6 +1709,8 @@ export async function createExpressApp(options?: {
               res.json({
                 source,
                 providerName: 'Grokipedia',
+                perspectiveLabel:
+                  source === 'grokipedia-history' ? 'Historical Synthesis' : 'AI-Curated Encyclopedia',
                 title: parsed.title || countryName,
                 canonicalUrl: url,
                 embeddableUrl: null, // Grokipedia enforces frame-ancestors 'none'
@@ -1427,7 +1727,7 @@ export async function createExpressApp(options?: {
           }
         }
         res.status(404).json({
-          error: `No Grokipedia article found for ${countryName}. Switch to Wikipedia or Wikipedia History inside this window.`,
+          error: `No Grokipedia article found for ${countryName}. Switch to OpenAlex Research, Wikivoyage, World Bank Profile, or Wikipedia inside this window.`,
         });
         return;
       }
@@ -1482,6 +1782,8 @@ export async function createExpressApp(options?: {
           res.json({
             source,
             providerName: 'Wikipedia',
+            perspectiveLabel:
+              source === 'wikipedia-history' ? 'Collaborative History Archive' : 'Collaborative Encyclopedia',
             title: page.title || countryName,
             canonicalUrl,
             embeddableUrl: isSafeHttpUrl(mobileEmbedUrl) ? mobileEmbedUrl : canonicalUrl,
@@ -1499,7 +1801,7 @@ export async function createExpressApp(options?: {
 
       res.status(404).json({ error: `Unable to load Wikipedia article for ${countryName}.` });
     } catch (err) {
-      const message = err instanceof Error ? err.message : 'Unable to fetch encyclopedia article.';
+      const message = err instanceof Error ? err.message : 'Unable to fetch source dossier.';
       console.error('[LEFATSHE.WORLD /api/encyclopedia-reader error]', err);
       res.status(502).json({ error: message });
     }
@@ -2814,29 +3116,259 @@ export async function createExpressApp(options?: {
     }
 
     try {
-      const [reliefwebRes, econNews, societyNews] = await Promise.allSettled([
+      const [
+        reliefwebRes,
+        econNews,
+        societyNews,
+        tourismNews,
+        leisureNews,
+        socialSportsNews,
+        redditRes,
+      ] = await Promise.allSettled([
         fetch(
-          `https://api.reliefweb.int/v1/reports?appname=lefatshe-atlas&limit=5&preset=latest&filter[field]=country.iso3&filter[value]=${encodeURIComponent(rawIso3)}&fields[include][]=title&fields[include][]=date.created&fields[include][]=source.shortname&fields[include][]=url`,
+          `https://api.reliefweb.int/v1/reports?appname=lefatshe-atlas&limit=4&preset=latest&filter[field]=country.iso3&filter[value]=${encodeURIComponent(rawIso3)}&fields[include][]=title&fields[include][]=date.created&fields[include][]=source.shortname&fields[include][]=url`,
           {
-            signal: AbortSignal.timeout(5000),
+            signal: AbortSignal.timeout(4500),
             headers: { Accept: 'application/json', 'User-Agent': 'LEFATSHE.WORLD/2.0' },
           }
         ).then((r) => (r.ok ? r.json() : null)),
         fetchGoogleNewsRss(
-          `"${countryName}" (economy OR IMF OR "World Bank" OR trade OR energy OR AI OR startup OR labor) when:7d`,
-          10
+          `"${countryName}" (economy OR IMF OR "World Bank" OR trade OR energy OR AI OR startup OR labor) when:10d`,
+          6
         ),
         fetchGoogleNewsRss(
-          `"${countryName}" (WHO OR "United Nations" OR health OR climate OR infrastructure OR agriculture OR education) when:7d`,
-          10
+          `"${countryName}" (WHO OR "United Nations" OR health OR climate OR infrastructure OR agriculture OR education) when:10d`,
+          6
         ),
+        fetchGoogleNewsRss(
+          `"${countryName}" (tourism OR travel OR safari OR beach OR "national park" OR UNESCO OR destination OR resort OR airline) when:14d`,
+          6
+        ),
+        fetchGoogleNewsRss(
+          `"${countryName}" (culture OR festival OR cuisine OR food OR music OR film OR art OR nightlife OR fashion OR heritage OR museum) when:14d`,
+          6
+        ),
+        fetchGoogleNewsRss(
+          `"${countryName}" (viral OR TikTok OR YouTube OR Instagram OR Reddit OR creators OR trending OR football OR rugby OR cricket OR concert) when:14d`,
+          6
+        ),
+        fetch(
+          `https://www.reddit.com/search.json?q=${encodeURIComponent(countryName)}&sort=hot&t=month&limit=4&raw_json=1`,
+          {
+            signal: AbortSignal.timeout(3500),
+            headers: {
+              Accept: 'application/json',
+              'User-Agent': 'LEFATSHE.WORLD/2.0 (atlas-country-pulse)',
+            },
+          }
+        )
+          .then((r) => (r.ok ? r.json() : null))
+          .catch(() => null),
       ]);
 
-      const items: CountryLiveFeedItem[] = [];
       const seenHeadlines = new Set<string>();
       const sourcesUsed = new Set<string>();
+      const buckets: CountryLiveFeedItem[][] = [];
+      let itemCounter = 0;
 
-      // 1. UN OCHA ReliefWeb official humanitarian & agency reports
+      const pushUnique = (
+        bucket: CountryLiveFeedItem[],
+        item: Omit<CountryLiveFeedItem, 'id'>,
+        prefix: string
+      ) => {
+        if (!item.headline || FEED_SPAM_OR_VIOLENCE_REGEX.test(item.headline)) return;
+        const norm = item.headline.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim().slice(0, 64);
+        if (!norm || seenHeadlines.has(norm)) return;
+        seenHeadlines.add(norm);
+        sourcesUsed.add(item.sourceName);
+        bucket.push({
+          ...item,
+          id: `${prefix}-${rawIso3}-${itemCounter++}`,
+        });
+      };
+
+      const buildRssBucket = (
+        rssItems: GoogleNewsRssItem[],
+        fallback: {
+          subject: CountryLiveFeedItem['subject'];
+          subjectLabel: string;
+          targetTab: CountryLiveFeedItem['targetTab'];
+          targetSectorId?: CountryLiveFeedItem['targetSectorId'];
+          kind: CountryLiveFeedItem['kind'];
+        },
+        prefix: string
+      ): CountryLiveFeedItem[] => {
+        const bucket: CountryLiveFeedItem[] = [];
+        for (const newsItem of rssItems) {
+          const classified = classifyFeedHeadlineTarget(newsItem.title);
+          const useFallback = classified.subject === 'overview';
+          const resolvedSubject = useFallback ? fallback.subject : classified.subject;
+          const resolvedKind: CountryLiveFeedItem['kind'] =
+            resolvedSubject === 'tourism'
+              ? 'tourism'
+              : resolvedSubject === 'leisure'
+                ? 'leisure'
+                : resolvedSubject === 'social'
+                  ? 'social'
+                  : resolvedSubject === 'sports'
+                    ? 'sports'
+                    : fallback.kind;
+
+          pushUnique(
+            bucket,
+            {
+              subject: resolvedSubject,
+              subjectLabel: useFallback ? fallback.subjectLabel : classified.subjectLabel,
+              headline: newsItem.title,
+              sourceName: newsItem.sourceName || 'Live Feed',
+              collectedAtLabel: formatRelativePubLabel(newsItem.pubDate),
+              targetTab: useFallback ? fallback.targetTab : classified.targetTab,
+              targetSectorId: useFallback ? fallback.targetSectorId : classified.targetSectorId,
+              url: newsItem.link,
+              kind: resolvedKind,
+            },
+            prefix
+          );
+        }
+        return bucket;
+      };
+
+      // 1. Tourism & Travel perspective
+      if (tourismNews.status === 'fulfilled' && tourismNews.value.length > 0) {
+        buckets.push(
+          buildRssBucket(
+            tourismNews.value,
+            {
+              subject: 'tourism',
+              subjectLabel: 'Tourism & Travel',
+              targetTab: 'sectors',
+              targetSectorId: 'tourism',
+              kind: 'tourism',
+            },
+            'tour'
+          )
+        );
+      }
+
+      // 2. Culture, Food & Leisure perspective
+      if (leisureNews.status === 'fulfilled' && leisureNews.value.length > 0) {
+        buckets.push(
+          buildRssBucket(
+            leisureNews.value,
+            {
+              subject: 'leisure',
+              subjectLabel: 'Culture & Leisure',
+              targetTab: 'human-interest',
+              kind: 'leisure',
+            },
+            'cult'
+          )
+        );
+      }
+
+      // 3. Social Media, Creators & Sports perspective (+ graceful public Reddit discussions)
+      const socialBucket: CountryLiveFeedItem[] = [];
+      if (redditRes.status === 'fulfilled' && redditRes.value) {
+        const children = (
+          redditRes.value as {
+            data?: {
+              children?: Array<{
+                data?: {
+                  title?: string;
+                  permalink?: string;
+                  subreddit_name_prefixed?: string;
+                  created_utc?: number;
+                  over_18?: boolean;
+                  score?: number;
+                };
+              }>;
+            };
+          }
+        ).data?.children;
+        if (Array.isArray(children)) {
+          for (const child of children.slice(0, 3)) {
+            const post = child?.data;
+            if (!post || post.over_18 || !post.title) continue;
+            const title = sanitizeShortString(post.title, 170);
+            const permalink =
+              typeof post.permalink === 'string' && post.permalink.startsWith('/r/')
+                ? `https://www.reddit.com${post.permalink}`
+                : null;
+            const safeUrl = permalink && isSafeHttpUrl(permalink) ? permalink : null;
+            const subLabel = sanitizeShortString(post.subreddit_name_prefixed, 36) || 'Reddit';
+            const pubIso =
+              typeof post.created_utc === 'number' && Number.isFinite(post.created_utc)
+                ? new Date(post.created_utc * 1000).toISOString()
+                : null;
+            pushUnique(
+              socialBucket,
+              {
+                subject: 'social',
+                subjectLabel: 'Social & Viral',
+                headline: title,
+                sourceName: subLabel,
+                collectedAtLabel: formatRelativePubLabel(pubIso),
+                targetTab: 'ai-trends',
+                url: safeUrl,
+                kind: 'social',
+              },
+              'soc'
+            );
+          }
+        }
+      }
+      if (socialSportsNews.status === 'fulfilled' && socialSportsNews.value.length > 0) {
+        socialBucket.push(
+          ...buildRssBucket(
+            socialSportsNews.value,
+            {
+              subject: 'social',
+              subjectLabel: 'Social & Viral',
+              targetTab: 'ai-trends',
+              kind: 'social',
+            },
+            'soc'
+          )
+        );
+      }
+      if (socialBucket.length > 0) {
+        buckets.push(socialBucket);
+      }
+
+      // 4. Economy, Tech & Policy news
+      if (econNews.status === 'fulfilled' && econNews.value.length > 0) {
+        buckets.push(
+          buildRssBucket(
+            econNews.value,
+            {
+              subject: 'economy',
+              subjectLabel: 'Economy & News',
+              targetTab: 'macro',
+              kind: 'news',
+            },
+            'econ'
+          )
+        );
+      }
+
+      // 5. Society, Health & Climate news
+      if (societyNews.status === 'fulfilled' && societyNews.value.length > 0) {
+        buckets.push(
+          buildRssBucket(
+            societyNews.value,
+            {
+              subject: 'health-un',
+              subjectLabel: 'Health & Society',
+              targetTab: 'macro',
+              kind: 'news',
+            },
+            'socn'
+          )
+        );
+      }
+
+      // 6. UN OCHA ReliefWeb official humanitarian & agency reports
+      const reliefBucket: CountryLiveFeedItem[] = [];
       if (reliefwebRes.status === 'fulfilled' && reliefwebRes.value) {
         const rwData = (reliefwebRes.value as {
           data?: Array<{
@@ -2850,66 +3382,56 @@ export async function createExpressApp(options?: {
           }>;
         }).data;
         if (Array.isArray(rwData)) {
-          for (const entry of rwData.slice(0, 5)) {
+          for (const entry of rwData.slice(0, 4)) {
             const title = sanitizeShortString(entry.fields?.title, 180);
             if (!title) continue;
-            const norm = title.toLowerCase().slice(0, 64);
-            if (seenHeadlines.has(norm)) continue;
-            seenHeadlines.add(norm);
             const agency = entry.fields?.source?.[0]?.shortname?.trim() || 'UN OCHA ReliefWeb';
             const link = entry.fields?.url && isSafeHttpUrl(entry.fields.url) ? entry.fields.url : null;
             const classified = classifyFeedHeadlineTarget(title);
             sourcesUsed.add('UN OCHA ReliefWeb');
-            items.push({
-              id: `rw-${entry.id ?? items.length}`,
-              subject: classified.subject === 'overview' ? 'human-interest' : classified.subject,
-              subjectLabel: classified.subject === 'overview' ? 'UN ReliefWeb' : classified.subjectLabel,
-              headline: title,
-              sourceName: `${agency} (UN ReliefWeb)`,
-              collectedAtLabel: formatRelativePubLabel(entry.fields?.date?.created),
-              targetTab: classified.subject === 'overview' ? 'human-interest' : classified.targetTab,
-              targetSectorId: classified.targetSectorId,
-              url: link,
-              kind: 'humanitarian',
-            });
+            pushUnique(
+              reliefBucket,
+              {
+                subject: classified.subject === 'overview' ? 'human-interest' : classified.subject,
+                subjectLabel: classified.subject === 'overview' ? 'UN ReliefWeb' : classified.subjectLabel,
+                headline: title,
+                sourceName: `${agency} (UN ReliefWeb)`,
+                collectedAtLabel: formatRelativePubLabel(entry.fields?.date?.created),
+                targetTab: classified.subject === 'overview' ? 'human-interest' : classified.targetTab,
+                targetSectorId: classified.targetSectorId,
+                url: link,
+                kind: 'humanitarian',
+              },
+              'rw'
+            );
           }
         }
       }
+      if (reliefBucket.length > 0) {
+        buckets.push(reliefBucket);
+      }
 
-      // 2. Live multi-subject news dispatches (filtered cleanly against sports/gossip noise)
-      const rssCombined = [
-        ...(econNews.status === 'fulfilled' ? econNews.value : []),
-        ...(societyNews.status === 'fulfilled' ? societyNews.value : []),
-      ];
-
-      for (const newsItem of rssCombined) {
-        if (items.length >= 16) break;
-        if (NOISE_HEADLINE_REGEX.test(newsItem.title)) continue;
-        const norm = newsItem.title.toLowerCase().slice(0, 64);
-        if (seenHeadlines.has(norm)) continue;
-        seenHeadlines.add(norm);
-
-        const classified = classifyFeedHeadlineTarget(newsItem.title);
-        sourcesUsed.add(newsItem.sourceName || 'Live News RSS');
-        items.push({
-          id: `rss-${rawIso3}-${items.length}`,
-          subject: classified.subject,
-          subjectLabel: classified.subjectLabel,
-          headline: newsItem.title,
-          sourceName: newsItem.sourceName || 'Live News',
-          collectedAtLabel: formatRelativePubLabel(newsItem.pubDate),
-          targetTab: classified.targetTab,
-          targetSectorId: classified.targetSectorId,
-          url: newsItem.link,
-          kind: 'news',
-        });
+      // Round-robin interleave across perspectives so tourism, culture, social, sports & news appear together
+      const items: CountryLiveFeedItem[] = [];
+      const MAX_SERVER_FEED_ITEMS = 20;
+      let cursor = 0;
+      let madeProgress = true;
+      while (items.length < MAX_SERVER_FEED_ITEMS && madeProgress) {
+        madeProgress = false;
+        for (const bucket of buckets) {
+          if (cursor < bucket.length && items.length < MAX_SERVER_FEED_ITEMS) {
+            items.push(bucket[cursor]);
+            madeProgress = true;
+          }
+        }
+        cursor += 1;
       }
 
       const payload: CountryLiveFeedPayload = {
         iso3: rawIso3,
         countryName,
         fetchedAt: new Date().toISOString(),
-        sourcesUsed: Array.from(sourcesUsed).slice(0, 8),
+        sourcesUsed: Array.from(sourcesUsed).slice(0, 10),
         items,
       };
 
@@ -2921,8 +3443,12 @@ export async function createExpressApp(options?: {
     }
   });
 
-  // Live YouTube Area News & Regional News Channels Endpoint (15-minute in-memory cache)
+  // Live Multi-Perspective Country & Regional YouTube TV Endpoint (15-minute in-memory cache)
   const youtubeNewsCache = new Map<string, { data: YouTubeNewsPayload; ts: number }>();
+  const youtubePerspectiveBucketCache = new Map<
+    string,
+    { videos: YouTubeVideoItem[]; ts: number }
+  >();
   const YOUTUBE_NEWS_TTL = 1000 * 60 * 15;
 
   app.get('/api/youtube/news', async (req, res) => {
@@ -2941,6 +3467,10 @@ export async function createExpressApp(options?: {
     const region = sanitizeShortString(req.query.region, 64);
     const customQuery = sanitizeShortString(req.query.q, 140);
     const rawChannelId = sanitizeShortString(req.query.channelId, 40);
+    const rawPerspective = sanitizeShortString(req.query.perspective, 24);
+    const perspective = normalizeYouTubePerspective(
+      rawPerspective || (kind === 'country' || kind === 'region' ? 'all' : 'news')
+    );
     const force = req.query.refresh === '1';
 
     if (!areaName && !customQuery && !rawChannelId) {
@@ -2951,9 +3481,10 @@ export async function createExpressApp(options?: {
     const query = buildYouTubeNewsQuery({
       areaName: areaName || customQuery,
       kind,
+      perspective,
       queryOverride: customQuery || undefined,
     });
-    const contextKey = `${kind}:${iso3 || areaName.toLowerCase()}:${rawChannelId || 'all'}`;
+    const contextKey = `${kind}:${iso3 || areaName.toLowerCase()}:${perspective}:${rawChannelId || 'all'}`;
 
     const cached = youtubeNewsCache.get(contextKey);
     if (!force && cached && Date.now() - cached.ts < YOUTUBE_NEWS_TTL) {
@@ -2973,26 +3504,114 @@ export async function createExpressApp(options?: {
       'Accept-Language': 'en-US,en;q=0.9',
     };
 
-    try {
-      // 1. Live YouTube Search for latest videos about this exact country / point of interest
-      const searchUrl = `https://www.youtube.com/results?search_query=${encodeURIComponent(query)}&hl=en&gl=US`;
-      const searchPromise: Promise<YouTubeVideoItem[]> = fetch(searchUrl, {
+    const fetchYouTubeSearch = (searchQuery: string, limit: number): Promise<YouTubeVideoItem[]> => {
+      const searchUrl = `https://www.youtube.com/results?search_query=${encodeURIComponent(searchQuery)}&hl=en&gl=US`;
+      return fetch(searchUrl, {
         signal: AbortSignal.timeout(7000),
         headers: ytHeaders,
       })
         .then((r) => (r.ok ? r.text() : ''))
-        .then((html) => (html ? parseYouTubeInitialDataVideos(html, 10) : []))
+        .then((html) => (html ? parseYouTubeInitialDataVideos(html, limit) : []))
         .catch(() => []);
+    };
 
-      // 2. Official YouTube Atom RSS feeds for the top local/regional news channels (or specific requested channel)
+    try {
+      const useMultiPerspectiveSearch =
+        perspective === 'all' &&
+        (kind === 'country' || kind === 'region') &&
+        !customQuery &&
+        !rawChannelId;
+
+      const bucketAreaKey = (iso3 || areaName || customQuery).toLowerCase();
+      const buildFallbackPerspectiveQuery = (
+        area: string,
+        p: YouTubeContentPerspective
+      ): string => {
+        switch (p) {
+          case 'tourism':
+            return `${area} travel tourism`;
+          case 'leisure':
+            return `${area} culture food music`;
+          case 'social':
+            return `${area} daily life vlog`;
+          case 'economy':
+            return `${area} economy business`;
+          case 'sports':
+            return `${area} sports highlights`;
+          default:
+            return `${area} news`;
+        }
+      };
+
+      // 1. Live YouTube Search: either multi-perspective blend (Tourism, Culture/Leisure, Social, News) or focused perspective
+      const searchPromise: Promise<YouTubeVideoItem[]> = useMultiPerspectiveSearch
+        ? Promise.all(
+            buildMultiPerspectiveQueries(areaName || customQuery).map(async (entry) => {
+              let found = await fetchYouTubeSearch(entry.query, 5);
+              if (found.length === 0 && (areaName || customQuery)) {
+                found = await fetchYouTubeSearch(
+                  buildFallbackPerspectiveQuery(areaName || customQuery, entry.perspective),
+                  5
+                );
+              }
+              const tagged = found.map((v) => ({
+                ...v,
+                perspective: classifyVideoPerspective(v.title, entry.perspective),
+              }));
+              if (tagged.length > 0) {
+                setBoundedCache(
+                  youtubePerspectiveBucketCache,
+                  `${bucketAreaKey}:${entry.perspective}`,
+                  { videos: tagged, ts: Date.now() },
+                  240
+                );
+              }
+              return {
+                perspective: entry.perspective,
+                videos: tagged,
+              };
+            })
+          ).then((batches) => interleavePerspectiveVideos(batches, 16))
+        : (async () => {
+            const targetPerspective = perspective === 'all' ? 'news' : perspective;
+            let found = await fetchYouTubeSearch(query, 12);
+            if (found.length === 0 && (areaName || customQuery) && !customQuery) {
+              found = await fetchYouTubeSearch(
+                buildFallbackPerspectiveQuery(areaName, targetPerspective),
+                12
+              );
+            }
+            if (found.length > 0) {
+              const tagged = found.map((v) => ({
+                ...v,
+                perspective: classifyVideoPerspective(v.title, targetPerspective),
+              }));
+              setBoundedCache(
+                youtubePerspectiveBucketCache,
+                `${bucketAreaKey}:${targetPerspective}`,
+                { videos: tagged, ts: Date.now() },
+                240
+              );
+              return tagged;
+            }
+            const cachedBucket = youtubePerspectiveBucketCache.get(
+              `${bucketAreaKey}:${targetPerspective}`
+            );
+            if (cachedBucket && Date.now() - cachedBucket.ts < YOUTUBE_NEWS_TTL) {
+              return cachedBucket.videos;
+            }
+            return [];
+          })();
+
+      // 2. Official YouTube Atom RSS feeds for the top local/regional channels (or specific requested channel)
       const rssTargets: YouTubeNewsChannel[] = [];
       if (rawChannelId && isValidYouTubeChannelId(rawChannelId)) {
         const known = matchedChannels.find((c) => c.channelId === rawChannelId);
         rssTargets.push(
           known ?? {
             channelId: rawChannelId,
-            name: areaName || 'News Channel',
-            scopeLabel: 'YouTube News Channel',
+            name: areaName || 'Channel',
+            scopeLabel: 'YouTube Channel',
             regionTag: region || 'Regional',
           }
         );
@@ -3010,7 +3629,14 @@ export async function createExpressApp(options?: {
           },
         })
           .then((r) => (r.ok ? r.text() : ''))
-          .then((xml) => (xml ? parseYouTubeChannelRss(xml, channel, 5) : []))
+          .then((xml) =>
+            xml
+              ? parseYouTubeChannelRss(xml, channel, 5).map((v) => ({
+                  ...v,
+                  perspective: classifyVideoPerspective(v.title, 'news'),
+                }))
+              : []
+          )
           .catch(() => [] as YouTubeVideoItem[]);
       });
 
@@ -3030,18 +3656,21 @@ export async function createExpressApp(options?: {
         }
       }
 
-      // Discover any additional local/news YouTube channels directly from live search results
+      // Discover additional creators, tourism guides, lifestyle & local channels directly from live search results
       const combinedChannels: YouTubeNewsChannel[] = [...matchedChannels];
       const knownChannelIds = new Set(combinedChannels.map((c) => c.channelId));
       for (const vid of searchVideos) {
-        if (combinedChannels.length >= 9) break;
+        if (combinedChannels.length >= 10) break;
         if (vid.channelId && !knownChannelIds.has(vid.channelId)) {
           knownChannelIds.add(vid.channelId);
+          const scopeTag = vid.perspective
+            ? formatPerspectiveLabel(vid.perspective)
+            : `${areaName || 'Area'} Coverage`;
           combinedChannels.push({
             channelId: vid.channelId,
             name: vid.channelName,
-            scopeLabel: `${areaName || 'Area'} Coverage`,
-            regionTag: region || 'Local / Search',
+            scopeLabel: scopeTag,
+            regionTag: region || 'Creator / Local',
           });
         }
       }
@@ -3054,17 +3683,34 @@ export async function createExpressApp(options?: {
       const relevantChannels = channelVideos.filter(placeFilter);
       const effectiveChannelVideos =
         relevantChannels.length > 0 ? relevantChannels : channelVideos;
-      const videos =
-        relevantSearch.length > 0
-          ? relevantSearch
-          : searchVideos.length > 0
-            ? searchVideos.slice(0, 8)
-            : effectiveChannelVideos.slice(0, 8);
+
+      // For news/economy keep strict area match when available; for tourism/culture/social/all preserve creator vlogs
+      const isStrictNewsMode = perspective === 'news' || perspective === 'economy';
+      let videos: YouTubeVideoItem[];
+      if (isStrictNewsMode) {
+        videos =
+          relevantSearch.length > 0
+            ? relevantSearch
+            : searchVideos.length > 0
+              ? searchVideos.slice(0, 10)
+              : effectiveChannelVideos.slice(0, 10);
+      } else if (relevantSearch.length >= 6) {
+        // Place area-explicit titles first, followed by creator vlogs returned for this country query
+        const seen = new Set(relevantSearch.map((v) => v.videoId));
+        const extra = searchVideos.filter((v) => !seen.has(v.videoId));
+        videos = [...relevantSearch, ...extra].slice(0, 14);
+      } else {
+        videos =
+          searchVideos.length > 0
+            ? searchVideos.slice(0, 14)
+            : effectiveChannelVideos.slice(0, 10);
+      }
 
       const payload: YouTubeNewsPayload = {
         contextKey,
         areaName: areaName || query,
         kind,
+        perspective,
         query,
         videos,
         channelVideos: effectiveChannelVideos.slice(0, 10),
@@ -3072,11 +3718,14 @@ export async function createExpressApp(options?: {
         fetchedAt: new Date().toISOString(),
       };
 
-      setBoundedCache(youtubeNewsCache, contextKey, { data: payload, ts: Date.now() }, 220);
+      // Only persist full 15m cache when search returned genuine results (avoid sticking transient empty-search fallbacks)
+      if (searchVideos.length > 0 || rawChannelId) {
+        setBoundedCache(youtubeNewsCache, contextKey, { data: payload, ts: Date.now() }, 220);
+      }
       res.json(payload);
     } catch (err) {
       console.error('[LEFATSHE /api/youtube/news error]', err);
-      res.status(502).json({ error: 'Unable to load YouTube news videos right now.' });
+      res.status(502).json({ error: 'Unable to load country TV videos right now.' });
     }
   });
 
@@ -3196,36 +3845,39 @@ export async function createExpressApp(options?: {
       let rawStations: RawRadioBrowserStation[] = [];
       if (/^[A-Z]{2}$/.test(iso2)) {
         rawStations = await queryRadioBrowserMirrors(
-          `/json/stations/bycountrycodeexact/${encodeURIComponent(iso2)}?hidebroken=true&order=clickcount&reverse=true&limit=80`
+          `/json/stations/bycountrycodeexact/${encodeURIComponent(iso2)}?hidebroken=true&order=clickcount&reverse=true&limit=120`
         );
       }
 
       let ranked = rankAndSelectTopStations(rawStations, {
         iso2,
         countryName,
-        limit: 10,
+        limit: DEFAULT_RADIO_STATION_LIMIT,
       });
 
-      // Fallback search by country name if exact ISO2 code returned fewer than 10 playable stations
-      if (ranked.length < 10 && countryName && countryName.length >= 3) {
+      // Fallback search by country name if exact ISO2 code returned fewer than 16 playable stations
+      if (ranked.length < 16 && countryName && countryName.length >= 3) {
         const byName = await queryRadioBrowserMirrors(
-          `/json/stations/bycountry/${encodeURIComponent(countryName)}?hidebroken=true&order=clickcount&reverse=true&limit=60`
+          `/json/stations/bycountry/${encodeURIComponent(countryName)}?hidebroken=true&order=clickcount&reverse=true&limit=90`
         );
         if (byName.length > 0) {
           ranked = rankAndSelectTopStations([...rawStations, ...byName], {
             iso2,
             countryName,
-            limit: 10,
+            limit: DEFAULT_RADIO_STATION_LIMIT,
           });
         }
       }
 
       let source: CountryRadioPayload['source'] = 'radio-browser';
-      if (ranked.length === 0 && iso2) {
+      if (iso2) {
         const curated = getCuratedFallbackStations(iso2, countryName);
-        if (curated.length > 0) {
+        if (ranked.length === 0 && curated.length > 0) {
           ranked = curated;
           source = 'curated-fallback';
+        } else if (curated.length > 0) {
+          // Always prioritize live-verified flagship stations (e.g. Metro FM in ZA) and top up with live Radio Browser stations
+          ranked = mergeWithCuratedStations(curated, ranked, DEFAULT_RADIO_STATION_LIMIT);
         }
       }
 
@@ -3233,7 +3885,7 @@ export async function createExpressApp(options?: {
         iso2,
         iso3,
         countryName,
-        stations: ranked.slice(0, 10),
+        stations: ranked.slice(0, DEFAULT_RADIO_STATION_LIMIT),
         source,
         fetchedAt: new Date().toISOString(),
       };

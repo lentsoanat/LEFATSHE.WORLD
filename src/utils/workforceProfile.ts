@@ -1,4 +1,4 @@
-import type { IndustrySectorId, SectorWorkforceProfile } from '../types/atlas';
+import type { IndustrySectorId, SectorWorkforceProfile } from '../types/atlas.ts';
 
 function finiteOrNull(value: unknown): number | null {
   return typeof value === 'number' && Number.isFinite(value) ? value : null;

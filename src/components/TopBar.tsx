@@ -828,11 +828,11 @@ export function TopBar({
                     }}
                     className="fixed z-[80] overflow-y-auto rounded-2xl liquid-glass modal-luminous-shell p-3.5 atlas-scroll"
                   >
-                    {/* Appearance Theme Segmented Switch */}
+                    {/* Visual Map Style Swatch Cards */}
                     <div>
                       <div className="mb-2 flex items-center justify-between">
                         <span className="text-[11px] font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
-                          Map Style
+                          Atlas Surface Style
                         </span>
                         <span className="hidden sm:inline font-mono text-[10px] text-slate-500">
                           Key: T
@@ -842,10 +842,22 @@ export function TopBar({
                         role="group"
                         aria-label="Visual display mode"
                         data-testid="theme-switcher"
-                        className="grid grid-cols-3 gap-1 rounded-xl bg-slate-900/[0.06] dark:bg-slate-950/65 p-1 border border-slate-900/10 dark:border-white/10"
+                        className="grid grid-cols-3 gap-2"
                       >
-                        {THEME_OPTIONS.map(({ id, label, title, Icon }) => {
+                        {THEME_OPTIONS.map(({ id, label, title }) => {
                           const active = visualTheme === id;
+                          const swatchBg =
+                            id === 'dark'
+                              ? 'bg-gradient-to-br from-[#061124] via-[#0d2240] to-[#083344]'
+                              : id === 'light'
+                                ? 'bg-gradient-to-br from-[#f8fafc] via-[#e2e8f0] to-[#bae6fd]'
+                                : 'bg-gradient-to-br from-[#08203e] via-[#0e4a7b] to-[#1e7a56]';
+                          const globeDot =
+                            id === 'dark'
+                              ? 'bg-gradient-to-br from-cyan-400/80 via-slate-700 to-slate-900 ring-1 ring-cyan-400/50'
+                              : id === 'light'
+                                ? 'bg-gradient-to-br from-sky-300 via-emerald-200 to-slate-100 ring-1 ring-slate-400/50'
+                                : 'bg-gradient-to-br from-emerald-400 via-sky-500 to-indigo-900 ring-1 ring-white/60';
                           return (
                             <button
                               key={id}
@@ -854,78 +866,116 @@ export function TopBar({
                               aria-pressed={active}
                               title={title}
                               data-testid={`theme-btn-${id}`}
-                              className={`glass-interactive flex min-h-[36px] items-center justify-center gap-1.5 rounded-lg py-1.5 text-[11.5px] font-medium transition-colors ${
+                              className={`glass-interactive group flex flex-col items-center gap-1.5 rounded-xl border p-2 text-center transition-all ${
                                 active
-                                  ? id === 'photoreal'
-                                    ? 'bg-sky-500/25 text-sky-950 dark:text-sky-100 border border-sky-400/45'
-                                    : 'bg-cyan-600/18 dark:bg-cyan-500/22 text-cyan-950 dark:text-cyan-50 border border-cyan-600/35 dark:border-cyan-400/40'
-                                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-950 dark:hover:text-white border border-transparent'
+                                  ? 'border-cyan-500/65 bg-cyan-500/12 text-cyan-950 dark:text-cyan-50 shadow-sm'
+                                  : 'border-slate-900/10 dark:border-white/10 bg-slate-900/[0.03] dark:bg-white/[0.03] text-slate-700 dark:text-slate-300 hover:border-cyan-500/35'
                               }`}
                             >
-                              <Icon className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                              <span>{label}</span>
+                              <div
+                                className={`relative flex h-10 w-full items-center justify-center overflow-hidden rounded-lg ${swatchBg}`}
+                                aria-hidden="true"
+                              >
+                                <span className={`h-6 w-6 rounded-full shadow-md ${globeDot}`} />
+                                {active && (
+                                  <span className="absolute right-1 top-1 flex h-3.5 w-3.5 items-center justify-center rounded-full bg-cyan-500 text-white">
+                                    <Check className="h-2.5 w-2.5" />
+                                  </span>
+                                )}
+                              </div>
+                              <span className="text-[11px] font-semibold leading-none">{label}</span>
                             </button>
                           );
                         })}
                       </div>
 
-                      <button
-                        type="button"
-                        role="switch"
-                        aria-checked={reducedTransparency}
-                        data-testid="toggle-reduced-transparency"
-                        onClick={onToggleReducedTransparency}
-                        className="mt-2 flex min-h-[38px] w-full items-center justify-between rounded-xl px-2.5 py-1.5 text-xs text-slate-700 dark:text-slate-200 hover:bg-slate-900/[0.06] dark:hover:bg-white/[0.06] transition-colors"
-                      >
-                        <span className="flex items-center gap-2">
-                          <Contrast className="h-3.5 w-3.5 text-slate-500 dark:text-slate-400" aria-hidden="true" />
-                          <span>High Contrast Glass</span>
-                        </span>
-                        <span
-                          className={`font-mono text-[10px] font-semibold ${
-                            reducedTransparency
-                              ? 'text-cyan-700 dark:text-cyan-300'
-                              : 'text-slate-400 dark:text-slate-500'
-                          }`}
-                        >
-                          {reducedTransparency ? 'ON' : 'OFF'}
-                        </span>
-                      </button>
-                    </div>
-
-                    {/* Workspace Panels */}
-                    <div className="mt-3 border-t border-slate-900/10 dark:border-white/10 pt-3">
-                      <div className="mb-1.5 flex items-center justify-between">
-                        <span className="text-[11px] font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
-                          Workspace Panels
-                        </span>
+                      <div className="mt-2.5 grid grid-cols-1 gap-1.5">
                         <button
                           type="button"
-                          data-testid="view-reset-default-btn"
-                          onClick={onResetDefaultLayout}
-                          className="text-[11px] font-medium text-cyan-700 dark:text-cyan-300 hover:underline"
+                          role="switch"
+                          aria-checked={reducedTransparency}
+                          data-testid="toggle-reduced-transparency"
+                          onClick={onToggleReducedTransparency}
+                          className="flex min-h-[40px] w-full items-center justify-between gap-2 rounded-xl border border-slate-900/8 dark:border-white/8 bg-slate-900/[0.025] dark:bg-white/[0.025] px-2.5 py-1.5 text-left text-xs text-slate-800 dark:text-slate-200 hover:bg-slate-900/[0.06] dark:hover:bg-white/[0.06] transition-colors"
                         >
-                          Reset
+                          <span className="flex items-center gap-2 min-w-0">
+                            <Contrast className="h-3.5 w-3.5 shrink-0 text-cyan-600 dark:text-cyan-400" aria-hidden="true" />
+                            <span className="min-w-0">
+                              <span className="block font-medium leading-tight">High Contrast Glass</span>
+                              <span className="block text-[10px] text-slate-500 dark:text-slate-400">
+                                Solid opaque panels for crisp legibility
+                              </span>
+                            </span>
+                          </span>
+                          <span
+                            aria-hidden="true"
+                            className={`relative inline-flex h-4 w-7 shrink-0 items-center rounded-full transition-colors ${
+                              reducedTransparency ? 'bg-cyan-500' : 'bg-slate-300 dark:bg-slate-700'
+                            }`}
+                          >
+                            <span
+                              className={`inline-block h-3 w-3 transform rounded-full bg-white shadow transition-transform ${
+                                reducedTransparency ? 'translate-x-3.5' : 'translate-x-0.5'
+                              }`}
+                            />
+                          </span>
                         </button>
                       </div>
-                      <div className="space-y-1">
+                    </div>
+
+                    {/* Workspace & HUD Visibility */}
+                    <div className="mt-3 border-t border-slate-900/10 dark:border-white/10 pt-3">
+                      <div className="mb-2 flex items-center justify-between">
+                        <span className="text-[11px] font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
+                          Screen &amp; HUD Panels
+                        </span>
+                        <div className="flex items-center gap-2.5">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              onToggleFocusMode();
+                              onClosePopovers();
+                            }}
+                            className="text-[10.5px] font-medium text-slate-600 dark:text-slate-400 hover:text-cyan-700 dark:hover:text-cyan-300"
+                          >
+                            {focusMode ? 'Show UI' : 'Zen Mode'}
+                          </button>
+                          <button
+                            type="button"
+                            data-testid="view-reset-default-btn"
+                            onClick={onResetDefaultLayout}
+                            className="text-[10.5px] font-medium text-cyan-700 dark:text-cyan-300 hover:underline"
+                          >
+                            Reset
+                          </button>
+                        </div>
+                      </div>
+                      <div className="space-y-1.5">
                         <button
                           type="button"
                           role="switch"
                           aria-checked={legendVisible}
                           data-testid="view-toggle-mapLegend"
                           onClick={onToggleLegendVisible}
-                          className="flex min-h-[36px] w-full items-center justify-between rounded-xl px-2.5 py-1.5 text-xs text-slate-700 dark:text-slate-200 hover:bg-slate-900/[0.06] dark:hover:bg-white/[0.06] transition-colors"
+                          className="flex min-h-[38px] w-full items-center justify-between gap-2 rounded-xl px-2.5 py-1.5 text-left text-xs text-slate-800 dark:text-slate-200 hover:bg-slate-900/[0.06] dark:hover:bg-white/[0.06] transition-colors"
                         >
-                          <span>Map Legend</span>
+                          <span className="min-w-0">
+                            <span className="block font-medium leading-tight">Map Legend</span>
+                            <span className="block text-[10px] text-slate-500 dark:text-slate-400">
+                              Active metric color scale &amp; unit range
+                            </span>
+                          </span>
                           <span
-                            className={`font-mono text-[10px] font-semibold ${
-                              legendVisible
-                                ? 'text-cyan-700 dark:text-cyan-300'
-                                : 'text-slate-400 dark:text-slate-500'
+                            aria-hidden="true"
+                            className={`relative inline-flex h-4 w-7 shrink-0 items-center rounded-full transition-colors ${
+                              legendVisible ? 'bg-cyan-500' : 'bg-slate-300 dark:bg-slate-700'
                             }`}
                           >
-                            {legendVisible ? 'ON' : 'OFF'}
+                            <span
+                              className={`inline-block h-3 w-3 transform rounded-full bg-white shadow transition-transform ${
+                                legendVisible ? 'translate-x-3.5' : 'translate-x-0.5'
+                              }`}
+                            />
                           </span>
                         </button>
 
@@ -935,17 +985,27 @@ export function TopBar({
                           aria-checked={viewVisibility.bottomDock}
                           data-testid="view-toggle-bottomDock"
                           onClick={() => onToggleViewVisibility('bottomDock')}
-                          className="flex min-h-[36px] w-full items-center justify-between rounded-xl px-2.5 py-1.5 text-xs text-slate-700 dark:text-slate-200 hover:bg-slate-900/[0.06] dark:hover:bg-white/[0.06] transition-colors"
+                          className="flex min-h-[38px] w-full items-center justify-between gap-2 rounded-xl px-2.5 py-1.5 text-left text-xs text-slate-800 dark:text-slate-200 hover:bg-slate-900/[0.06] dark:hover:bg-white/[0.06] transition-colors"
                         >
-                          <span>Summary Dock</span>
+                          <span className="min-w-0">
+                            <span className="block font-medium leading-tight">Summary Dock</span>
+                            <span className="block text-[10px] text-slate-500 dark:text-slate-400">
+                              Bottom KPI bar, live radio &amp; TV controls
+                            </span>
+                          </span>
                           <span
-                            className={`font-mono text-[10px] font-semibold ${
+                            aria-hidden="true"
+                            className={`relative inline-flex h-4 w-7 shrink-0 items-center rounded-full transition-colors ${
                               viewVisibility.bottomDock
-                                ? 'text-cyan-700 dark:text-cyan-300'
-                                : 'text-slate-400 dark:text-slate-500'
+                                ? 'bg-cyan-500'
+                                : 'bg-slate-300 dark:bg-slate-700'
                             }`}
                           >
-                            {viewVisibility.bottomDock ? 'ON' : 'OFF'}
+                            <span
+                              className={`inline-block h-3 w-3 transform rounded-full bg-white shadow transition-transform ${
+                                viewVisibility.bottomDock ? 'translate-x-3.5' : 'translate-x-0.5'
+                              }`}
+                            />
                           </span>
                         </button>
 
@@ -955,17 +1015,27 @@ export function TopBar({
                           aria-checked={viewVisibility.countryLiveFeed}
                           data-testid="view-toggle-countryLiveFeed"
                           onClick={() => onToggleViewVisibility('countryLiveFeed')}
-                          className="flex min-h-[36px] w-full items-center justify-between rounded-xl px-2.5 py-1.5 text-xs text-slate-700 dark:text-slate-200 hover:bg-slate-900/[0.06] dark:hover:bg-white/[0.06] transition-colors"
+                          className="flex min-h-[38px] w-full items-center justify-between gap-2 rounded-xl px-2.5 py-1.5 text-left text-xs text-slate-800 dark:text-slate-200 hover:bg-slate-900/[0.06] dark:hover:bg-white/[0.06] transition-colors"
                         >
-                          <span>Country Live Feed Ticker</span>
+                          <span className="min-w-0">
+                            <span className="block font-medium leading-tight">Country Live Ticker</span>
+                            <span className="block text-[10px] text-slate-500 dark:text-slate-400">
+                              Real-time headlines &amp; official agency signals
+                            </span>
+                          </span>
                           <span
-                            className={`font-mono text-[10px] font-semibold ${
+                            aria-hidden="true"
+                            className={`relative inline-flex h-4 w-7 shrink-0 items-center rounded-full transition-colors ${
                               viewVisibility.countryLiveFeed
-                                ? 'text-cyan-700 dark:text-cyan-300'
-                                : 'text-slate-400 dark:text-slate-500'
+                                ? 'bg-cyan-500'
+                                : 'bg-slate-300 dark:bg-slate-700'
                             }`}
                           >
-                            {viewVisibility.countryLiveFeed ? 'ON' : 'OFF'}
+                            <span
+                              className={`inline-block h-3 w-3 transform rounded-full bg-white shadow transition-transform ${
+                                viewVisibility.countryLiveFeed ? 'translate-x-3.5' : 'translate-x-0.5'
+                              }`}
+                            />
                           </span>
                         </button>
 
@@ -979,17 +1049,25 @@ export function TopBar({
                             onToggleWeatherPanel();
                             onClosePopovers();
                           }}
-                          className="flex min-h-[36px] w-full items-center justify-between rounded-xl px-2.5 py-1.5 text-xs text-slate-700 dark:text-slate-200 hover:bg-slate-900/[0.06] dark:hover:bg-white/[0.06] transition-colors"
+                          className="flex min-h-[38px] w-full items-center justify-between gap-2 rounded-xl px-2.5 py-1.5 text-left text-xs text-slate-800 dark:text-slate-200 hover:bg-slate-900/[0.06] dark:hover:bg-white/[0.06] transition-colors"
                         >
-                          <span>Weather &amp; Ocean Watch</span>
+                          <span className="min-w-0">
+                            <span className="block font-medium leading-tight">Weather &amp; Ocean Watch</span>
+                            <span className="block text-[10px] text-slate-500 dark:text-slate-400">
+                              NASA EONET, GDACS &amp; USGS alert feed
+                            </span>
+                          </span>
                           <span
-                            className={`font-mono text-[10px] font-semibold ${
-                              weatherPanelOpen
-                                ? 'text-cyan-700 dark:text-cyan-300'
-                                : 'text-slate-400 dark:text-slate-500'
+                            aria-hidden="true"
+                            className={`relative inline-flex h-4 w-7 shrink-0 items-center rounded-full transition-colors ${
+                              weatherPanelOpen ? 'bg-cyan-500' : 'bg-slate-300 dark:bg-slate-700'
                             }`}
                           >
-                            {weatherPanelOpen ? 'ON' : 'OFF'}
+                            <span
+                              className={`inline-block h-3 w-3 transform rounded-full bg-white shadow transition-transform ${
+                                weatherPanelOpen ? 'translate-x-3.5' : 'translate-x-0.5'
+                              }`}
+                            />
                           </span>
                         </button>
                       </div>

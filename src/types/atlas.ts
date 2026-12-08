@@ -594,7 +594,11 @@ export type EncyclopediaSourceId =
   | 'grokipedia'
   | 'grokipedia-history'
   | 'wikipedia'
-  | 'wikipedia-history';
+  | 'wikipedia-history'
+  | 'wikivoyage'
+  | 'worldbank-profile'
+  | 'openalex-research'
+  | 'wikidata-civic';
 
 export interface EncyclopediaSection {
   id: string;
@@ -605,7 +609,14 @@ export interface EncyclopediaSection {
 
 export interface EncyclopediaArticle {
   source: EncyclopediaSourceId;
-  providerName: 'Grokipedia' | 'Wikipedia';
+  providerName:
+    | 'Grokipedia'
+    | 'Wikipedia'
+    | 'Wikivoyage'
+    | 'World Bank Open Data'
+    | 'OpenAlex Academic Index'
+    | 'Wikidata Knowledge Graph';
+  perspectiveLabel?: string;
   title: string;
   canonicalUrl: string;
   embeddableUrl: string | null;
@@ -722,7 +733,11 @@ export type LiveFeedSubject =
   | 'human-interest'
   | 'labor'
   | 'demographics'
-  | 'weather';
+  | 'weather'
+  | 'tourism'
+  | 'leisure'
+  | 'social'
+  | 'sports';
 
 export interface CountryLiveFeedItem {
   id: string;
@@ -735,7 +750,15 @@ export interface CountryLiveFeedItem {
   targetTab: DrawerTab;
   targetSectorId?: IndustrySectorId;
   url?: string | null;
-  kind: 'news' | 'official' | 'humanitarian' | 'weather';
+  kind:
+    | 'news'
+    | 'official'
+    | 'humanitarian'
+    | 'weather'
+    | 'tourism'
+    | 'leisure'
+    | 'social'
+    | 'sports';
 }
 
 export interface CountryLiveFeedPayload {
@@ -783,6 +806,15 @@ export type YouTubeNewsContextKind =
   | 'turmoil'
   | 'region';
 
+export type YouTubeContentPerspective =
+  | 'all'
+  | 'news'
+  | 'tourism'
+  | 'leisure'
+  | 'social'
+  | 'economy'
+  | 'sports';
+
 export interface YouTubeNewsContext {
   id: string;
   areaName: string;
@@ -791,6 +823,7 @@ export interface YouTubeNewsContext {
   iso3?: string;
   region?: string;
   queryOverride?: string;
+  perspective?: YouTubeContentPerspective;
 }
 
 export interface YouTubeVideoItem {
@@ -804,6 +837,7 @@ export interface YouTubeVideoItem {
   thumbnailUrl: string;
   isLive: boolean;
   sourceKind: 'search' | 'channel';
+  perspective?: Exclude<YouTubeContentPerspective, 'all'>;
 }
 
 export interface YouTubeNewsChannel {
@@ -819,6 +853,7 @@ export interface YouTubeNewsPayload {
   contextKey: string;
   areaName: string;
   kind: YouTubeNewsContextKind;
+  perspective?: YouTubeContentPerspective;
   query: string;
   videos: YouTubeVideoItem[];
   channelVideos: YouTubeVideoItem[];

@@ -1,8 +1,99 @@
 import type {
+  YouTubeContentPerspective,
   YouTubeNewsChannel,
   YouTubeNewsContext,
   YouTubeVideoItem,
-} from '../types/atlas';
+} from '../types/atlas.ts';
+
+export interface YouTubePerspectiveOption {
+  id: YouTubeContentPerspective;
+  label: string;
+  shortLabel: string;
+  description: string;
+}
+
+export const YOUTUBE_PERSPECTIVE_OPTIONS: YouTubePerspectiveOption[] = [
+  {
+    id: 'all',
+    label: 'All Perspectives',
+    shortLabel: 'All',
+    description: 'News, tourism, culture, leisure & social life',
+  },
+  {
+    id: 'tourism',
+    label: 'Tourism & Travel',
+    shortLabel: 'Tourism',
+    description: 'Destinations, landscapes, travel guides & nature',
+  },
+  {
+    id: 'leisure',
+    label: 'Culture & Leisure',
+    shortLabel: 'Culture',
+    description: 'Cuisine, music, art, festivals & lifestyle',
+  },
+  {
+    id: 'social',
+    label: 'Social & Life',
+    shortLabel: 'Social',
+    description: 'Daily life vlogs, local creators & street voices',
+  },
+  {
+    id: 'news',
+    label: 'News & Affairs',
+    shortLabel: 'News',
+    description: 'Current headlines, reporting & national updates',
+  },
+  {
+    id: 'economy',
+    label: 'Economy & Tech',
+    shortLabel: 'Economy',
+    description: 'Business, startups, trade & infrastructure',
+  },
+  {
+    id: 'sports',
+    label: 'Sports & Events',
+    shortLabel: 'Sports',
+    description: 'Football, athletics, stadium culture & highlights',
+  },
+];
+
+export function normalizeYouTubePerspective(raw: unknown): YouTubeContentPerspective {
+  const val = typeof raw === 'string' ? raw.trim().toLowerCase() : '';
+  if (
+    val === 'all' ||
+    val === 'news' ||
+    val === 'tourism' ||
+    val === 'leisure' ||
+    val === 'social' ||
+    val === 'economy' ||
+    val === 'sports'
+  ) {
+    return val;
+  }
+  return 'all';
+}
+
+export function formatPerspectiveLabel(
+  perspective: YouTubeContentPerspective | undefined
+): string {
+  switch (perspective) {
+    case 'all':
+      return 'All Perspectives';
+    case 'tourism':
+      return 'Tourism';
+    case 'leisure':
+      return 'Culture & Leisure';
+    case 'social':
+      return 'Social & Life';
+    case 'economy':
+      return 'Economy';
+    case 'sports':
+      return 'Sports';
+    case 'news':
+    default:
+      return 'News';
+  }
+}
 
 const YOUTUBE_VIDEO_ID_RE = /^[A-Za-z0-9_-]{11}$/;
 const YOUTUBE_CHANNEL_ID_RE = /^[A-Za-z0-9_-]{16,32}$/;
@@ -199,7 +290,124 @@ export function buildYouTubeChannelUrl(channelId: string): string | null {
   return `https://www.youtube.com/channel/${channelId}`;
 }
 
-export function buildYouTubeNewsQuery(ctx: Pick<YouTubeNewsContext, 'areaName' | 'kind' | 'queryOverride'>): string {
+export function buildYouTubePerspectiveQuery(
+  areaName: string,
+  perspective: YouTubeContentPerspective
+): string {
+  const cleanArea = areaName.replace(/[\r\n\t]+/g, ' ').trim().slice(0, 90);
+  if (!cleanArea) return 'world culture travel news';
+
+  switch (perspective) {
+    case 'tourism':
+      return `${cleanArea} travel guide tourism destinations things to do`;
+    case 'leisure':
+      return `${cleanArea} food culture music lifestyle documentary`;
+    case 'social':
+      return `${cleanArea} daily life vlog street interview local creators`;
+    case 'economy':
+      return `${cleanArea} economy business innovation infrastructure`;
+    case 'sports':
+      return `${cleanArea} sports football athletics highlights culture`;
+    case 'all':
+      return `${cleanArea} travel culture daily life news`;
+    case 'news':
+    default:
+      return `${cleanArea} latest news today`;
+  }
+}
+
+export function buildMultiPerspectiveQueries(
+  areaName: string
+): Array<{ perspective: Exclude<YouTubeContentPerspective, 'all'>; query: string }> {
+  const perspectives: Array<Exclude<YouTubeContentPerspective, 'all'>> = [
+    'tourism',
+    'leisure',
+    'social',
+    'news',
+  ];
+  return perspectives.map((perspective) => ({
+    perspective,
+    query: buildYouTubePerspectiveQuery(areaName, perspective),
+  }));
+}
+
+export function classifyVideoPerspective(
+  title: string,
+  fallback: Exclude<YouTubeContentPerspective, 'all'> = 'news'
+): Exclude<YouTubeContentPerspective, 'all'> {
+  const lower = title.toLowerCase();
+  if (
+    /\b(football|soccer|rugby|cricket|stadium|highlights|goals|match|afcon|fifa|marathon|athletics|olympics|championship|premier league|basketball)\b/.test(
+      lower
+    )
+  ) {
+    return 'sports';
+  }
+  if (
+    /\b(vlog|day in the life|living in|daily life|street interview|locals|reaction|tiktok|trending|viral|podcast|creator|expat|moving to|cost of living|meet the)\b/.test(
+      lower
+    )
+  ) {
+    return 'social';
+  }
+  if (
+    /\b(street food|food|cuisine|recipe|music|amapiano|afrobeats|festival|concert|art|museum|dance|nightlife|fashion|restaurant|cooking|culture|heritage|cinema|film)\b/.test(
+      lower
+    )
+  ) {
+    return 'leisure';
+  }
+  if (
+    /\b(travel|tourism|visit|places to visit|things to do|guide|safari|beach|island|resort|national park|itinerary|backpacking|hotel|scenic|4k walk|drone|city tour|guided tour)\b/.test(
+      lower
+    )
+  ) {
+    return 'tourism';
+  }
+  if (
+    /\b(economy|gdp|startup|business|tech|investment|trade|market|bank|inflation|industry|infrastructure|port|energy)\b/.test(
+      lower
+    )
+  ) {
+    return 'economy';
+  }
+  return fallback;
+}
+
+/**
+ * Round-robin interleaves videos from multiple perspective buckets so the default
+ * "All Perspectives" view immediately showcases tourism, culture, social life, and news.
+ */
+export function interleavePerspectiveVideos(
+  batches: Array<{
+    perspective: Exclude<YouTubeContentPerspective, 'all'>;
+    videos: YouTubeVideoItem[];
+  }>,
+  limit = 16
+): YouTubeVideoItem[] {
+  const merged: YouTubeVideoItem[] = [];
+  const seen = new Set<string>();
+  const maxBatchLen = batches.reduce((acc, b) => Math.max(acc, b.videos.length), 0);
+
+  for (let idx = 0; idx < maxBatchLen && merged.length < limit; idx++) {
+    for (const batch of batches) {
+      if (merged.length >= limit) break;
+      const vid = batch.videos[idx];
+      if (!vid || seen.has(vid.videoId)) continue;
+      seen.add(vid.videoId);
+      merged.push({
+        ...vid,
+        perspective: vid.perspective ?? classifyVideoPerspective(vid.title, batch.perspective),
+      });
+    }
+  }
+
+  return merged;
+}
+
+export function buildYouTubeNewsQuery(
+  ctx: Pick<YouTubeNewsContext, 'areaName' | 'kind' | 'queryOverride' | 'perspective'>
+): string {
   if (ctx.queryOverride && ctx.queryOverride.trim()) {
     return ctx.queryOverride.trim().slice(0, 140);
   }
@@ -214,10 +422,14 @@ export function buildYouTubeNewsQuery(ctx: Pick<YouTubeNewsContext, 'areaName' |
     case 'turmoil':
       return `${cleanArea} ocean storm tsunami news update`;
     case 'region':
-      return `${cleanArea} latest breaking news economy today`;
+      return ctx.perspective && ctx.perspective !== 'news'
+        ? buildYouTubePerspectiveQuery(cleanArea, ctx.perspective)
+        : `${cleanArea} latest breaking news economy today`;
     case 'country':
     default:
-      return `${cleanArea} latest news today`;
+      return ctx.perspective
+        ? buildYouTubePerspectiveQuery(cleanArea, ctx.perspective)
+        : `${cleanArea} latest news today`;
   }
 }
 

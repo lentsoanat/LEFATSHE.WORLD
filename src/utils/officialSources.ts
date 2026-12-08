@@ -307,6 +307,51 @@ export function classifyFeedHeadlineTarget(text: string): {
     };
   }
   if (
+    /\b(tourism|tourist|tourists|travel|safari|beach|beaches|resort|national park|unesco|ecotourism|backpacking|hotel|visitors|vacation|sightseeing|traveler|traveller|destination)\b/.test(
+      lower
+    )
+  ) {
+    return {
+      subject: 'tourism',
+      subjectLabel: 'Tourism & Travel',
+      targetTab: 'sectors',
+      targetSectorId: 'tourism',
+    };
+  }
+  if (
+    /\b(tiktok|youtube|instagram|reddit|viral|trending|creator|creators|influencer|podcast|social media|vlog|street interview|meme|online community|livestream)\b/.test(
+      lower
+    )
+  ) {
+    return {
+      subject: 'social',
+      subjectLabel: 'Social & Viral',
+      targetTab: 'ai-trends',
+    };
+  }
+  if (
+    /\b(cuisine|street food|restaurant|culinary|music|afrobeats|amapiano|concert|festival|film|cinema|movie|museum|gallery|nightlife|fashion|art exhibition|theatre|leisure|lifestyle)\b/.test(
+      lower
+    )
+  ) {
+    return {
+      subject: 'leisure',
+      subjectLabel: 'Culture & Leisure',
+      targetTab: 'human-interest',
+    };
+  }
+  if (
+    /\b(football|soccer|rugby|cricket|athletics|marathon|stadium|afcon|fifa|olympics|championship|tournament|premier league|basketball|tennis|boxing)\b/.test(
+      lower
+    )
+  ) {
+    return {
+      subject: 'sports',
+      subjectLabel: 'Sports & Events',
+      targetTab: 'human-interest',
+    };
+  }
+  if (
     /\b(ai|artificial intelligence|startup|fintech|tech|software|cloud|data center|5g|telecom|cyber|digital|innovation|semiconductor)\b/.test(
       lower
     )
@@ -524,12 +569,12 @@ export function buildMergedCountryLiveFeed(params: {
     });
   }
 
-  // Interleave live server dispatches (news & ReliefWeb) with official multi-agency snapshots
+  // Interleave live multi-perspective dispatches (tourism, leisure, social, sports, news) with official snapshots
   const merged: CountryLiveFeedItem[] = [];
   const maxLen = Math.max(serverItems.length, synthetic.length);
   for (let i = 0; i < maxLen; i++) {
     if (i < serverItems.length) merged.push(serverItems[i]);
     if (i < synthetic.length) merged.push(synthetic[i]);
   }
-  return merged.slice(0, 20);
+  return merged.slice(0, 26);
 }

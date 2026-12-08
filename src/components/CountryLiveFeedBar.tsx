@@ -20,7 +20,11 @@ interface CountryLiveFeedBarProps {
 }
 
 const SUBJECT_FILTER_OPTIONS: Array<{ value: 'all' | LiveFeedSubject; label: string }> = [
-  { value: 'all', label: 'All Subjects' },
+  { value: 'all', label: 'All Perspectives' },
+  { value: 'tourism', label: 'Tourism & Travel' },
+  { value: 'leisure', label: 'Culture & Leisure' },
+  { value: 'social', label: 'Social & Viral' },
+  { value: 'sports', label: 'Sports & Events' },
   { value: 'economy', label: 'Economy & IMF' },
   { value: 'health-un', label: 'WHO & UN SDG' },
   { value: 'ai-trends', label: 'AI & Tech' },
@@ -33,6 +37,14 @@ const SUBJECT_FILTER_OPTIONS: Array<{ value: 'all' | LiveFeedSubject; label: str
 
 function getSubjectAccentClass(subject: LiveFeedSubject): string {
   switch (subject) {
+    case 'tourism':
+      return 'text-teal-700 dark:text-teal-300';
+    case 'leisure':
+      return 'text-fuchsia-700 dark:text-fuchsia-300';
+    case 'social':
+      return 'text-indigo-700 dark:text-indigo-300';
+    case 'sports':
+      return 'text-lime-700 dark:text-lime-300';
     case 'health-un':
       return 'text-emerald-700 dark:text-emerald-300';
     case 'economy':
@@ -72,7 +84,7 @@ export function CountryLiveFeedBar({
   const shouldScroll = filteredItems.length >= 2 && !paused;
   // Duplicate items only for seamless infinite marquee loop when scrolling
   const renderItems = shouldScroll ? [...filteredItems, ...filteredItems] : filteredItems;
-  const durationSec = Math.max(28, filteredItems.length * 9);
+  const durationSec = Math.max(30, filteredItems.length * 8.5);
 
   return (
     <motion.section
@@ -80,7 +92,7 @@ export function CountryLiveFeedBar({
       initial="hidden"
       animate="visible"
       exit="exit"
-      aria-label="Country live intelligence feed"
+      aria-label="Country multi-perspective live feed"
       data-testid="country-live-feed-bar"
       className="fixed inset-x-0 bottom-0 z-30 flex h-10 items-center border-t border-slate-900/12 dark:border-white/12 bg-white/92 dark:bg-[#080E1B]/95 backdrop-blur-md shadow-[0_-6px_24px_-12px_rgba(15,23,42,0.28)]"
     >
@@ -105,12 +117,12 @@ export function CountryLiveFeedBar({
               {country.name}
             </span>
             <span className="hidden md:inline font-mono text-[10px] uppercase tracking-wider text-cyan-700 dark:text-cyan-300">
-              Live Feed
+              Pulse Feed
             </span>
           </button>
         ) : (
           <span className="font-display text-xs font-semibold text-slate-800 dark:text-slate-200 whitespace-nowrap">
-            Country Live Feed
+            Country Pulse Feed
           </span>
         )}
       </div>
@@ -119,18 +131,18 @@ export function CountryLiveFeedBar({
       <div className="relative flex h-full min-w-0 flex-1 items-center overflow-hidden">
         {!country ? (
           <div className="truncate px-3 text-xs text-slate-600 dark:text-slate-400">
-            Click any country on the map or search bar to stream its live UN, WHO, IMF, World Bank, and news dispatches.
+            Click any country on the map or search bar to stream news, tourism, culture, leisure, social trends, and official data.
           </div>
         ) : loading && filteredItems.length === 0 ? (
           <div className="truncate px-3 text-xs text-slate-600 dark:text-slate-400">
-            Streaming live official metrics &amp; news dispatches for {country.name}…
+            Streaming news, tourism, culture, social pulse &amp; official data for {country.name}…
           </div>
         ) : filteredItems.length === 0 ? (
           <div className="flex items-center gap-2 truncate px-3 text-xs text-slate-600 dark:text-slate-400">
             <span>
               {subjectFilter === 'all'
-                ? `No live dispatches currently available for ${country.name}.`
-                : `No items in this subject for ${country.name}.`}
+                ? `No live stories currently available for ${country.name}.`
+                : `No items in this perspective for ${country.name}.`}
             </span>
             {subjectFilter !== 'all' && (
               <button

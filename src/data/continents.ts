@@ -1,4 +1,4 @@
-import type { ContinentId, CountryMetadata, RegionFocus } from '../types/atlas';
+import type { ContinentId, CountryMetadata, RegionFocus } from '../types/atlas.ts';
 
 export interface SubregionOption {
   id: string;

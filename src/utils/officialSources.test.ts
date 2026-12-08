@@ -105,6 +105,23 @@ test('classifyFeedHeadlineTarget routes subject headlines to the right drawer ta
   const relief = classifyFeedHeadlineTarget('UN OCHA ReliefWeb food security and humanitarian update');
   assert.equal(relief.subject, 'human-interest');
   assert.equal(relief.targetTab, 'human-interest');
+
+  const tourism = classifyFeedHeadlineTarget('Morocco launches new UNESCO eco-tourism safari routes');
+  assert.equal(tourism.subject, 'tourism');
+  assert.equal(tourism.targetTab, 'sectors');
+  assert.equal(tourism.targetSectorId, 'tourism');
+
+  const leisure = classifyFeedHeadlineTarget('Cape Town summer jazz festival and street food showcase');
+  assert.equal(leisure.subject, 'leisure');
+  assert.equal(leisure.targetTab, 'human-interest');
+
+  const social = classifyFeedHeadlineTarget('Lagos TikTok creators go viral with daily street style trends');
+  assert.equal(social.subject, 'social');
+  assert.equal(social.targetTab, 'ai-trends');
+
+  const sports = classifyFeedHeadlineTarget('Springboks rugby stadium match draws record crowd');
+  assert.equal(sports.subject, 'sports');
+  assert.equal(sports.targetTab, 'human-interest');
 });
 
 test('buildMergedCountryLiveFeed merges server headlines with WHO, IMF, UNSD, ILO and weather data', () => {

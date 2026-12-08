@@ -58,6 +58,10 @@ import {
 } from '../utils/atlasMath';
 import { getActiveCorridors } from '../utils/corridorAnalytics';
 import {
+  computeCountryFocusStyle,
+  computeSmallPinFocusOpacity,
+} from '../utils/countryFocusStyle';
+import {
   computeOrbit2DFrame,
   computeOrbit3DFrame,
   dampAngleDeg,
@@ -87,6 +91,7 @@ import {
   type MorphFeatureStyle,
   type MorphPinItem,
 } from './ProjectionMorphCanvas';
+import { GlobeAssemblyCanvas } from './GlobeAssemblyCanvas';
 import {
   featureCountryCcn3,
   isPrimaryAtlasFeature,
@@ -96,6 +101,11 @@ import {
   type MorphEndpoint2D,
   type MorphEndpoint3D,
 } from '../utils/projectionMorph';
+import {
+  computeCountryFlyoverZoom2D,
+  computeCountryFlyoverZoom3D,
+  computeSafeFlyoverCorridor,
+} from '../utils/flyoverFraming';
 import { detectWebGLCapability } from '../utils/webglSupport';
 import { lazyWithRetry } from '../utils/lazyWithRetry';
 
@@ -139,6 +149,9 @@ interface AtlasMapProps {
   photorealOverlayOpacity: number;
   globeAutoSpin: boolean;
   cinematicFlyover?: boolean;
+  drawerOpen?: boolean;
+  youtubeFloatingOpen?: boolean;
+  leftHudExpanded?: boolean;
   particleLayers: MapParticleLayers;
   showOceanWaves: boolean;
   showWeatherDisruptions: boolean;
@@ -235,6 +248,9 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
     photorealOverlayOpacity,
     globeAutoSpin,
     cinematicFlyover = false,
+    drawerOpen = false,
+    youtubeFloatingOpen = false,
+    leftHudExpanded = false,
     particleLayers,
     showOceanWaves,
     showWeatherDisruptions,
@@ -289,6 +305,18 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
     () => projectionMode === '3d' && detectWebGLCapability().supported
   );
   const [threeReady, setThreeReady] = useState<boolean>(false);
+  const [assemblyActive, setAssemblyActive] = useState<boolean>(false);
+  const assemblyPlayedRef = useRef<boolean>(false);
+  const assemblyActiveRef = useRef<boolean>(false);
+  assemblyActiveRef.current = assemblyActive;
+  const assemblyThreeOpacityRef = useRef<number>(0);
+  const assemblySvgOpacityRef = useRef<number>(0);
+
+  // Smoothly damped viewport offset for 3D globe so selected country sits cleanly between YouTube & Country Drawer
+  const [globeCenterOffset, setGlobeCenterOffset] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
+  const globeCenterOffsetRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
+  globeCenterOffsetRef.current = globeCenterOffset;
+
   const morphProgressRef = useRef<number>(projectionMode === '3d' ? 1 : 0);
   const morphSeqRef = useRef<number>(0);
   const morphStateRef = useRef<ActiveProjectionMorph | null>(null);
@@ -441,9 +469,18 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
     return () => ro.disconnect();
   }, []);
 
-  // Gentle orbital auto-spin in 3D Globe mode (paused while folding/flattening)
+  // Gentle orbital auto-spin in 3D Globe mode (paused while assembling or folding/flattening)
   useEffect(() => {
-    if (projectionMode !== '3d' || !globeAutoSpin || cinematicFlyover || isDragging || selectedIso3 || morphState) return;
+    if (
+      projectionMode !== '3d' ||
+      !globeAutoSpin ||
+      cinematicFlyover ||
+      isDragging ||
+      selectedIso3 ||
+      morphState ||
+      assemblyActive
+    )
+      return;
     const prefersReduced =
       typeof window !== 'undefined' &&
       window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
@@ -459,7 +496,7 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
     };
     rafId = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(rafId);
-  }, [projectionMode, globeAutoSpin, cinematicFlyover, isDragging, selectedIso3, morphState]);
+  }, [projectionMode, globeAutoSpin, cinematicFlyover, isDragging, selectedIso3, morphState, assemblyActive]);
 
   const stopSmoothCameraLoop = useCallback(() => {
     if (smoothLoopRafRef.current !== null) {
@@ -1067,11 +1104,99 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
   const selectedCoordsRef = useRef<[number, number] | null>(selectedCoords);
   selectedCoordsRef.current = selectedCoords;
 
+  const selectedGeoFeature = useMemo(() => {
+    if (!selectedIso3 || !features) return null;
+    const country = countriesByIso3[selectedIso3];
+    if (!country) return null;
+    return (
+      features.features.find(
+        (f) =>
+          isPrimaryAtlasFeature(f) &&
+          normalizeNumericId(f.id as string | number | undefined) === country.ccn3
+      ) ?? null
+    );
+  }, [selectedIso3, features, countriesByIso3]);
+  const selectedGeoFeatureRef = useRef<Feature<Geometry, WorldFeatureProperties> | null>(
+    selectedGeoFeature
+  );
+  selectedGeoFeatureRef.current = selectedGeoFeature;
+
+  const safeCorridor = useMemo(
+    () =>
+      computeSafeFlyoverCorridor({
+        viewportWidth: size.width,
+        viewportHeight: size.height,
+        drawerOpen: drawerOpen || Boolean(selectedIso3),
+        youtubeFloatingOpen,
+        leftHudExpanded,
+      }),
+    [size.width, size.height, drawerOpen, selectedIso3, youtubeFloatingOpen, leftHudExpanded]
+  );
+  const safeCorridorRef = useRef(safeCorridor);
+  safeCorridorRef.current = safeCorridor;
+
+  // Smoothly slide the 3D globe center into the open corridor between YouTube & Country Profile Drawer
+  useEffect(() => {
+    const shouldShift =
+      projectionMode === '3d' &&
+      Boolean(selectedIso3) &&
+      (drawerOpen || youtubeFloatingOpen || cinematicFlyover);
+    const targetX = shouldShift ? safeCorridor.offsetX : 0;
+    const targetY = shouldShift ? safeCorridor.offsetY : 0;
+
+    const prefersReduced =
+      typeof window !== 'undefined' &&
+      window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    if (prefersReduced) {
+      globeCenterOffsetRef.current = { x: targetX, y: targetY };
+      setGlobeCenterOffset({ x: targetX, y: targetY });
+      return;
+    }
+
+    let rafId = 0;
+    let lastTs = performance.now();
+    const step = (now: number) => {
+      const dtSec = Math.min(0.05, Math.max(0.004, (now - lastTs) / 1000));
+      lastTs = now;
+      const cur = globeCenterOffsetRef.current;
+      const nextX = dampScalar(cur.x, targetX, 6.2, dtSec);
+      const nextY = dampScalar(cur.y, targetY, 6.2, dtSec);
+      if (Math.hypot(targetX - nextX, targetY - nextY) < 0.4) {
+        globeCenterOffsetRef.current = { x: targetX, y: targetY };
+        setGlobeCenterOffset({ x: targetX, y: targetY });
+        return;
+      }
+      globeCenterOffsetRef.current = { x: nextX, y: nextY };
+      setGlobeCenterOffset({ x: nextX, y: nextY });
+      rafId = requestAnimationFrame(step);
+    };
+
+    if (Math.hypot(targetX - globeCenterOffsetRef.current.x, targetY - globeCenterOffsetRef.current.y) >= 0.4) {
+      rafId = requestAnimationFrame(step);
+    }
+    return () => {
+      if (rafId) cancelAnimationFrame(rafId);
+    };
+  }, [
+    projectionMode,
+    selectedIso3,
+    drawerOpen,
+    youtubeFloatingOpen,
+    cinematicFlyover,
+    safeCorridor.offsetX,
+    safeCorridor.offsetY,
+  ]);
+
   // Smooth 2D <-> 3D folding/flattening morph transition whenever projectionMode toggles
   useEffect(() => {
     const prevMode = prevProjectionModeRef.current;
     if (prevMode === projectionMode) return;
     prevProjectionModeRef.current = projectionMode;
+
+    if (assemblyActiveRef.current) {
+      assemblyPlayedRef.current = true;
+      setAssemblyActive(false);
+    }
 
     cancelFlyAnimation();
     setFlightArc(null);
@@ -1090,7 +1215,10 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
       : Math.min(curSize.width / 5.4, curSize.height / 2.85);
     const baseTranslate2d: [number, number] = [curSize.width * 0.52, curSize.height * 0.51];
     const baseRadius3d = Math.min(curSize.width, curSize.height) * 0.4;
-    const translate3d: [number, number] = [curSize.width * 0.5, curSize.height * 0.5 * 1.01];
+    const translate3d: [number, number] = [
+      curSize.width * 0.5 + globeCenterOffsetRef.current.x,
+      curSize.height * 0.5 * 1.01 + globeCenterOffsetRef.current.y,
+    ];
 
     const curSelectedCoords = selectedCoordsRef.current;
 
@@ -1275,12 +1403,21 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
 
     if (prefersReduced) {
       const anchor = orbitAnchorRef.current;
+      const curCorridor = safeCorridorRef.current;
+      const curFeat = selectedGeoFeatureRef.current;
       if (projectionMode === '3d') {
+        const baseRadius = Math.min(sizeRef.current.width, sizeRef.current.height) * 0.4;
+        const preferredZoom =
+          anchor.scope === 'country'
+            ? computeCountryFlyoverZoom3D({ feature: curFeat, corridor: curCorridor, baseRadius })
+            : undefined;
         const frame = computeOrbit3DFrame({
           anchor: anchor.coordinates,
           elapsedSec: 0,
           scope: anchor.scope,
           regionFocus: regionFocusRef.current,
+          preferredZoom,
+          tightOrbit: anchor.scope === 'country' && curCorridor.isConstrained,
         });
         rotation3dRef.current = frame.rotation;
         zoom3dRef.current = frame.zoom;
@@ -1299,6 +1436,14 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
           .translate([curSize.width * 0.52, curSize.height * 0.51]);
         const projected = baseProj(anchor.coordinates);
         if (projected && Number.isFinite(projected[0]) && Number.isFinite(projected[1])) {
+          const preferredZoom =
+            anchor.scope === 'country'
+              ? computeCountryFlyoverZoom2D({
+                  feature: curFeat,
+                  corridor: curCorridor,
+                  baseScale2d: baseScale,
+                })
+              : undefined;
           const frame = computeOrbit2DFrame({
             anchorScreen: [projected[0], projected[1]],
             viewportWidth: curSize.width,
@@ -1306,6 +1451,10 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
             elapsedSec: 0,
             scope: anchor.scope,
             regionFocus: curRegion,
+            targetCenterX: anchor.scope === 'country' ? curCorridor.safeCenterX : undefined,
+            targetCenterY: anchor.scope === 'country' ? curCorridor.safeCenterY : undefined,
+            preferredZoom,
+            tightOrbit: anchor.scope === 'country' && curCorridor.isConstrained,
           });
           pan2dRef.current = frame.pan;
           zoom2dRef.current = frame.zoom;
@@ -1328,14 +1477,23 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
 
       const anchor = orbitAnchorRef.current;
       const curRegion = regionFocusRef.current;
-      const dampRate = 3.2;
+      const curCorridor = safeCorridorRef.current;
+      const curFeat = selectedGeoFeatureRef.current;
+      const dampRate = 3.4;
 
       if (projectionMode === '3d') {
+        const baseRadius = Math.min(sizeRef.current.width, sizeRef.current.height) * 0.4;
+        const preferredZoom =
+          anchor.scope === 'country'
+            ? computeCountryFlyoverZoom3D({ feature: curFeat, corridor: curCorridor, baseRadius })
+            : undefined;
         const target = computeOrbit3DFrame({
           anchor: anchor.coordinates,
           elapsedSec,
           scope: anchor.scope,
           regionFocus: curRegion,
+          preferredZoom,
+          tightOrbit: anchor.scope === 'country' && curCorridor.isConstrained,
         });
         const curRot = rotation3dRef.current;
         const nextLambda = dampAngleDeg(curRot[0], target.rotation[0], dampRate, dtSec);
@@ -1360,6 +1518,14 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
         const projected = baseProj(anchor.coordinates);
 
         if (projected && Number.isFinite(projected[0]) && Number.isFinite(projected[1])) {
+          const preferredZoom =
+            anchor.scope === 'country'
+              ? computeCountryFlyoverZoom2D({
+                  feature: curFeat,
+                  corridor: curCorridor,
+                  baseScale2d: baseScale,
+                })
+              : undefined;
           const target = computeOrbit2DFrame({
             anchorScreen: [projected[0], projected[1]],
             viewportWidth: curSize.width,
@@ -1367,6 +1533,10 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
             elapsedSec,
             scope: anchor.scope,
             regionFocus: curRegion,
+            targetCenterX: anchor.scope === 'country' ? curCorridor.safeCenterX : undefined,
+            targetCenterY: anchor.scope === 'country' ? curCorridor.safeCenterY : undefined,
+            preferredZoom,
+            tightOrbit: anchor.scope === 'country' && curCorridor.isConstrained,
           });
           const curPan = pan2dRef.current;
           const nextPan = {
@@ -1389,7 +1559,7 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
     return () => cancelAnimationFrame(rafId);
   }, [cinematicFlyover, projectionMode, isDragging, cancelFlyAnimation]);
 
-  // Smoothly fly/teleport camera onto selected country in both 2D & 3D
+  // Smoothly fly/teleport camera onto selected country in both 2D & 3D (neatly centered in unobstructed corridor)
   useEffect(() => {
     if (!selectedIso3 || !selectedCoords) return;
     if (cinematicFlyover || morphStateRef.current) return;
@@ -1400,12 +1570,20 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
       return;
     }
     const destName = countriesByIso3[selectedIso3]?.name ?? selectedIso3;
+    const curCorridor = safeCorridorRef.current;
+    const curFeat = selectedGeoFeatureRef.current;
 
     if (projectionMode === '3d') {
+      const baseRadius = Math.min(size.width, size.height) * 0.4;
+      const fitZoom = computeCountryFlyoverZoom3D({
+        feature: curFeat,
+        corridor: curCorridor,
+        baseRadius,
+      });
       animateGlobeTo(
         -selectedCoords[0],
         -selectedCoords[1],
-        Math.max(zoom3dRef.current, 1.42),
+        Math.max(1.45, Math.min(2.45, fitZoom * 0.88)),
         780,
         destName
       );
@@ -1420,9 +1598,16 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
         .translate([size.width * 0.52, size.height * 0.51]);
       const projected = baseProj(selectedCoords);
       if (projected) {
-        const targetZoom = continentMeta ? 1.58 : 2.15;
-        const desiredScreenX = size.width >= 1024 ? size.width * 0.36 : size.width * 0.5;
-        const desiredScreenY = size.height * 0.49;
+        const targetZoom = Math.min(
+          3.4,
+          computeCountryFlyoverZoom2D({
+            feature: curFeat,
+            corridor: curCorridor,
+            baseScale2d: baseScale,
+          }) * 0.9
+        );
+        const desiredScreenX = curCorridor.safeCenterX;
+        const desiredScreenY = curCorridor.safeCenterY;
         const dx =
           desiredScreenX - (size.width * 0.5 + (projected[0] - size.width * 0.5) * targetZoom);
         const dy =
@@ -1472,7 +1657,7 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
       const baseRadius = Math.min(size.width, size.height) * 0.4;
       const proj = geoOrthographic()
         .scale(baseRadius * zoom3d)
-        .translate([cx, cy * 1.01])
+        .translate([cx + globeCenterOffset.x, cy * 1.01 + globeCenterOffset.y])
         .rotate(rotation3d)
         .clipAngle(90);
       const pg = geoPath(proj);
@@ -1501,7 +1686,16 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
       graticulePath: pg(geoGraticule10()) || '',
       spherePath: pg({ type: 'Sphere' }) || '',
     };
-  }, [size.width, size.height, projectionMode, regionFocus, rotation3d, zoom3d]);
+  }, [
+    size.width,
+    size.height,
+    projectionMode,
+    regionFocus,
+    rotation3d,
+    zoom3d,
+    globeCenterOffset.x,
+    globeCenterOffset.y,
+  ]);
 
   // Precompute SVG paths for countries
   const renderedFeatures = useMemo(() => {
@@ -1578,6 +1772,10 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
   const handlePointerDown = (e: React.PointerEvent<SVGSVGElement>) => {
     if (e.pointerType === 'mouse' && e.button !== 0) return;
     cancelFlyAnimation();
+    if (assemblyActiveRef.current) {
+      assemblyPlayedRef.current = true;
+      setAssemblyActive(false);
+    }
     if (globeAutoSpin) onStopAutoSpin?.();
     if (cinematicFlyoverRef.current) onStopCinematicFlyoverRef.current?.();
     if (e.pointerType === 'touch') {
@@ -1929,19 +2127,6 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
 
   const inversePinScale = projectionMode === '2d' ? 1 / Math.pow(zoom2d, 0.72) : 1;
 
-  const selectedGeoFeature = useMemo(() => {
-    if (!selectedIso3 || !features) return null;
-    const country = countriesByIso3[selectedIso3];
-    if (!country) return null;
-    return (
-      features.features.find(
-        (f) =>
-          isPrimaryAtlasFeature(f) &&
-          normalizeNumericId(f.id as string | number | undefined) === country.ccn3
-      ) ?? null
-    );
-  }, [selectedIso3, features, countriesByIso3]);
-
   const selectedFillColor = useMemo(() => {
     if (!selectedIso3) return null;
     const pt = getOverviewMetricPoint(overviewByIso3[selectedIso3], activeMetric);
@@ -2006,7 +2191,7 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
     onCameraSettledRef.current?.();
   }, [webglFallback]);
 
-  // Decimate 50m world polygons ONCE on atlas load (~100k -> ~6k vertices) for locked 60fps 2D <-> 3D folding/flattening
+  // Decimate 50m world polygons ONCE on atlas load (~100k -> ~17k vertices) for locked 60fps 2D <-> 3D folding/flattening & magnetic assembly
   const simplifiedMorphFeatures = useMemo(() => {
     if (!features) return [];
     return features.features.map((f) =>
@@ -2014,9 +2199,46 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
     );
   }, [features]);
 
-  // Precomputed styles for the 60fps Canvas2D folding/flattening morph (only evaluated while morphing!)
+  // Trigger the sequential magnetic country-assembly entrance once on first arrival into the Atlas
+  useEffect(() => {
+    if (assemblyPlayedRef.current || simplifiedMorphFeatures.length === 0) return;
+    assemblyPlayedRef.current = true;
+    const prefersReduced =
+      typeof window !== 'undefined' &&
+      window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    if (prefersReduced) return;
+    setAssemblyActive(true);
+  }, [simplifiedMorphFeatures.length]);
+
+  const handleAssemblyEvolutionFrame = useCallback((threeAlpha: number, svgAlpha: number) => {
+    assemblyThreeOpacityRef.current = threeAlpha;
+    assemblySvgOpacityRef.current = svgAlpha;
+    if (threeRevealWrapRef.current) {
+      threeRevealWrapRef.current.style.opacity = String(threeAlpha);
+    }
+    if (svgRef.current) {
+      svgRef.current.style.opacity = String(svgAlpha);
+      svgRef.current.style.visibility = svgAlpha > 0.005 ? 'visible' : 'hidden';
+    }
+  }, []);
+
+  const handleAssemblyComplete = useCallback(() => {
+    assemblyThreeOpacityRef.current = projectionModeRef.current === '3d' ? 1 : 0;
+    assemblySvgOpacityRef.current = 1;
+    if (threeRevealWrapRef.current) {
+      threeRevealWrapRef.current.style.opacity = projectionModeRef.current === '3d' ? '1' : '0';
+    }
+    if (svgRef.current) {
+      svgRef.current.style.opacity = '';
+      svgRef.current.style.visibility = '';
+    }
+    setAssemblyActive(false);
+  }, []);
+
+  // Precomputed styles for the 60fps Canvas2D folding/flattening morph & magnetic entrance
   const morphStyledFeatures = useMemo<MorphFeatureStyle[]>(() => {
-    if (!morphState || simplifiedMorphFeatures.length === 0) return [];
+    if ((!morphState && !assemblyActive) || simplifiedMorphFeatures.length === 0) return [];
+    const hasSelection = Boolean(selectedIso3) && !assemblyActive;
     const out: MorphFeatureStyle[] = [];
     for (const f of simplifiedMorphFeatures) {
       const ccn3 = featureCountryCcn3(f);
@@ -2032,7 +2254,7 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
       const isSelected = Boolean(country && selectedIso3 === country.cca3);
       const isCompared = Boolean(country && compareIso3s.includes(country.cca3));
 
-      let fill = isPhotoreal
+      let baseFill = isPhotoreal
         ? viewVisibility.heatmap
           ? 'rgba(2, 6, 23, 0.34)'
           : 'rgba(15, 30, 56, 0.55)'
@@ -2046,7 +2268,6 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
             ? '#94A3B8'
             : MUTED_WORLD_STROKE
         : 'none';
-      let fillOpacity = isPhotoreal ? 0.72 : isLight ? 0.88 : 0.74;
       let strokeWidth = 0.55;
 
       if (isInteractive && country) {
@@ -2057,36 +2278,54 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
           : isLight
             ? '#DCE5F0'
             : '#182538';
-        fill = viewVisibility.heatmap ? metricColor : neutralLandFill;
+        baseFill = viewVisibility.heatmap ? metricColor : neutralLandFill;
 
         if (isPhotoreal) {
           const baseBorder = viewVisibility.countryBorders ? 'rgba(255, 255, 255, 0.45)' : 'none';
           stroke = isSelected ? '#FFFFFF' : isCompared ? '#FBBF24' : baseBorder;
-          fillOpacity = viewVisibility.heatmap
-            ? isSubregionMatch
-              ? Math.max(0.45, photorealOverlayOpacity + 0.14)
-              : 0.12
-            : 0.6;
           strokeWidth = isSelected ? 1.8 : isCompared ? 1.4 : 0.75;
         } else if (isLight) {
           const baseBorder = viewVisibility.countryBorders ? 'rgba(255, 255, 255, 0.82)' : 'none';
           stroke = isSelected ? '#0F172A' : isCompared ? '#D97706' : baseBorder;
-          fillOpacity = isSubregionMatch ? (isSelected ? 1 : 0.9) : 0.25;
           strokeWidth = isSelected ? 1.8 : isCompared ? 1.4 : 0.7;
         } else {
           const baseBorder = viewVisibility.countryBorders ? AFRICA_STROKE : 'none';
           stroke = isSelected ? '#F8FAFC' : isCompared ? '#FBBF24' : baseBorder;
-          fillOpacity = isSubregionMatch ? (isSelected ? 1 : 0.92) : 0.26;
           strokeWidth = isSelected ? 1.7 : isCompared ? 1.35 : 0.65;
         }
       }
 
+      const focusStyle = computeCountryFocusStyle({
+        hasSelection,
+        isSelected,
+        isCompared,
+        isHovered: false,
+        isInteractive,
+        isSubregionMatch,
+        visualTheme,
+        heatmapEnabled: viewVisibility.heatmap,
+        photorealOverlayOpacity,
+        baseFill,
+      });
+
+      const fillOpacity =
+        isPhotoreal && !hasSelection && !isInteractive
+          ? 0.72
+          : isPhotoreal && !hasSelection && isInteractive && !viewVisibility.heatmap
+            ? 0.6
+            : isPhotoreal && !hasSelection && isInteractive && viewVisibility.heatmap
+              ? isSubregionMatch
+                ? Math.max(0.45, photorealOverlayOpacity + 0.14)
+                : 0.12
+              : focusStyle.fillOpacity;
+
       out.push({
         feature: f as Feature<Geometry, WorldFeatureProperties>,
-        fill,
+        fill: focusStyle.fill,
         fillOpacity,
         stroke,
         strokeWidth,
+        strokeOpacity: focusStyle.strokeOpacity,
         isSelected,
         isCompared,
       });
@@ -2094,6 +2333,7 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
     return out;
   }, [
     morphState,
+    assemblyActive,
     simplifiedMorphFeatures,
     countriesByCcn3,
     regionFocus,
@@ -2102,6 +2342,7 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
     compareIso3s,
     isPhotoreal,
     isLight,
+    visualTheme,
     viewVisibility.heatmap,
     viewVisibility.countryBorders,
     overviewByIso3,
@@ -2113,6 +2354,7 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
   const morphPins = useMemo<MorphPinItem[]>(() => {
     if (!morphState || !viewVisibility.smallNationPins) return [];
     if (regionFocus !== 'africa' && regionFocus !== 'global') return [];
+    const hasSelection = Boolean(selectedIso3);
     return SMALL_AFRICAN_NATION_PINS.map((pin) => {
       const country = countriesByIso3[pin.iso3];
       if (!country) return null;
@@ -2121,12 +2363,20 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
         subregion === 'All' ||
         getCountryCanonicalSubregion(country, regionFocus) === subregion;
       const pt = getOverviewMetricPoint(overviewByIso3[country.cca3], activeMetric);
+      const isSelected = selectedIso3 === country.cca3;
+      const isCompared = compareIso3s.includes(country.cca3);
       return {
         iso3: pin.iso3,
         coordinates: pin.coordinates,
         color: getChoroplethColor(pt?.value, choroplethScale),
-        isSelected: selectedIso3 === country.cca3,
-        opacity: isSubregionMatch ? 1 : 0.3,
+        isSelected,
+        opacity: computeSmallPinFocusOpacity({
+          hasSelection,
+          isSelected,
+          isCompared,
+          isHovered: false,
+          isSubregionMatch,
+        }),
       };
     }).filter((item): item is MorphPinItem => item !== null);
   }, [
@@ -2139,11 +2389,13 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
     activeMetric,
     choroplethScale,
     selectedIso3,
+    compareIso3s,
   ]);
 
   // Memoized country polygon layer using non-scaling strokes so 60fps 2D pan, zoom, inertia,
   // mouse hover movement, and flying-over aircraft arcs skip reconciling 240+ SVG paths completely.
   const countryPolygonsLayer = useMemo(() => {
+    const hasSelection = Boolean(selectedIso3);
     return (
       <g>
         {renderedFeatures.map((feat) => {
@@ -2159,7 +2411,7 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
           const isCompared = Boolean(country && compareIso3s.includes(country.cca3));
           const isHovered = Boolean(country && hoveredIso3 === country.cca3);
 
-          let fill = isPhotoreal
+          let baseFill = isPhotoreal
             ? viewVisibility.heatmap
               ? 'rgba(2, 6, 23, 0.34)'
               : 'transparent'
@@ -2173,7 +2425,6 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
                 ? '#94A3B8'
                 : MUTED_WORLD_STROKE
             : 'none';
-          let fillOpacity = isPhotoreal ? 1 : isLight ? 0.88 : 0.72;
           let strokeWidth = 0.55;
 
           if (isInteractive && country) {
@@ -2186,15 +2437,9 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
               : isLight
                 ? '#DCE5F0'
                 : '#182538';
-            fill = viewVisibility.heatmap ? metricColor : neutralLandFill;
+            baseFill = viewVisibility.heatmap ? metricColor : neutralLandFill;
 
-            if (useThreeGlobe && isSelected) {
-              // Let the Three.js 3D extruded country relief & glowing border shine unobstructed in 3D Globe mode
-              fill = 'rgba(0, 0, 0, 0.001)';
-              fillOpacity = 0.01;
-              stroke = 'none';
-              strokeWidth = 0;
-            } else if (isPhotoreal) {
+            if (isPhotoreal) {
               const baseBorder = viewVisibility.countryBorders ? 'rgba(255, 255, 255, 0.42)' : 'none';
               stroke = isSelected
                 ? '#FFFFFF'
@@ -2203,16 +2448,6 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
                   : isHovered
                     ? '#7DD3FC'
                     : baseBorder;
-              if (viewVisibility.heatmap) {
-                const basePhotoAlpha = isSubregionMatch ? photorealOverlayOpacity : 0.06;
-                fillOpacity = isSelected
-                  ? Math.max(0.32, basePhotoAlpha + 0.14)
-                  : isHovered
-                    ? Math.max(0.24, basePhotoAlpha + 0.12)
-                    : basePhotoAlpha;
-              } else {
-                fillOpacity = 1;
-              }
               strokeWidth = isSelected ? 2.1 : isCompared ? 1.6 : isHovered ? 1.45 : 0.75;
             } else if (isLight) {
               const baseBorder = viewVisibility.countryBorders ? 'rgba(255, 255, 255, 0.82)' : 'none';
@@ -2223,8 +2458,6 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
                   : isHovered
                     ? '#0284C7'
                     : baseBorder;
-              const spotlightDim3d = useThreeGlobe && selectedIso3 && !isSelected ? 0.62 : 0.9;
-              fillOpacity = isSubregionMatch ? (isHovered || isSelected ? 1 : spotlightDim3d) : 0.25;
               strokeWidth = isSelected ? 2.0 : isCompared ? 1.5 : isHovered ? 1.35 : 0.7;
             } else {
               const baseBorder = viewVisibility.countryBorders ? AFRICA_STROKE : 'none';
@@ -2235,10 +2468,34 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
                   : isHovered
                     ? '#E2E8F0'
                     : baseBorder;
-              const spotlightDim3d = useThreeGlobe && selectedIso3 && !isSelected ? 0.56 : 0.92;
-              fillOpacity = isSubregionMatch ? (isHovered || isSelected ? 1 : spotlightDim3d) : 0.26;
               strokeWidth = isSelected ? 1.8 : isCompared ? 1.4 : isHovered ? 1.25 : 0.65;
             }
+          }
+
+          const focusStyle = computeCountryFocusStyle({
+            hasSelection,
+            isSelected,
+            isCompared,
+            isHovered,
+            isInteractive,
+            isSubregionMatch,
+            visualTheme,
+            heatmapEnabled: viewVisibility.heatmap,
+            photorealOverlayOpacity,
+            baseFill,
+          });
+
+          let fill = focusStyle.fill;
+          let fillOpacity = focusStyle.fillOpacity;
+          let strokeOpacity = focusStyle.strokeOpacity;
+
+          if (isInteractive && country && useThreeGlobe && isSelected) {
+            // Let the Three.js 3D extruded country relief & glowing border shine unobstructed in 3D Globe mode
+            fill = 'rgba(0, 0, 0, 0.001)';
+            fillOpacity = 0.01;
+            stroke = 'none';
+            strokeWidth = 0;
+            strokeOpacity = 0;
           }
 
           return (
@@ -2249,12 +2506,14 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
               fillOpacity={fillOpacity}
               stroke={stroke}
               strokeWidth={strokeWidth}
+              strokeOpacity={strokeOpacity}
               vectorEffect="non-scaling-stroke"
               data-iso3={country?.cca3}
+              data-dimmed={focusStyle.isDimmed ? 'true' : 'false'}
               className={
                 isInteractive
-                  ? 'atlas-country-path cursor-pointer transition-[fill-opacity,stroke] duration-150'
-                  : 'pointer-events-none'
+                  ? 'atlas-country-path cursor-pointer transition-[fill-opacity,stroke-opacity,stroke] duration-250 ease-out'
+                  : 'pointer-events-none transition-[fill-opacity,stroke-opacity] duration-250 ease-out'
               }
               role={isInteractive ? 'button' : undefined}
               tabIndex={isInteractive ? 0 : undefined}
@@ -2292,6 +2551,7 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
     hoveredIso3,
     isPhotoreal,
     isLight,
+    visualTheme,
     viewVisibility.heatmap,
     viewVisibility.countryBorders,
     overviewByIso3,
@@ -2362,34 +2622,26 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
           ref={threeRevealWrapRef}
           aria-hidden="true"
           style={{
-            opacity: isMorphing
-              ? morphState.direction === 'flattening'
-                ? 1
-                : 0
-              : useThreeGlobe
-                ? 1
-                : 0,
+            opacity: assemblyActive
+              ? assemblyThreeOpacityRef.current
+              : isMorphing
+                ? morphState.direction === 'flattening'
+                  ? 1
+                  : 0
+                : useThreeGlobe
+                  ? 1
+                  : 0,
           }}
           className="pointer-events-none absolute inset-0 z-[2]"
         >
-          <Suspense
-            fallback={
-              useThreeGlobe && !isMorphing ? (
-                <div className="absolute inset-0 z-10 flex items-center justify-center">
-                  <div className="liquid-glass rounded-xl px-5 py-3 text-center" role="status">
-                    <div className="mx-auto mb-2 h-5 w-5 animate-spin rounded-full border-2 border-cyan-400 border-t-transparent" />
-                    <p className="text-sm font-medium text-slate-100">Preparing the 3D globe…</p>
-                  </div>
-                </div>
-              ) : null
-            }
-          >
+          <Suspense fallback={null}>
             <ThreeEarthCanvas
               width={size.width}
               height={size.height}
               visualTheme={visualTheme}
               rotation3d={rotation3d}
               zoom3d={zoom3d}
+              centerOffset={globeCenterOffset}
               selectedCoords={selectedCoords}
               selectedFeature={selectedGeoFeature}
               selectedFillColor={selectedFillColor}
@@ -2411,7 +2663,7 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
       )}
 
       {/* NASA Blue Marble 2D Flat Satellite Earth (or 3D canvas fallback if WebGL unavailable) */}
-      {isPhotoreal && !useThreeGlobe && !isMorphing && (
+      {isPhotoreal && !useThreeGlobe && !isMorphing && !assemblyActive && (
         <PhotorealEarthCanvas
           width={size.width}
           height={size.height}
@@ -2426,12 +2678,12 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
       )}
 
       {/* Living 2D Topographical Ocean Contours & 24-48h Turmoil Layer */}
-      {projectionMode === '2d' && !isMorphing && showOceanWaves && viewVisibility.oceanContours && (
+      {projectionMode === '2d' && !isMorphing && !assemblyActive && showOceanWaves && viewVisibility.oceanContours && (
         <LivingOceanCanvas
           width={size.width}
           height={size.height}
           visualTheme={visualTheme}
-          enabled={showOceanWaves && viewVisibility.oceanContours && !isMorphing}
+          enabled={showOceanWaves && viewVisibility.oceanContours && !isMorphing && !assemblyActive}
           pan2d={pan2d}
           zoom2d={zoom2d}
           oceanTurmoil={oceanTurmoil}
@@ -2440,7 +2692,7 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
       )}
 
       {/* Subtle topographical contour background (2D Vector Dark & Light modes only) */}
-      {!isPhotoreal && projectionMode === '2d' && !isMorphing && viewVisibility.oceanContours && (
+      {!isPhotoreal && projectionMode === '2d' && !isMorphing && !assemblyActive && viewVisibility.oceanContours && (
         <svg
           aria-hidden="true"
           className={`pointer-events-none absolute -inset-12 w-[calc(100%+6rem)] h-[calc(100%+6rem)] topo-bg-drift ${
@@ -2458,6 +2710,30 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
             <path d="M-80 660 C 240 570, 510 730, 790 630 C 1070 530, 1290 680, 1520 610" />
           </g>
         </svg>
+      )}
+
+      {/* Magnetic Sequential Country-Assembly Entrance onto the Bare Ocean Globe */}
+      {assemblyActive && !morphState && morphStyledFeatures.length > 0 && (
+        <GlobeAssemblyCanvas
+          width={size.width}
+          height={size.height}
+          projectionMode={projectionMode}
+          rotation3d={rotation3d}
+          zoom3d={zoom3d}
+          globeCenterOffset={globeCenterOffset}
+          center2d={isContinentId(regionFocus) ? CONTINENT_BY_ID[regionFocus].center2d : DEFAULT_GLOBAL_CENTER}
+          baseScale2d={
+            isContinentId(regionFocus)
+              ? Math.min(size.width, size.height) * CONTINENT_BY_ID[regionFocus].scale2dFactor
+              : Math.min(size.width / 5.4, size.height / 2.85)
+          }
+          styledFeatures={morphStyledFeatures}
+          visualTheme={visualTheme}
+          showGraticule={viewVisibility.graticule}
+          useThreeUnderlay={!webglFallback && threeMountedOnce && threeReady}
+          onEvolutionFrame={handleAssemblyEvolutionFrame}
+          onComplete={handleAssemblyComplete}
+        />
       )}
 
       {/* 60fps Folding / Flattening 2D <-> 3D Morph Transition Canvas */}
@@ -2488,12 +2764,22 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
         aria-label={`LEFATSHE.WORLD interactive ${projectionMode === '3d' ? '3D globe' : '2D world'} data atlas focused on ${getRegionLabel(regionFocus)}`}
         width={size.width}
         height={size.height}
+        style={
+          assemblyActive
+            ? {
+                opacity: assemblySvgOpacityRef.current,
+                visibility: assemblySvgOpacityRef.current > 0.005 ? 'visible' : 'hidden',
+              }
+            : undefined
+        }
         className={`atlas-map-svg relative z-10 block w-full h-full touch-none ${
           isMorphing
             ? 'invisible opacity-0 pointer-events-none'
-            : isDragging
-              ? 'cursor-grabbing'
-              : 'cursor-grab'
+            : assemblyActive
+              ? 'pointer-events-none'
+              : isDragging
+                ? 'cursor-grabbing'
+                : 'cursor-grab'
         }`}
         onPointerDown={handlePointerDown}
         onPointerMove={handlePointerMove}
@@ -2755,7 +3041,15 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
               const pt = getOverviewMetricPoint(overviewByIso3[country.cca3], activeMetric);
               const color = getChoroplethColor(pt?.value, choroplethScale);
               const isSelected = selectedIso3 === country.cca3;
+              const isCompared = compareIso3s.includes(country.cca3);
               const isHovered = hovered?.country.cca3 === country.cca3;
+              const pinOpacity = computeSmallPinFocusOpacity({
+                hasSelection: Boolean(selectedIso3),
+                isSelected,
+                isCompared,
+                isHovered,
+                isSubregionMatch,
+              });
 
               return (
                 <g
@@ -2765,8 +3059,8 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
                   tabIndex={0}
                   aria-label={`Inspect ${country.name} (island or small nation)`}
                   data-testid={`small-nation-pin-${pin.iso3}`}
-                  className="atlas-pin-node cursor-pointer focus:outline-none"
-                  style={{ opacity: isSubregionMatch ? 1 : 0.3 }}
+                  className="atlas-pin-node cursor-pointer focus:outline-none transition-opacity duration-250 ease-out"
+                  style={{ opacity: pinOpacity }}
                   onPointerMove={(e) => {
                     updateCountryHover(country, e.clientX, e.clientY, e.pointerType);
                   }}
@@ -3258,6 +3552,18 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
             transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
             data-testid="cinematic-flyover-hud"
             aria-live="polite"
+            style={
+              drawerOpen && size.width >= 900
+                ? {
+                    left: `${Math.round(
+                      Math.max(
+                        170,
+                        Math.min(size.width - 900, safeCorridor.safeCenterX)
+                      )
+                    )}px`,
+                  }
+                : undefined
+            }
             className="pointer-events-auto fixed left-1/2 top-[4.65rem] z-30 -translate-x-1/2 flex items-center gap-2.5 rounded-full liquid-glass modal-luminous-shell px-3.5 py-1.5 text-xs text-slate-900 dark:text-cyan-50 max-w-[90vw]"
           >
             <span className="relative flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-cyan-500/18 text-cyan-700 dark:text-cyan-300 ring-1 ring-cyan-500/35">

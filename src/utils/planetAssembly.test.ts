@@ -1,0 +1,189 @@
+import assert from 'node:assert/strict';
+import { describe, it } from 'node:test';
+import type { Feature, Polygon } from 'geojson';
+import {
+  PLANET_ASSEMBLY_DURATION_MS,
+  buildPlanetAssemblyPlan,
+  computeAssemblyThreeRevealAlpha,
+  easeMagneticSnap,
+  evaluateCountryAssemblyFrame,
+  evaluatePlanetEvolutionStage,
+  smootherStep,
+} from './planetAssembly.ts';
+
+function makeBoxFeature(lon: number, lat: number, name: string): Feature<Polygon, { name: string }> {
+  const d = 2;
+  return {
+    type: 'Feature',
+    properties: { name },
+    geometry: {
+      type: 'Polygon',
+      coordinates: [[
+        [lon - d, lat - d],
+        [lon - d, lat + d],
+        [lon + d, lat + d],
+        [lon + d, lat - d],
+        [lon - d, lat - d],
+      ]],
+    },
+  };
+}
+
+describe('planetAssembly', () => {
+  it('orders front-facing countries sequentially before back-hemisphere countries with generous evolution tail', () => {
+    const features = [
+      makeBoxFeature(-160, -20, 'FarPacific'), // back hemisphere relative to [19, 1.5]
+      makeBoxFeature(20, 2, 'CentralAfrica'), // dead center front
+      makeBoxFeature(36, -1, 'EastAfrica'), // near front
+      makeBoxFeature(10, 48, 'Europe'), // mid front
+      makeBoxFeature(-100, 40, 'NorthAmerica'), // back/limb
+    ];
+
+    const plan = buildPlanetAssemblyPlan(features, [19, 1.5]);
+    assert.equal(plan.length, 5);
+    assert.ok(PLANET_ASSEMBLY_DURATION_MS >= 2800);
+
+    const central = plan.find((p) => p.feature.properties.name === 'CentralAfrica')!;
+    const east = plan.find((p) => p.feature.properties.name === 'EastAfrica')!;
+    const far = plan.find((p) => p.feature.properties.name === 'FarPacific')!;
+
+    assert.equal(central.frontFacing, true);
+    assert.equal(far.frontFacing, false);
+    assert.ok(central.startT < far.startT, 'Front-facing countries must start arriving before far-hemisphere ones');
+    assert.ok(east.startT < far.startT);
+
+    // Every piece completes strictly before the final handoff window so evolution finishes seamlessly
+    for (const item of plan) {
+      assert.ok(item.startT >= 0 && item.endT <= 0.86);
+      assert.ok(item.endT > item.startT);
+    }
+  });
+
+  it('glides smoothly with C² continuity (zero scale or alpha jump) and settles at [0, 0] scale 1', () => {
+    const spec = {
+      startT: 0.2,
+      endT: 0.48,
+      swirlAngle: 0.2,
+      launchDistFactor: 0.45,
+    };
+
+    const before = evaluateCountryAssemblyFrame({
+      spec,
+      globalProgress: 0.1,
+      centroidScreen: [820, 420],
+      globeCenter: [720, 450],
+      globeRadius: 340,
+    });
+    assert.equal(before.visible, false);
+    assert.equal(before.locked, false);
+
+    // Sample densely across the entire flight and verify zero step discontinuities
+    let prevScale = before.scale;
+    let prevAlpha = 0;
+    for (let step = 1; step <= 40; step++) {
+      const g = spec.startT + (spec.endT - spec.startT) * (step / 40);
+      const frame = evaluateCountryAssemblyFrame({
+        spec,
+        globalProgress: g,
+        centroidScreen: [820, 420],
+        globeCenter: [720, 450],
+        globeRadius: 340,
+      });
+      assert.ok(
+        Math.abs(frame.scale - prevScale) < 0.035,
+        `Scale jumped abruptly at step ${step}: ${prevScale} -> ${frame.scale}`
+      );
+      assert.ok(
+        frame.alpha >= prevAlpha - 1e-6,
+        `Alpha must fade in monotonically: ${prevAlpha} -> ${frame.alpha}`
+      );
+      prevScale = frame.scale;
+      prevAlpha = frame.alpha;
+    }
+
+    const early = evaluateCountryAssemblyFrame({
+      spec,
+      globalProgress: 0.24,
+      centroidScreen: [820, 420],
+      globeCenter: [720, 450],
+      globeRadius: 340,
+    });
+    const late = evaluateCountryAssemblyFrame({
+      spec,
+      globalProgress: 0.42,
+      centroidScreen: [820, 420],
+      globeCenter: [720, 450],
+      globeRadius: 340,
+    });
+    const earlyDist = Math.hypot(early.offsetX, early.offsetY);
+    const lateDist = Math.hypot(late.offsetX, late.offsetY);
+    assert.equal(early.visible, true);
+    assert.ok(earlyDist > 40, `Expected outward orbital launch distance, got ${earlyDist}`);
+    assert.ok(lateDist < earlyDist, 'Country must glide inward toward its rightful place on the globe');
+
+    const landed = evaluateCountryAssemblyFrame({
+      spec,
+      globalProgress: 0.50,
+      centroidScreen: [820, 420],
+      globeCenter: [720, 450],
+      globeRadius: 340,
+    });
+    assert.equal(landed.visible, true);
+    assert.equal(landed.locked, true);
+    assert.equal(landed.offsetX, 0);
+    assert.equal(landed.offsetY, 0);
+    assert.equal(landed.scale, 1);
+    assert.equal(landed.alpha, 1);
+    assert.ok(landed.lockFlash > 0, 'Expected soft crust illumination right after touchdown');
+    assert.ok(landed.touchdownRipple > 0, 'Expected subtle ocean ripple on touchdown');
+
+    const settled = evaluateCountryAssemblyFrame({
+      spec,
+      globalProgress: 0.9,
+      centroidScreen: [820, 420],
+      globeCenter: [720, 450],
+      globeRadius: 340,
+    });
+    assert.equal(settled.lockFlash, 0);
+    assert.equal(settled.touchdownRipple, 0);
+  });
+
+  it('evolves smoothly from primordial ocean ball to 3D Earth and seamlessly cross-fades interactive SVG', () => {
+    assert.equal(smootherStep(0), 0);
+    assert.equal(smootherStep(0.5), 0.5);
+    assert.equal(smootherStep(1), 1);
+
+    assert.equal(easeMagneticSnap(0), 0);
+    assert.equal(easeMagneticSnap(1), 1);
+    assert.ok(easeMagneticSnap(0.5) > 0.5 && easeMagneticSnap(0.5) < 0.8);
+
+    assert.equal(computeAssemblyThreeRevealAlpha(0), 0);
+    assert.equal(computeAssemblyThreeRevealAlpha(0.4), 0);
+    const midReveal = computeAssemblyThreeRevealAlpha(0.68);
+    assert.ok(midReveal > 0.3 && midReveal < 0.7, `Expected gradual mid-evolution reveal, got ${midReveal}`);
+    assert.equal(computeAssemblyThreeRevealAlpha(1), 1);
+
+    const startStage = evaluatePlanetEvolutionStage(0, true);
+    assert.ok(startStage.sphereScale >= 0.95 && startStage.sphereScale < 1);
+    assert.equal(startStage.oceanSphereAlpha, 1);
+    assert.equal(startStage.threeRevealAlpha, 0);
+    assert.equal(startStage.svgHandoffAlpha, 0);
+    assert.equal(startStage.canvasAlpha, 1);
+
+    const evolveStage = evaluatePlanetEvolutionStage(0.68, true);
+    assert.equal(evolveStage.sphereScale, 1);
+    assert.ok(evolveStage.threeRevealAlpha > 0.3 && evolveStage.threeRevealAlpha < 0.75);
+    assert.ok(evolveStage.oceanSphereAlpha > 0.2 && evolveStage.oceanSphereAlpha < 0.8);
+    assert.ok(evolveStage.atmosphereBloom > 0.5);
+
+    const handoffStage = evaluatePlanetEvolutionStage(0.92, true);
+    assert.equal(handoffStage.threeRevealAlpha, 1);
+    assert.ok(handoffStage.svgHandoffAlpha > 0.4 && handoffStage.svgHandoffAlpha < 1);
+    assert.ok(handoffStage.canvasAlpha > 0 && handoffStage.canvasAlpha < 0.8);
+
+    const endStage = evaluatePlanetEvolutionStage(1, true);
+    assert.equal(endStage.threeRevealAlpha, 1);
+    assert.equal(endStage.svgHandoffAlpha, 1);
+    assert.equal(endStage.canvasAlpha, 0);
+  });
+});

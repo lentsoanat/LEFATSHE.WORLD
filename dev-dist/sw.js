@@ -78,7 +78,7 @@ define(['./workbox-53feb3a3'], (function (workbox) { 'use strict';
 	 */
 	workbox.precacheAndRoute([{
 	  "url": "/index.html",
-	  "revision": "0.lmb0lknn6v"
+	  "revision": "0.0vmm9gfa4g"
 	}], {});
 	workbox.cleanupOutdatedCaches();
 	workbox.registerRoute(new workbox.NavigationRoute(workbox.createHandlerBoundToURL("/index.html"), {
@@ -149,7 +149,7 @@ define(['./workbox-53feb3a3'], (function (workbox) { 'use strict';
 	  url
 	}) => url.origin === self.location.origin && !url.pathname.startsWith("/api/") && ["script", "style", "worker", "font", "image"].includes(request.destination), new workbox.NetworkFirst({
 	  "cacheName": "lefatshe-static-assets-v1",
-	  "networkTimeoutSeconds": 3,
+	  "networkTimeoutSeconds": 12,
 	  plugins: [new workbox.ExpirationPlugin({
 	    maxEntries: 250,
 	    maxAgeSeconds: 604800

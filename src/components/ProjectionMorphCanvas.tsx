@@ -6,6 +6,7 @@ import type { WorldFeatureProperties } from '../services/dataService';
 import {
   PROJECTION_MORPH_DURATION_MS,
   buildMorphProjection,
+  buildMorphSilhouettePoints,
   computeMorphFrameParams,
   type MorphEndpoint2D,
   type MorphEndpoint3D,
@@ -17,6 +18,7 @@ export interface MorphFeatureStyle {
   fillOpacity: number;
   stroke: string;
   strokeWidth: number;
+  strokeOpacity?: number;
   isSelected: boolean;
   isCompared: boolean;
 }
@@ -32,6 +34,7 @@ export interface MorphPinItem {
 interface MorphFillBucket {
   fill: string;
   baseAlpha: number;
+  strokeAlpha: number;
   list: Feature<Geometry, WorldFeatureProperties>[];
 }
 
@@ -95,10 +98,11 @@ export function ProjectionMorphCanvas({
       }
       if (item.fill && item.fill !== 'transparent' && item.fillOpacity > 0.005) {
         const qAlpha = Math.round(item.fillOpacity * 20) / 20;
-        const key = `${item.fill}|${qAlpha}`;
+        const qStrokeAlpha = Math.round((item.strokeOpacity ?? 0.85) * 20) / 20;
+        const key = `${item.fill}|${qAlpha}|${qStrokeAlpha}`;
         let bucket = map.get(key);
         if (!bucket) {
-          bucket = { fill: item.fill, baseAlpha: qAlpha, list: [] };
+          bucket = { fill: item.fill, baseAlpha: qAlpha, strokeAlpha: qStrokeAlpha, list: [] };
           map.set(key, bucket);
         }
         bucket.list.push(item.feature);
@@ -210,20 +214,33 @@ export function ProjectionMorphCanvas({
         }
       }
 
-      // 2. Build the morphing ocean / map silhouette ({ type: 'Sphere' })
+      // 2. Build the exact analytical morphing ocean / planet silhouette
+      const silhouettePts = buildMorphSilhouettePoints(params);
+      const traceSilhouette = () => {
+        ctx.beginPath();
+        if (silhouettePts.length >= 3) {
+          ctx.moveTo(silhouettePts[0][0], silhouettePts[0][1]);
+          for (let i = 1; i < silhouettePts.length; i++) {
+            ctx.lineTo(silhouettePts[i][0], silhouettePts[i][1]);
+          }
+          ctx.closePath();
+        } else {
+          pathGen(SPHERE_GEO);
+        }
+      };
+
       ctx.save();
-      ctx.beginPath();
-      pathGen(SPHERE_GEO);
+      traceSilhouette();
 
       // Fill the morphing ocean surface (cross-dissolves into live Three.js Earth near t=1)
       const oceanAlpha = threeUnderlay
         ? Math.max(0, 1 - params.threeRevealAlpha)
         : 1;
       const baseOceanStrength =
-        params.morphWeight < 0.04
-          ? params.morphWeight / 0.04
+        params.morphWeight < 0.06
+          ? 0.55 + (params.morphWeight / 0.06) * 0.45
           : 1;
-      const effectiveOceanAlpha = oceanAlpha * Math.max(isPhotoreal ? 0.55 : 0.22, baseOceanStrength);
+      const effectiveOceanAlpha = oceanAlpha * baseOceanStrength;
 
       if (effectiveOceanAlpha > 0.01) {
         const oceanGrad = ctx.createRadialGradient(
@@ -232,7 +249,7 @@ export function ProjectionMorphCanvas({
           sphereRadius * 0.08,
           sphereCenterX,
           sphereCenterY,
-          sphereRadius * (1.1 + (1 - params.morphWeight) * 1.4)
+          sphereRadius * (1.1 + (1 - params.morphWeight) * 1.45)
         );
         if (isLight) {
           oceanGrad.addColorStop(0, '#E2F0FC');
@@ -254,7 +271,7 @@ export function ProjectionMorphCanvas({
         ctx.restore();
       }
 
-      // Clip interior map layers cleanly to the curving silhouette
+      // Clip interior map layers cleanly to the curving planet silhouette
       ctx.clip();
 
       // 3. Curving longitude/latitude graticule lines
@@ -293,7 +310,7 @@ export function ProjectionMorphCanvas({
         ctx.fillStyle = bucket.fill;
         ctx.fill();
         if (defaultBorderStroke) {
-          ctx.globalAlpha = 0.85;
+          ctx.globalAlpha = bucket.strokeAlpha * 0.85;
           ctx.stroke();
         }
       }
@@ -380,14 +397,13 @@ export function ProjectionMorphCanvas({
 
       ctx.restore(); // End Sphere clip
 
-      // 8. Crisp outer rim border around the curving sphere silhouette
+      // 8. Crisp outer rim border around the curving planet silhouette
       if (params.sphereShading > 0.04) {
         const rimAlpha =
           params.sphereShading *
           (threeUnderlay ? 1 - params.threeRevealAlpha * 0.35 : 1);
         ctx.save();
-        ctx.beginPath();
-        pathGen(SPHERE_GEO);
+        traceSilhouette();
         ctx.strokeStyle = isPhotoreal
           ? `rgba(125, 211, 252, ${(0.44 * rimAlpha).toFixed(3)})`
           : isLight

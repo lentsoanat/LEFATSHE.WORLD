@@ -104,10 +104,10 @@ const APP_FEATURES: FeatureCard[] = [
     accentLight: 'text-cyan-800 bg-cyan-500/12 border-cyan-600/25',
   },
   {
-    title: 'Top 10 Live World Radio',
-    meta: 'Live Audio Broadcasts',
+    title: 'Live World Radio Stations',
+    meta: 'Up to 20 Live Broadcasts / Country',
     description:
-      'Tune in to the top 10 live radio stations broadcasting from any country while you explore the map—audio stays alive in a docked tuner even as you browse other nations.',
+      'Tune in to live radio stations broadcasting from any country with instant genre filtering and a docked studio tuner that keeps playing as you explore the planet.',
     query: 'country=KEN&tab=radio',
     ctaLabel: 'Listen to world radio',
     Icon: Radio,
@@ -483,12 +483,103 @@ export default function LandingPage() {
                   href={primaryHref}
                   onClick={handleSpaClick(primaryHref)}
                   data-testid="landing-open-atlas-cta"
-                  className="glass-interactive group inline-flex min-h-[62px] w-full sm:w-auto items-center justify-center gap-3.5 rounded-2xl bg-gradient-to-r from-cyan-300 via-cyan-400 to-sky-400 px-10 py-4.5 sm:px-12 sm:py-5 font-display text-lg sm:text-xl font-bold tracking-tight text-slate-950 shadow-[0_20px_48px_-8px_rgba(34,211,238,0.65)] ring-1 ring-white/50 hover:-translate-y-0.5 hover:from-cyan-200 hover:via-cyan-300 hover:to-sky-300 hover:shadow-[0_24px_56px_-6px_rgba(56,189,248,0.82)] active:translate-y-0 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cyan-200 whitespace-nowrap"
+                  className="glass-interactive group relative isolate overflow-hidden inline-flex min-h-[62px] w-full sm:w-auto items-center justify-center gap-3.5 rounded-2xl bg-gradient-to-r from-cyan-300 via-cyan-400 to-sky-400 px-10 py-4.5 sm:px-12 sm:py-5 font-display text-lg sm:text-xl font-bold tracking-tight text-slate-950 shadow-[0_20px_48px_-8px_rgba(34,211,238,0.65)] ring-1 ring-white/50 hover:-translate-y-0.5 hover:from-cyan-200 hover:via-cyan-300 hover:to-sky-300 hover:shadow-[0_24px_56px_-6px_rgba(56,189,248,0.82)] active:translate-y-0 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cyan-200 whitespace-nowrap"
                 >
-                  <Globe2 className="h-6 w-6 shrink-0" aria-hidden="true" />
-                  <span>Open the Atlas</span>
+                  {/* Very faded, gently drifting topographical contour map layer */}
+                  <span
+                    aria-hidden="true"
+                    data-testid="cta-topo-lines"
+                    className="pointer-events-none select-none absolute -inset-4 z-0 opacity-[0.17] transition-opacity duration-300 group-hover:opacity-[0.23]"
+                  >
+                    <svg
+                      viewBox="0 0 420 120"
+                      preserveAspectRatio="xMidYMid slice"
+                      className="cta-topo-drift-a absolute inset-0 h-full w-full"
+                      fill="none"
+                    >
+                      {/* Primary elevation ridge system (left-west highlands) */}
+                      <path
+                        d="M-30 96 C 18 76, 48 16, 118 22 C 184 28, 206 84, 274 78 C 336 72, 370 24, 448 34"
+                        stroke="#082f49"
+                        strokeWidth="1.25"
+                        strokeLinecap="round"
+                      />
+                      <path
+                        d="M-24 114 C 34 88, 62 34, 122 38 C 178 42, 198 96, 270 92 C 334 88, 368 42, 446 52"
+                        stroke="#082f49"
+                        strokeWidth="1.05"
+                        strokeOpacity="0.88"
+                      />
+                      <path
+                        d="M12 72 C 42 40, 88 26, 134 44 C 172 58, 178 96, 136 106 C 88 118, 28 102, 12 72 Z"
+                        stroke="#082f49"
+                        strokeWidth="1.1"
+                        strokeOpacity="0.85"
+                      />
+                      <path
+                        d="M42 70 C 60 50, 94 42, 122 54 C 146 64, 146 86, 118 92 C 88 98, 52 88, 42 70 Z"
+                        stroke="#082f49"
+                        strokeWidth="0.9"
+                        strokeOpacity="0.72"
+                      />
+                      <path
+                        d="M70 69 C 82 59, 102 56, 114 64 C 124 71, 120 81, 104 83 C 86 85, 72 78, 70 69 Z"
+                        stroke="#082f49"
+                        strokeWidth="0.85"
+                        strokeOpacity="0.62"
+                      />
+                      {/* Secondary ridge system (eastern escarpment) */}
+                      <path
+                        d="M236 52 C 268 18, 330 8, 378 30 C 414 46, 420 86, 376 102 C 324 120, 250 100, 236 52 Z"
+                        stroke="#082f49"
+                        strokeWidth="1.15"
+                        strokeOpacity="0.86"
+                      />
+                      <path
+                        d="M268 54 C 292 30, 336 24, 368 40 C 392 52, 392 78, 362 88 C 326 100, 276 84, 268 54 Z"
+                        stroke="#082f49"
+                        strokeWidth="0.9"
+                        strokeOpacity="0.72"
+                      />
+                      <path
+                        d="M300 57 C 314 44, 340 42, 356 51 C 370 59, 368 72, 350 76 C 328 81, 304 71, 300 57 Z"
+                        stroke="#082f49"
+                        strokeWidth="0.8"
+                        strokeOpacity="0.6"
+                      />
+                    </svg>
+                    <svg
+                      viewBox="0 0 420 120"
+                      preserveAspectRatio="xMidYMid slice"
+                      className="cta-topo-drift-b absolute inset-0 h-full w-full"
+                      fill="none"
+                    >
+                      {/* Fine counter-drifting intermediate saddle contours */}
+                      <path
+                        d="M-32 42 C 26 24, 72 -4, 142 10 C 206 22, 230 58, 296 42 C 352 28, 390 -2, 452 12"
+                        stroke="#0c4a6e"
+                        strokeWidth="0.9"
+                        strokeOpacity="0.7"
+                        strokeDasharray="2 0"
+                      />
+                      <path
+                        d="M-26 22 C 38 6, 90 -8, 162 18 C 218 38, 252 114, 336 108 C 388 104, 418 76, 454 84"
+                        stroke="#0c4a6e"
+                        strokeWidth="0.85"
+                        strokeOpacity="0.64"
+                      />
+                      <path
+                        d="M158 14 C 192 26, 214 54, 206 86 C 198 112, 230 124, 278 112"
+                        stroke="#0c4a6e"
+                        strokeWidth="0.8"
+                        strokeOpacity="0.58"
+                      />
+                    </svg>
+                  </span>
+                  <Globe2 className="relative z-10 h-6 w-6 shrink-0" aria-hidden="true" />
+                  <span className="relative z-10">Open the Atlas</span>
                   <ArrowRight
-                    className="h-6 w-6 shrink-0 transition-transform duration-200 group-hover:translate-x-1"
+                    className="relative z-10 h-6 w-6 shrink-0 transition-transform duration-200 group-hover:translate-x-1"
                     aria-hidden="true"
                   />
                 </a>

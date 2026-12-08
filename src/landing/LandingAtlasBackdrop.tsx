@@ -24,6 +24,10 @@ const POSTER: Record<VisualTheme, string> = {
 
 const BLUE_MARBLE_URL =
   'https://cdn.jsdelivr.net/npm/three-globe/example/img/earth-blue-marble.jpg';
+const EARTH_TOPOLOGY_URL =
+  'https://cdn.jsdelivr.net/npm/three-globe/example/img/earth-topology.png';
+const EARTH_WATER_URL =
+  'https://cdn.jsdelivr.net/npm/three-globe/example/img/earth-water.png';
 
 const GLOBE_RADIUS = 2.32;
 const BASE_LON_ROTATION = -1.72; // Frames Africa, Europe & Atlantic nicely on arrival
@@ -119,9 +123,11 @@ function paintEarthCanvas(
     oceanGrad.addColorStop(0.5, '#bfdcf4');
     oceanGrad.addColorStop(1, '#98bfe2');
   } else if (isSatellite) {
-    oceanGrad.addColorStop(0, '#041226');
-    oceanGrad.addColorStop(0.5, '#072244');
-    oceanGrad.addColorStop(1, '#041022');
+    oceanGrad.addColorStop(0, '#0a3363');
+    oceanGrad.addColorStop(0.28, '#0f4c8a');
+    oceanGrad.addColorStop(0.5, '#125da6');
+    oceanGrad.addColorStop(0.74, '#0d4680');
+    oceanGrad.addColorStop(1, '#082a52');
   } else {
     oceanGrad.addColorStop(0, '#061122');
     oceanGrad.addColorStop(0.5, '#0b1e39');
@@ -130,21 +136,23 @@ function paintEarthCanvas(
   ctx.fillStyle = oceanGrad;
   ctx.fillRect(0, 0, w, h);
 
-  // Subtle cartographic graticule lines
-  ctx.strokeStyle = isLight ? 'rgba(15, 23, 42, 0.06)' : 'rgba(125, 211, 252, 0.08)';
-  ctx.lineWidth = 1;
-  ctx.beginPath();
-  for (let lon = -150; lon <= 180; lon += 30) {
-    const x = ((lon + 180) / 360) * w;
-    ctx.moveTo(x, 0);
-    ctx.lineTo(x, h);
+  // Subtle cartographic graticule lines (omitted in Satellite mode for natural orbital look)
+  if (!isSatellite) {
+    ctx.strokeStyle = isLight ? 'rgba(15, 23, 42, 0.06)' : 'rgba(125, 211, 252, 0.08)';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    for (let lon = -150; lon <= 180; lon += 30) {
+      const x = ((lon + 180) / 360) * w;
+      ctx.moveTo(x, 0);
+      ctx.lineTo(x, h);
+    }
+    for (let lat = -60; lat <= 60; lat += 30) {
+      const y = ((90 - lat) / 180) * h;
+      ctx.moveTo(0, y);
+      ctx.lineTo(w, y);
+    }
+    ctx.stroke();
   }
-  for (let lat = -60; lat <= 60; lat += 30) {
-    const y = ((90 - lat) / 180) * h;
-    ctx.moveTo(0, y);
-    ctx.lineTo(w, y);
-  }
-  ctx.stroke();
 
   if (!worldGeo) return;
 
@@ -163,10 +171,20 @@ function paintEarthCanvas(
     ctx.lineWidth = 1.45;
     ctx.stroke();
   } else if (isSatellite) {
-    ctx.fillStyle = '#183f35';
+    // Natural latitude-banded biome palette while Blue Marble imagery loads or offline
+    const landGrad = ctx.createLinearGradient(0, 0, 0, h);
+    landGrad.addColorStop(0, '#e2e8f0');
+    landGrad.addColorStop(0.14, '#5a7a56');
+    landGrad.addColorStop(0.32, '#9a8c5c');
+    landGrad.addColorStop(0.44, '#c2a673');
+    landGrad.addColorStop(0.54, '#2d6a3e');
+    landGrad.addColorStop(0.7, '#6f8752');
+    landGrad.addColorStop(0.86, '#9ca38f');
+    landGrad.addColorStop(1, '#e5eef6');
+    ctx.fillStyle = landGrad;
     ctx.fill();
-    ctx.strokeStyle = 'rgba(125, 211, 252, 0.25)';
-    ctx.lineWidth = 0.9;
+    ctx.strokeStyle = 'rgba(186, 230, 253, 0.22)';
+    ctx.lineWidth = 0.7;
     ctx.stroke();
   } else {
     ctx.fillStyle = '#143055';
@@ -175,6 +193,67 @@ function paintEarthCanvas(
     ctx.lineWidth = 1.05;
     ctx.stroke();
   }
+}
+
+function buildWaterRoughnessTexture(img: HTMLImageElement): THREE.CanvasTexture {
+  const w = 1024;
+  const h = 512;
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    ctx.drawImage(img, 0, 0, w, h);
+    const frame = ctx.getImageData(0, 0, w, h);
+    const data = frame.data;
+    // earth-water.png is bright on ocean, dark on land.
+    // Convert to roughness: ocean = ~0.42 (subtle sunlit sheen), land = ~0.92 (natural matte terrain)
+    for (let i = 0; i < data.length; i += 4) {
+      const waterMask = data[i] / 255;
+      const roughByte = Math.round((0.92 - waterMask * 0.5) * 255);
+      data[i] = roughByte;
+      data[i + 1] = roughByte;
+      data[i + 2] = roughByte;
+      data[i + 3] = 255;
+    }
+    ctx.putImageData(frame, 0, 0);
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.ClampToEdgeWrapping;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+function createStarfieldPoints(): THREE.Points {
+  const count = 420;
+  const positions = new Float32Array(count * 3);
+  let seed = 9137;
+  const rand = () => {
+    seed = (seed * 16807) % 2147483647;
+    return (seed - 1) / 2147483646;
+  };
+  for (let i = 0; i < count; i++) {
+    const theta = rand() * Math.PI * 2;
+    const phi = Math.acos(2 * rand() - 1);
+    const r = 14 + rand() * 8;
+    positions[i * 3] = r * Math.sin(phi) * Math.cos(theta);
+    positions[i * 3 + 1] = r * Math.cos(phi);
+    positions[i * 3 + 2] = r * Math.sin(phi) * Math.sin(theta) - 6;
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+  const mat = new THREE.PointsMaterial({
+    color: 0xe2e8f0,
+    size: 0.055,
+    transparent: true,
+    opacity: 0.72,
+    depthWrite: false,
+    sizeAttenuation: true,
+  });
+  const pts = new THREE.Points(geo, mat);
+  pts.visible = false;
+  return pts;
 }
 
 function createCloudTexture(): THREE.CanvasTexture {
@@ -191,19 +270,19 @@ function createCloudTexture(): THREE.CanvasTexture {
       seed = (seed * 16807) % 2147483647;
       return (seed - 1) / 2147483646;
     };
-    for (let i = 0; i < 180; i++) {
+    for (let i = 0; i < 240; i++) {
       const cx = rand() * w;
-      const cy = 44 + rand() * (h - 88);
-      const rx = 22 + rand() * 84;
-      const ry = 6 + rand() * 18;
-      const alpha = 0.03 + rand() * 0.065;
+      const cy = 36 + rand() * (h - 72);
+      const rx = 24 + rand() * 96;
+      const ry = 6 + rand() * 20;
+      const alpha = 0.045 + rand() * 0.09;
       const grad = ctx.createRadialGradient(cx, cy, 2, cx, cy, rx);
       grad.addColorStop(0, `rgba(255, 255, 255, ${alpha})`);
-      grad.addColorStop(0.55, `rgba(224, 242, 254, ${alpha * 0.4})`);
+      grad.addColorStop(0.55, `rgba(241, 248, 255, ${alpha * 0.48})`);
       grad.addColorStop(1, 'rgba(224, 242, 254, 0)');
       ctx.save();
       ctx.translate(cx, cy);
-      ctx.rotate((rand() - 0.5) * 0.25);
+      ctx.rotate((rand() - 0.5) * 0.32);
       ctx.scale(1, ry / rx);
       ctx.fillStyle = grad;
       ctx.beginPath();
@@ -358,9 +437,9 @@ function mountCanvas2DOrthographicGlobe(
       sphereGrad.addColorStop(0.65, '#a8cce9');
       sphereGrad.addColorStop(1, '#7eaad4');
     } else if (isSat) {
-      sphereGrad.addColorStop(0, '#0f3662');
-      sphereGrad.addColorStop(0.65, '#071d3a');
-      sphereGrad.addColorStop(1, '#020b18');
+      sphereGrad.addColorStop(0, '#1e6eb8');
+      sphereGrad.addColorStop(0.58, '#104985');
+      sphereGrad.addColorStop(1, '#072146');
     } else {
       sphereGrad.addColorStop(0, '#13315c');
       sphereGrad.addColorStop(0.65, '#091a34');
@@ -385,12 +464,14 @@ function mountCanvas2DOrthographicGlobe(
       .clipAngle(90);
     const path = geoPath(projection, ctx);
 
-    // Subtle graticule
-    ctx.beginPath();
-    path(graticule);
-    ctx.strokeStyle = isLight ? 'rgba(15, 23, 42, 0.08)' : 'rgba(125, 211, 252, 0.12)';
-    ctx.lineWidth = 0.8;
-    ctx.stroke();
+    // Subtle graticule (suppressed in Satellite mode for natural orbital imagery feel)
+    if (!isSat) {
+      ctx.beginPath();
+      path(graticule);
+      ctx.strokeStyle = isLight ? 'rgba(15, 23, 42, 0.08)' : 'rgba(125, 211, 252, 0.12)';
+      ctx.lineWidth = 0.8;
+      ctx.stroke();
+    }
 
     // Real continents
     if (worldGeo) {
@@ -403,10 +484,17 @@ function mountCanvas2DOrthographicGlobe(
         ctx.lineWidth = 1.05;
         ctx.stroke();
       } else if (isSat) {
-        ctx.fillStyle = '#1c4d40';
+        const satLand = ctx.createLinearGradient(cx, cy - radius, cx, cy + radius);
+        satLand.addColorStop(0, '#d9e3ec');
+        satLand.addColorStop(0.22, '#5a8158');
+        satLand.addColorStop(0.45, '#bfa36e');
+        satLand.addColorStop(0.62, '#347447');
+        satLand.addColorStop(0.85, '#7c8d5e');
+        satLand.addColorStop(1, '#e2eaf2');
+        ctx.fillStyle = satLand;
         ctx.fill();
-        ctx.strokeStyle = 'rgba(125, 211, 252, 0.28)';
-        ctx.lineWidth = 0.85;
+        ctx.strokeStyle = 'rgba(186, 230, 253, 0.24)';
+        ctx.lineWidth = 0.7;
         ctx.stroke();
       } else {
         ctx.fillStyle = '#183964';
@@ -415,8 +503,8 @@ function mountCanvas2DOrthographicGlobe(
         ctx.lineWidth = 0.9;
         ctx.stroke();
       }
-      // Periodic random orange country heatmap & border flashes (zero extra bandwidth)
-      if (!prefersReducedMotion && eligibleIndices.length > 0) {
+      // Periodic random orange country heatmap & border flashes (dark/light atlas themes only)
+      if (!isSat && !prefersReducedMotion && eligibleIndices.length > 0) {
         const stepped = stepHeatmapPulses(
           pulseState,
           now,
@@ -762,9 +850,16 @@ export function LandingAtlasBackdrop({ theme }: { theme: VisualTheme }) {
     ring2.rotation.set(-0.55, 0.8, -0.22);
     globeGroup.add(ring2);
 
+    // Subtle orbital deep-space starfield (shown in Satellite mode to mirror the in-app photoreal globe)
+    const starfield = createStarfieldPoints();
+    scene.add(starfield);
+
     let disposed = false;
     let worldGeoCache: FeatureCollection<Geometry> | null = null;
     let satelliteTexture: THREE.Texture | null = null;
+    let topoBumpTexture: THREE.Texture | null = null;
+    let waterRoughnessTexture: THREE.CanvasTexture | null = null;
+    let satelliteAssetsRequested = false;
     let appliedTheme: VisualTheme | null = null;
 
     const applyThemeLook = (nextTheme: VisualTheme) => {
@@ -776,35 +871,68 @@ export function LandingAtlasBackdrop({ theme }: { theme: VisualTheme }) {
       paintEarthCanvas(earthCanvas, nextTheme, worldGeoCache);
       earthTex.needsUpdate = true;
 
-      if (isSat && satelliteTexture) {
-        earthMat.map = satelliteTexture;
-        earthMat.roughness = 0.62;
-        earthMat.metalness = 0.06;
+      if (isSat) {
+        earthMat.map = satelliteTexture ?? earthTex;
+        earthMat.bumpMap = topoBumpTexture;
+        earthMat.bumpScale = topoBumpTexture ? 0.052 : 0;
+        earthMat.roughnessMap = waterRoughnessTexture;
+        earthMat.roughness = waterRoughnessTexture ? 1.0 : 0.78;
+        earthMat.metalness = 0.04;
       } else {
         earthMat.map = earthTex;
+        earthMat.bumpMap = null;
+        earthMat.bumpScale = 0;
+        earthMat.roughnessMap = null;
         earthMat.roughness = isLight ? 0.8 : 0.72;
         earthMat.metalness = isLight ? 0.04 : 0.1;
       }
       earthMat.needsUpdate = true;
 
-      hemiLight.color.setHex(isLight ? 0xf8fafc : 0xdbeafe);
-      hemiLight.groundColor.setHex(isLight ? 0x94a3b8 : 0x091324);
-      hemiLight.intensity = isLight ? 1.25 : 0.92;
-      keyLight.intensity = isLight ? 2.0 : 2.35;
-      rimLight.color.setHex(isLight ? 0x0284c7 : 0x38bdf8);
-      rimLight.intensity = isLight ? 0.75 : 1.2;
+      if (isSat) {
+        // Realistic orbital solar illumination matching the Atlas's photoreal Earth
+        hemiLight.color.setHex(0xe0f2fe);
+        hemiLight.groundColor.setHex(0x0f1d33);
+        hemiLight.intensity = 1.24;
+        keyLight.color.setHex(0xfffaf0);
+        keyLight.position.set(5.4, 2.9, 6.4);
+        keyLight.intensity = 2.95;
+        rimLight.color.setHex(0x7dd3fc);
+        rimLight.intensity = 1.05;
+        renderer!.toneMappingExposure = 1.22;
+      } else {
+        hemiLight.color.setHex(isLight ? 0xf8fafc : 0xdbeafe);
+        hemiLight.groundColor.setHex(isLight ? 0x94a3b8 : 0x091324);
+        hemiLight.intensity = isLight ? 1.25 : 0.92;
+        keyLight.color.setHex(0xfff6e8);
+        keyLight.position.set(6.5, 3.6, 5.2);
+        keyLight.intensity = isLight ? 2.0 : 2.35;
+        rimLight.color.setHex(isLight ? 0x0284c7 : 0x38bdf8);
+        rimLight.intensity = isLight ? 0.75 : 1.2;
+        renderer!.toneMappingExposure = 1.08;
+      }
 
-      atmoUniforms.uGlowColor.value.setHex(isLight ? 0x0ea5e9 : isSat ? 0x60a5fa : 0x38bdf8);
-      atmoUniforms.uIntensity.value = isLight ? 0.42 : isSat ? 0.88 : 0.76;
-      cloudMat.opacity = isLight ? 0.32 : isSat ? 0.58 : 0.46;
+      atmoUniforms.uGlowColor.value.setHex(isLight ? 0x0ea5e9 : isSat ? 0x38bdf8 : 0x38bdf8);
+      atmoUniforms.uIntensity.value = isLight ? 0.42 : isSat ? 0.96 : 0.76;
+      cloudMat.opacity = isLight ? 0.32 : isSat ? 0.72 : 0.46;
+
+      // In Satellite mode, hide cartographic wire rings & neon orange flashes so Earth reads as authentic orbital imagery
+      ring1.visible = !isSat;
+      ring2.visible = !isSat;
+      heatmapMesh.visible = !isSat;
+      starfield.visible = isSat;
+
       ringMat1.color.setHex(isLight ? 0x0284c7 : 0x38bdf8);
       ringMat1.opacity = isLight ? 0.2 : 0.22;
       ringMat2.color.setHex(isLight ? 0x0ea5e9 : 0x7dd3fc);
       ringMat2.opacity = isLight ? 0.12 : 0.14;
 
-      if (isSat && !satelliteTexture) {
+      if (isSat && !satelliteAssetsRequested) {
+        satelliteAssetsRequested = true;
         const loader = new THREE.TextureLoader();
         loader.setCrossOrigin('anonymous');
+        const maxAniso = Math.min(8, renderer!.capabilities.getMaxAnisotropy());
+
+        // 1. NASA Blue Marble sunlit color map
         loader.load(
           BLUE_MARBLE_URL,
           (tex) => {
@@ -813,19 +941,55 @@ export function LandingAtlasBackdrop({ theme }: { theme: VisualTheme }) {
               return;
             }
             tex.colorSpace = THREE.SRGBColorSpace;
-            tex.anisotropy = Math.min(8, renderer!.capabilities.getMaxAnisotropy());
+            tex.anisotropy = maxAniso;
             satelliteTexture = tex;
             if (themeRef.current === 'photoreal') {
               earthMat.map = tex;
-              earthMat.roughness = 0.62;
               earthMat.needsUpdate = true;
             }
           },
           undefined,
           () => {
-            // Keep painted TopoJSON Earth texture if offline
+            // Keep biome-shaded Earth canvas if offline
           }
         );
+
+        // 2. SRTM Elevation Topology bump relief map (sculpts mountain chains & continental shelves)
+        loader.load(
+          EARTH_TOPOLOGY_URL,
+          (tex) => {
+            if (disposed) {
+              tex.dispose();
+              return;
+            }
+            tex.anisotropy = maxAniso;
+            topoBumpTexture = tex;
+            if (themeRef.current === 'photoreal') {
+              earthMat.bumpMap = tex;
+              earthMat.bumpScale = 0.052;
+              earthMat.needsUpdate = true;
+            }
+          },
+          undefined,
+          () => {
+            // Optional relief layer
+          }
+        );
+
+        // 3. Ocean/Land Water Mask -> physical roughness separation (glossy sunlit oceans vs matte continents)
+        const waterImg = new Image();
+        waterImg.crossOrigin = 'anonymous';
+        waterImg.onload = () => {
+          if (disposed) return;
+          waterRoughnessTexture = buildWaterRoughnessTexture(waterImg);
+          waterRoughnessTexture.anisotropy = maxAniso;
+          if (themeRef.current === 'photoreal') {
+            earthMat.roughnessMap = waterRoughnessTexture;
+            earthMat.roughness = 1.0;
+            earthMat.needsUpdate = true;
+          }
+        };
+        waterImg.src = EARTH_WATER_URL;
       }
     };
 
@@ -1040,7 +1204,11 @@ export function LandingAtlasBackdrop({ theme }: { theme: VisualTheme }) {
       ringMat1.dispose();
       ringGeo2.dispose();
       ringMat2.dispose();
+      starfield.geometry.dispose();
+      (starfield.material as THREE.Material).dispose();
       satelliteTexture?.dispose();
+      topoBumpTexture?.dispose();
+      waterRoughnessTexture?.dispose();
       envTarget.dispose();
       pmrem.dispose();
       renderer?.dispose();
@@ -1092,7 +1260,7 @@ export function LandingAtlasBackdrop({ theme }: { theme: VisualTheme }) {
       {/* Instant first-paint backdrop & graceful non-WebGL fallback */}
       <div
         className={`absolute inset-0 transition-opacity duration-700 [mask-image:radial-gradient(ellipse_66%_64%_at_66%_52%,#000_26%,transparent_78%)] max-lg:[mask-image:radial-gradient(ellipse_88%_60%_at_50%_58%,#000_20%,transparent_74%)] ${
-          globeReady ? 'opacity-20' : 'opacity-100'
+          globeReady ? (theme === 'photoreal' ? 'opacity-0' : 'opacity-20') : 'opacity-100'
         }`}
       >
         <picture>
@@ -1129,29 +1297,33 @@ export function LandingAtlasBackdrop({ theme }: { theme: VisualTheme }) {
         }`}
       />
 
-      {/* Atmospheric vignette & editorial readability scrim */}
+      {/* Atmospheric vignette & editorial readability scrim (lighter over right globe in Satellite mode so Blue Marble shines vividly) */}
       <span
         className={`absolute inset-0 ${
           light
             ? 'bg-gradient-to-r from-[#EEF4FB]/82 via-[#EEF4FB]/40 to-transparent max-lg:from-[#EEF4FB]/76 max-lg:via-[#EEF4FB]/54 max-lg:to-[#EEF4FB]/32'
-            : 'bg-gradient-to-r from-[#060B16]/88 via-[#060B16]/52 to-transparent max-lg:from-[#060B16]/80 max-lg:via-[#060B16]/62 max-lg:to-[#060B16]/46'
+            : theme === 'photoreal'
+              ? 'bg-gradient-to-r from-[#030712]/80 via-[#030712]/28 to-transparent max-lg:from-[#030712]/74 max-lg:via-[#030712]/42 max-lg:to-[#030712]/20'
+              : 'bg-gradient-to-r from-[#060B16]/88 via-[#060B16]/52 to-transparent max-lg:from-[#060B16]/80 max-lg:via-[#060B16]/62 max-lg:to-[#060B16]/46'
         }`}
       />
       <span
         className={`absolute inset-0 bg-gradient-to-b ${
           light
             ? 'from-[#EEF4FB]/72 via-transparent to-[#EEF4FB]/88'
-            : 'from-[#060B16]/72 via-transparent to-[#060B16]/88'
+            : theme === 'photoreal'
+              ? 'from-[#030712]/48 via-transparent to-[#030712]/62'
+              : 'from-[#060B16]/72 via-transparent to-[#060B16]/88'
         }`}
       />
       <span
         className={`absolute -left-24 top-1/4 h-96 w-96 rounded-full blur-3xl ${
-          light ? 'bg-cyan-400/22' : 'bg-cyan-500/14'
+          light ? 'bg-cyan-400/22' : theme === 'photoreal' ? 'bg-sky-500/10' : 'bg-cyan-500/14'
         }`}
       />
       <span
         className={`absolute right-8 bottom-12 h-80 w-80 rounded-full blur-3xl ${
-          light ? 'bg-sky-300/24' : 'bg-sky-500/12'
+          light ? 'bg-sky-300/24' : theme === 'photoreal' ? 'bg-sky-400/16' : 'bg-sky-500/12'
         }`}
       />
       {theme === 'photoreal' && (

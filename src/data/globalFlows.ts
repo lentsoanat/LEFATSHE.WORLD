@@ -1,4 +1,4 @@
-import type { AiReadinessBaseline, FlowCorridor } from '../types/atlas';
+import type { AiReadinessBaseline, FlowCorridor } from '../types/atlas.ts';
 
 /**
  * 1. Major global & African maritime shipping corridors (real geographic chokepoints & hubs).

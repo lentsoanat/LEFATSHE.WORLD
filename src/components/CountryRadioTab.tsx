@@ -1,3 +1,4 @@
+import { useMemo, useState } from 'react';
 import {
   AlertCircle,
   ExternalLink,
@@ -6,8 +7,11 @@ import {
   Play,
   Radio,
   RefreshCw,
+  Search,
+  Shuffle,
   SkipForward,
   WifiOff,
+  X,
 } from 'lucide-react';
 import type {
   CountryMetadata,
@@ -15,7 +19,12 @@ import type {
   RadioPlaybackStatus,
   RadioStation,
 } from '../types/atlas';
-import { formatRadioStationMeta } from '../utils/radioStations';
+import {
+  classifyRadioGenre,
+  filterRadioStations,
+  formatRadioStationMeta,
+  type RadioGenreFilter,
+} from '../utils/radioStations';
 
 interface CountryRadioTabProps {
   country: CountryMetadata;
@@ -31,6 +40,13 @@ interface CountryRadioTabProps {
   onPlayNextStation: () => void;
   onRefresh: () => void;
 }
+
+const GENRE_FILTERS: Array<{ id: RadioGenreFilter; label: string }> = [
+  { id: 'all', label: 'All' },
+  { id: 'news', label: 'News & Talk' },
+  { id: 'music', label: 'Music' },
+  { id: 'culture', label: 'Culture' },
+];
 
 function LiveBars() {
   return (
@@ -56,60 +72,161 @@ export function CountryRadioTab({
   onPlayNextStation,
   onRefresh,
 }: CountryRadioTabProps) {
+  const [genreFilter, setGenreFilter] = useState<RadioGenreFilter>('all');
+  const [searchQuery, setSearchQuery] = useState('');
+
   const stations = payload?.stations ?? [];
   const isThisCountryActive =
     activeCountryIso3 !== null && activeCountryIso3.toUpperCase() === country.cca3.toUpperCase();
 
-  return (
-    <div className="space-y-4" data-testid="country-radio-tab">
-      {/* Header Summary Bar */}
-      <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-xl content-surface p-3.5">
-        <div className="min-w-0">
-          <div className="flex items-center gap-2">
-            <Radio className="h-4 w-4 shrink-0 text-cyan-600 dark:text-cyan-400" aria-hidden="true" />
-            <h3 className="font-display text-sm font-bold text-slate-950 dark:text-white truncate">
-              Top {Math.max(10, stations.length) === 10 ? 10 : stations.length} Live Radio · {country.name}
-            </h3>
-          </div>
-          <p className="mt-1 text-[11.5px] text-slate-600 dark:text-slate-400">
-            Audio keeps playing seamlessly as you explore other nations or close this panel.
-          </p>
-        </div>
+  const genreCounts = useMemo(() => {
+    const counts: Record<RadioGenreFilter, number> = {
+      all: stations.length,
+      news: 0,
+      music: 0,
+      culture: 0,
+    };
+    for (const st of stations) {
+      counts[classifyRadioGenre(st)] += 1;
+    }
+    return counts;
+  }, [stations]);
 
-        <div className="flex items-center gap-1.5 shrink-0">
-          {stations.length > 0 && isOnline && (
+  const filteredStations = useMemo(
+    () => filterRadioStations(stations, genreFilter, searchQuery),
+    [stations, genreFilter, searchQuery]
+  );
+
+  const handleShufflePlay = () => {
+    const pool = filteredStations.length > 0 ? filteredStations : stations;
+    if (pool.length === 0) return;
+    const candidates = pool.length > 1 ? pool.filter((s) => s.id !== currentStationId) : pool;
+    const pick = candidates[Math.floor(Math.random() * candidates.length)] ?? pool[0];
+    onPlayStation(pick, country, stations);
+  };
+
+  return (
+    <div className="space-y-3.5" data-testid="country-radio-tab">
+      {/* Studio Media Header */}
+      <div className="rounded-xl content-surface p-3.5 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2.5">
+          <div className="min-w-0">
+            <div className="flex items-center gap-2">
+              <Radio className="h-4 w-4 shrink-0 text-cyan-600 dark:text-cyan-400" aria-hidden="true" />
+              <h3 className="font-display text-sm font-bold text-slate-950 dark:text-white truncate">
+                {stations.length > 0 ? `${stations.length} Live Stations` : 'Live Radio'} · {country.name}
+              </h3>
+            </div>
+            <p className="mt-0.5 text-[11.5px] text-slate-600 dark:text-slate-400">
+              Continuous audio dock stays live as you rotate the globe or switch nations.
+            </p>
+          </div>
+
+          <div className="flex items-center gap-1.5 shrink-0">
+            {stations.length > 0 && isOnline && (
+              <>
+                <button
+                  type="button"
+                  data-testid="radio-tab-play-top-btn"
+                  onClick={() => onPlayStation(stations[0], country, stations)}
+                  className="glass-interactive flex h-8 items-center gap-1.5 rounded-lg border border-cyan-600/35 dark:border-cyan-400/35 bg-cyan-600/14 dark:bg-cyan-500/18 px-3 text-xs font-semibold text-cyan-950 dark:text-cyan-100 hover:bg-cyan-600/22 dark:hover:bg-cyan-500/28 whitespace-nowrap"
+                >
+                  {isThisCountryActive &&
+                  currentStationId === stations[0].id &&
+                  playbackStatus === 'playing' ? (
+                    <>
+                      <Pause className="h-3.5 w-3.5" aria-hidden="true" />
+                      <span>Pause #1</span>
+                    </>
+                  ) : (
+                    <>
+                      <Play className="h-3.5 w-3.5 fill-current" aria-hidden="true" />
+                      <span>Tune #1</span>
+                    </>
+                  )}
+                </button>
+                {stations.length > 1 && (
+                  <button
+                    type="button"
+                    data-testid="radio-tab-shuffle-btn"
+                    onClick={handleShufflePlay}
+                    title="Shuffle a random station"
+                    aria-label="Play a random radio station"
+                    className="glass-interactive flex h-8 w-8 items-center justify-center rounded-lg border border-slate-900/12 dark:border-white/10 bg-white/70 dark:bg-white/[0.05] text-slate-700 dark:text-slate-200 hover:border-cyan-500/40 hover:text-cyan-700 dark:hover:text-cyan-300"
+                  >
+                    <Shuffle className="h-3.5 w-3.5" aria-hidden="true" />
+                  </button>
+                )}
+              </>
+            )}
             <button
               type="button"
-              data-testid="radio-tab-play-top-btn"
-              onClick={() => onPlayStation(stations[0], country, stations)}
-              className="glass-interactive flex h-8 items-center gap-1.5 rounded-lg border border-cyan-600/35 dark:border-cyan-400/35 bg-cyan-600/14 dark:bg-cyan-500/18 px-3 text-xs font-semibold text-cyan-950 dark:text-cyan-100 hover:bg-cyan-600/22 dark:hover:bg-cyan-500/28 whitespace-nowrap"
+              onClick={onRefresh}
+              disabled={isLoading || !isOnline}
+              aria-label="Refresh radio stations"
+              title="Refresh live station list"
+              className="glass-interactive flex h-8 w-8 items-center justify-center rounded-lg border border-slate-900/12 dark:border-white/10 bg-white/70 dark:bg-white/[0.05] text-slate-600 dark:text-slate-300 hover:text-slate-950 dark:hover:text-white disabled:opacity-45"
             >
-              {isThisCountryActive &&
-              currentStationId === stations[0].id &&
-              playbackStatus === 'playing' ? (
-                <>
-                  <Pause className="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>Pause #1</span>
-                </>
-              ) : (
-                <>
-                  <Play className="h-3.5 w-3.5 fill-current" aria-hidden="true" />
-                  <span>Tune #1</span>
-                </>
-              )}
+              <RefreshCw className={`h-3.5 w-3.5 ${isLoading ? 'animate-spin' : ''}`} aria-hidden="true" />
             </button>
-          )}
-          <button
-            type="button"
-            onClick={onRefresh}
-            disabled={isLoading || !isOnline}
-            aria-label="Refresh radio stations"
-            title="Refresh live station list"
-            className="glass-interactive flex h-8 w-8 items-center justify-center rounded-lg border border-slate-900/12 dark:border-white/10 bg-white/70 dark:bg-white/[0.05] text-slate-600 dark:text-slate-300 hover:text-slate-950 dark:hover:text-white disabled:opacity-45"
-          >
-            <RefreshCw className={`h-3.5 w-3.5 ${isLoading ? 'animate-spin' : ''}`} aria-hidden="true" />
-          </button>
+          </div>
         </div>
+
+        {/* Media Search & Genre Filter Controls */}
+        {stations.length > 0 && (
+          <div className="space-y-2 border-t border-slate-900/8 dark:border-white/8 pt-2.5">
+            <div className="relative">
+              <Search
+                className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400"
+                aria-hidden="true"
+              />
+              <input
+                type="search"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder={`Filter ${stations.length} stations by name, city, or genre…`}
+                aria-label="Filter radio stations"
+                data-testid="radio-station-search"
+                className="h-8 w-full rounded-lg border border-slate-900/12 dark:border-white/12 bg-white/80 dark:bg-slate-950/60 pl-8 pr-8 text-xs text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:border-cyan-500/60 focus:outline-none"
+              />
+              {searchQuery && (
+                <button
+                  type="button"
+                  onClick={() => setSearchQuery('')}
+                  aria-label="Clear station filter"
+                  className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200"
+                >
+                  <X className="h-3.5 w-3.5" aria-hidden="true" />
+                </button>
+              )}
+            </div>
+
+            <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Filter stations by category">
+              {GENRE_FILTERS.map((g) => {
+                const count = genreCounts[g.id];
+                const active = genreFilter === g.id;
+                if (g.id !== 'all' && count === 0) return null;
+                return (
+                  <button
+                    key={g.id}
+                    type="button"
+                    data-testid={`radio-genre-filter-${g.id}`}
+                    onClick={() => setGenreFilter(g.id)}
+                    aria-pressed={active}
+                    className={`rounded-lg border px-2.5 py-1 text-[11px] font-semibold transition-colors ${
+                      active
+                        ? 'border-cyan-600/45 dark:border-cyan-400/45 bg-cyan-600/15 dark:bg-cyan-500/20 text-cyan-950 dark:text-cyan-100'
+                        : 'border-slate-900/10 dark:border-white/10 bg-white/60 dark:bg-white/[0.04] text-slate-600 dark:text-slate-300 hover:border-cyan-500/35 hover:text-slate-950 dark:hover:text-white'
+                    }`}
+                  >
+                    {g.label}{' '}
+                    <span className="font-mono text-[10px] opacity-75 tabular-nums">{count}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
       </div>
 
       {/* Offline Notice */}
@@ -151,10 +268,10 @@ export function CountryRadioTab({
         </div>
       )}
 
-      {/* Loading Skeleton matching 10 station rows */}
+      {/* Loading Skeleton */}
       {isLoading && stations.length === 0 ? (
-        <div className="space-y-2 animate-pulse" aria-busy="true" aria-label="Loading top 10 live radio stations">
-          {[1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((rank) => (
+        <div className="space-y-2 animate-pulse" aria-busy="true" aria-label="Loading live radio stations">
+          {[1, 2, 3, 4, 5, 6, 7, 8].map((rank) => (
             <div
               key={rank}
               className="flex items-center gap-3 rounded-xl border border-slate-900/10 dark:border-white/10 bg-slate-900/[0.03] dark:bg-white/[0.03] p-3"
@@ -191,9 +308,25 @@ export function CountryRadioTab({
             Try refreshing or tuning a neighboring nation on the map.
           </p>
         </div>
+      ) : filteredStations.length === 0 ? (
+        <div className="rounded-xl border border-slate-900/12 dark:border-white/12 bg-slate-900/[0.03] dark:bg-white/[0.03] p-4 text-center">
+          <p className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+            No stations match that filter
+          </p>
+          <button
+            type="button"
+            onClick={() => {
+              setGenreFilter('all');
+              setSearchQuery('');
+            }}
+            className="mt-2 text-xs font-semibold text-cyan-700 dark:text-cyan-300 hover:underline"
+          >
+            Show all {stations.length} stations
+          </button>
+        </div>
       ) : (
-        <ol className="space-y-2" aria-label={`Top ${stations.length} live radio stations in ${country.name}`}>
-          {stations.map((station) => {
+        <ol className="space-y-2" aria-label={`Live radio stations in ${country.name}`}>
+          {filteredStations.map((station) => {
             const isCurrent = isThisCountryActive && currentStationId === station.id;
             const isPlaying = isCurrent && playbackStatus === 'playing';
             const isConnecting =
@@ -216,11 +349,7 @@ export function CountryRadioTab({
                   disabled={!isOnline}
                   data-testid={`radio-play-btn-${station.rank}`}
                   onClick={() => onPlayStation(station, country, stations)}
-                  aria-label={
-                    isPlaying
-                      ? `Pause ${station.name}`
-                      : `Play ${station.name}`
-                  }
+                  aria-label={isPlaying ? `Pause ${station.name}` : `Play ${station.name}`}
                   className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full border transition-colors disabled:opacity-45 ${
                     isPlaying
                       ? 'border-cyan-500 bg-cyan-600 text-white shadow-sm'
@@ -238,7 +367,7 @@ export function CountryRadioTab({
                   )}
                 </button>
 
-                {/* Station Info (Zero Pill Clutter — Clean Typographic Hierarchy) */}
+                {/* Station Info */}
                 <button
                   type="button"
                   disabled={!isOnline}
@@ -303,7 +432,7 @@ export function CountryRadioTab({
         <p className="text-[10.5px] text-slate-500 dark:text-slate-400">
           Source:{' '}
           {payload.source === 'radio-browser'
-            ? 'Open Radio Browser Directory (ranked by live listeners & stream health)'
+            ? 'Open Radio Browser + Verified Broadcasters (ranked by live health)'
             : 'Verified Public Broadcast Directory'}
           {' · '}
           Keyboard: <kbd className="font-mono">M</kbd> to mute

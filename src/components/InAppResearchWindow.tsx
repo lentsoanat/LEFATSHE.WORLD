@@ -1,9 +1,13 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   BookOpen,
+  Compass,
+  Database,
   ExternalLink,
   Globe,
+  GraduationCap,
   History,
+  Landmark,
   Maximize2,
   Minimize2,
   Minus,
@@ -37,20 +41,63 @@ const SOURCE_TABS: Array<{
   id: EncyclopediaSourceId;
   label: string;
   shortLabel: string;
+  perspective: string;
   isHistory: boolean;
 }> = [
-  { id: 'grokipedia', label: 'Grokipedia', shortLabel: 'Grokipedia', isHistory: false },
   {
-    id: 'grokipedia-history',
-    label: 'Grokipedia · History',
-    shortLabel: 'Grok History',
-    isHistory: true,
+    id: 'openalex-research',
+    label: 'OpenAlex Research',
+    shortLabel: 'Academic',
+    perspective: 'Peer-Reviewed Academic Scholarship',
+    isHistory: false,
   },
-  { id: 'wikipedia', label: 'Wikipedia', shortLabel: 'Wikipedia', isHistory: false },
+  {
+    id: 'worldbank-profile',
+    label: 'World Bank',
+    shortLabel: 'World Bank',
+    perspective: 'Multilateral Institutional Record',
+    isHistory: false,
+  },
+  {
+    id: 'wikivoyage',
+    label: 'Wikivoyage',
+    shortLabel: 'Field Guide',
+    perspective: 'Regional & Cultural Field Guide',
+    isHistory: false,
+  },
+  {
+    id: 'wikidata-civic',
+    label: 'Wikidata Civic',
+    shortLabel: 'Wikidata',
+    perspective: 'Structured Civic Knowledge Graph',
+    isHistory: false,
+  },
+  {
+    id: 'wikipedia',
+    label: 'Wikipedia',
+    shortLabel: 'Wikipedia',
+    perspective: 'Collaborative Encyclopedia',
+    isHistory: false,
+  },
   {
     id: 'wikipedia-history',
     label: 'Wikipedia · History',
     shortLabel: 'Wiki History',
+    perspective: 'Collaborative History Archive',
+    isHistory: true,
+  },
+  {
+    id: 'grokipedia',
+    label: 'Grokipedia',
+    shortLabel: 'Grokipedia',
+    perspective: 'AI-Curated Encyclopedia',
+    isHistory: false,
+  },
+  {
+    id: 'grokipedia-history',
+    label: 'Grokipedia · History',
+    shortLabel: 'Grok History',
+    perspective: 'Historical Synthesis',
     isHistory: true,
   },
 ];
@@ -245,9 +292,9 @@ export function InAppResearchWindow({
               </h2>
             </div>
             <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-slate-600 dark:text-slate-400">
-              <span>{article?.providerName || (source.startsWith('grokipedia') ? 'Grokipedia' : 'Wikipedia')}</span>
+              <span>{article?.providerName || activeTabMeta.label}</span>
               <span aria-hidden="true">·</span>
-              <span>In-App Research Reader</span>
+              <span>{article?.perspectiveLabel || activeTabMeta.perspective}</span>
               {article && article.wordCount > 0 && (
                 <>
                   <span aria-hidden="true">·</span>
@@ -326,13 +373,22 @@ export function InAppResearchWindow({
                 aria-selected={active}
                 data-testid={`research-source-${tab.id}`}
                 onClick={() => setSource(tab.id)}
+                title={`${tab.label} — ${tab.perspective}`}
                 className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
                   active
                     ? 'bg-cyan-600 text-white shadow-sm'
                     : 'bg-slate-900/[0.05] dark:bg-white/[0.05] text-slate-700 dark:text-slate-300 hover:bg-slate-900/10 dark:hover:bg-white/10'
                 }`}
               >
-                {tab.isHistory ? (
+                {tab.id === 'openalex-research' ? (
+                  <GraduationCap className="h-3.5 w-3.5" aria-hidden="true" />
+                ) : tab.id === 'worldbank-profile' ? (
+                  <Landmark className="h-3.5 w-3.5" aria-hidden="true" />
+                ) : tab.id === 'wikivoyage' ? (
+                  <Compass className="h-3.5 w-3.5" aria-hidden="true" />
+                ) : tab.id === 'wikidata-civic' ? (
+                  <Database className="h-3.5 w-3.5" aria-hidden="true" />
+                ) : tab.isHistory ? (
                   <History className="h-3.5 w-3.5" aria-hidden="true" />
                 ) : tab.id === 'grokipedia' ? (
                   <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />

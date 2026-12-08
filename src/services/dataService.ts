@@ -6,8 +6,8 @@ import {
   INDUSTRY_BATCH_CODES,
   OVERVIEW_BATCH_CODES,
   SOVEREIGN_AFRICA_SUBREGIONS,
-} from '../data/africaConstants';
-import { AI_READINESS_BASELINES } from '../data/globalFlows';
+} from '../data/africaConstants.ts';
+import { AI_READINESS_BASELINES } from '../data/globalFlows.ts';
 import type {
   CountryAiIntelligence,
   CountryBriefing,
@@ -33,11 +33,11 @@ import type {
   SectorWorkforceProfile,
   TimeHorizon,
   WorldBankIndicatorCode,
-} from '../types/atlas';
-import { resolveAtlasFeatureIdentity } from '../utils/atlasFeatureIds';
-import { newestCatalogDate } from '../utils/dataVintage';
-import { normalizeNumericId } from '../utils/atlasMath';
-import { normalizeWorkforceProfile } from '../utils/workforceProfile';
+} from '../types/atlas.ts';
+import { resolveAtlasFeatureIdentity } from '../utils/atlasFeatureIds.ts';
+import { newestCatalogDate } from '../utils/dataVintage.ts';
+import { normalizeNumericId } from '../utils/atlasMath.ts';
+import { normalizeWorkforceProfile } from '../utils/workforceProfile.ts';
 
 const WORLD_ATLAS_URLS = [
   '/api/world-atlas',
@@ -1128,6 +1128,8 @@ export async function fetchEncyclopediaArticle(
   const params = new URLSearchParams({
     name: country.name,
     officialName: country.officialName,
+    iso3: country.cca3,
+    iso2: country.cca2,
     source,
   });
   const res = await fetch(`/api/encyclopedia-reader?${params.toString()}`);
@@ -1198,6 +1200,7 @@ export async function fetchYouTubeAreaNews(
   });
   if (ctx.iso3) params.set('iso3', ctx.iso3.toUpperCase());
   if (ctx.region) params.set('region', ctx.region);
+  if (ctx.perspective) params.set('perspective', ctx.perspective);
   if (ctx.queryOverride) params.set('q', ctx.queryOverride);
   if (options?.channelId) params.set('channelId', options.channelId);
   if (options?.forceRefresh) params.set('refresh', '1');
@@ -1222,7 +1225,7 @@ export async function fetchCountryRadioStations(
 ): Promise<CountryRadioPayload> {
   const iso2 = country.cca2.toUpperCase();
   const iso3 = country.cca3.toUpperCase();
-  const cacheKey = `radio_stations_v2_${iso3 || iso2}`;
+  const cacheKey = `radio_stations_v3_${iso3 || iso2}`;
 
   if (!forceRefresh) {
     const cached = readCache<CountryRadioPayload>(cacheKey, RADIO_STATIONS_CLIENT_TTL_MS);
@@ -1250,7 +1253,7 @@ export async function fetchCountryRadioStations(
       iso2: data.iso2 || iso2,
       iso3: data.iso3 || iso3,
       countryName: data.countryName || country.name,
-      stations: Array.isArray(data.stations) ? data.stations.slice(0, 10) : [],
+      stations: Array.isArray(data.stations) ? data.stations.slice(0, 24) : [],
       source: data.source || 'radio-browser',
       fetchedAt: data.fetchedAt || new Date().toISOString(),
     };

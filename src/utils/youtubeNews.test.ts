@@ -1,13 +1,19 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  buildMultiPerspectiveQueries,
   buildYouTubeEmbedUrl,
   buildYouTubeNewsQuery,
+  buildYouTubePerspectiveQuery,
   clampMiniPlayerPosition,
+  classifyVideoPerspective,
   computeInitialMiniPlayerPosition,
+  formatPerspectiveLabel,
   getNewsChannelsForContext,
+  interleavePerspectiveVideos,
   isValidYouTubeChannelId,
   isValidYouTubeVideoId,
+  normalizeYouTubePerspective,
   parseYouTubeChannelRss,
   parseYouTubeInitialDataVideos,
   titleMatchesNewsArea,
@@ -180,4 +186,120 @@ test('titleMatchesNewsArea matches country names, demonyms, capitals, and ISO3 a
   assert.equal(titleMatchesNewsArea('Kenya tech startups raise new round', 'Kenya', 'KEN'), true);
   assert.equal(titleMatchesNewsArea('Tokyo semiconductor export report', 'Kenya', 'KEN'), false);
   assert.equal(titleMatchesNewsArea('Any global headline', 'Global View'), true);
+});
+
+test('supports multi-perspective country queries, normalization, classification, and balanced interleaving', () => {
+  assert.equal(normalizeYouTubePerspective('tourism'), 'tourism');
+  assert.equal(normalizeYouTubePerspective('LEISURE'), 'leisure');
+  assert.equal(normalizeYouTubePerspective('unknown'), 'all');
+  assert.equal(formatPerspectiveLabel('all'), 'All Perspectives');
+  assert.equal(formatPerspectiveLabel('tourism'), 'Tourism');
+  assert.equal(formatPerspectiveLabel('social'), 'Social & Life');
+
+  assert.ok(buildYouTubePerspectiveQuery('Kenya', 'tourism').toLowerCase().includes('travel'));
+  assert.ok(buildYouTubePerspectiveQuery('Kenya', 'leisure').toLowerCase().includes('culture'));
+  assert.ok(buildYouTubePerspectiveQuery('Kenya', 'social').toLowerCase().includes('vlog'));
+
+  const multi = buildMultiPerspectiveQueries('Morocco');
+  assert.equal(multi.length, 4);
+  assert.deepEqual(
+    multi.map((m) => m.perspective),
+    ['tourism', 'leisure', 'social', 'news']
+  );
+
+  assert.equal(classifyVideoPerspective('48 Hours Safari & Beach Travel Guide in Kenya'), 'tourism');
+  assert.equal(classifyVideoPerspective('Street Food & Music Festival Tour in Marrakech'), 'leisure');
+  assert.equal(classifyVideoPerspective('Day in the Life Vlog — Viral Lagos Creators'), 'social');
+  assert.equal(classifyVideoPerspective('AFCON Football Match Highlights & Stadium Crowd'), 'sports');
+
+  const merged = interleavePerspectiveVideos(
+    [
+      {
+        perspective: 'tourism',
+        videos: [
+          {
+            videoId: 'aaaaaaaaaaa',
+            title: 'Travel Guide',
+            channelName: 'Traveler',
+            channelId: null,
+            publishedText: '2d ago',
+            durationText: null,
+            viewCountText: null,
+            thumbnailUrl: '',
+            isLive: false,
+            sourceKind: 'search',
+            perspective: 'tourism',
+          },
+          {
+            videoId: 'bbbbbbbbbbb',
+            title: 'Safari Vlog',
+            channelName: 'Traveler',
+            channelId: null,
+            publishedText: '4d ago',
+            durationText: null,
+            viewCountText: null,
+            thumbnailUrl: '',
+            isLive: false,
+            sourceKind: 'search',
+            perspective: 'tourism',
+          },
+        ],
+      },
+      {
+        perspective: 'leisure',
+        videos: [
+          {
+            videoId: 'ccccccccccc',
+            title: 'Street Food',
+            channelName: 'Foodie',
+            channelId: null,
+            publishedText: '1d ago',
+            durationText: null,
+            viewCountText: null,
+            thumbnailUrl: '',
+            isLive: false,
+            sourceKind: 'search',
+            perspective: 'leisure',
+          },
+        ],
+      },
+      {
+        perspective: 'social',
+        videos: [
+          {
+            videoId: 'ddddddddddd',
+            title: 'Daily Life',
+            channelName: 'Local Vlog',
+            channelId: null,
+            publishedText: '3d ago',
+            durationText: null,
+            viewCountText: null,
+            thumbnailUrl: '',
+            isLive: false,
+            sourceKind: 'search',
+            perspective: 'social',
+          },
+          {
+            videoId: 'aaaaaaaaaaa', // duplicate should be skipped
+            title: 'Travel Guide Dup',
+            channelName: 'Traveler',
+            channelId: null,
+            publishedText: '2d ago',
+            durationText: null,
+            viewCountText: null,
+            thumbnailUrl: '',
+            isLive: false,
+            sourceKind: 'search',
+            perspective: 'tourism',
+          },
+        ],
+      },
+    ],
+    10
+  );
+
+  assert.deepEqual(
+    merged.map((v) => v.videoId),
+    ['aaaaaaaaaaa', 'ccccccccccc', 'ddddddddddd', 'bbbbbbbbbbb']
+  );
 });

@@ -321,7 +321,7 @@ export default function App() {
     (initialDeepLink.subregion as SubregionFilter) || 'All'
   );
   const [projectionMode, setProjectionMode] = useState<ProjectionMode>(
-    initialDeepLink.projection ?? '2d'
+    initialDeepLink.projection ?? '3d'
   );
   const [activeMetric, setActiveMetric] = useState<ChoroplethMetricKey>(
     initialDeepLink.metric ?? 'gdp'
@@ -1445,8 +1445,20 @@ export default function App() {
         item.targetTab,
         item.targetSectorId ?? 'all'
       );
+      if (
+        youtubeOpen &&
+        (item.subject === 'tourism' ||
+          item.subject === 'leisure' ||
+          item.subject === 'social' ||
+          item.subject === 'sports')
+      ) {
+        const matchedPerspective = item.subject;
+        setYoutubeContext((prev) =>
+          prev ? { ...prev, perspective: matchedPerspective } : prev
+        );
+      }
     },
-    [selectedCountry, openCountryWithTarget]
+    [selectedCountry, openCountryWithTarget, youtubeOpen]
   );
 
   const handleSelectByIso3 = useCallback(
@@ -2345,7 +2357,7 @@ export default function App() {
                 aria-hidden="true"
                 className="pointer-events-none absolute inset-0 flex items-center justify-center"
               >
-                <div className="h-48 w-48 rounded-full bg-[radial-gradient(circle_at_32%_30%,#a5f3fc_0%,#0891b2_26%,#0c2340_62%,transparent_74%)] opacity-70 sm:h-72 sm:w-72" />
+                <div className="h-56 w-56 rounded-full border border-sky-400/15 bg-transparent sm:h-72 sm:w-72" />
               </div>
             }
           >
@@ -2362,6 +2374,8 @@ export default function App() {
             photorealOverlayOpacity={photorealOverlayOpacity}
             globeAutoSpin={globeAutoSpin}
             cinematicFlyover={cinematicFlyover}
+            drawerOpen={Boolean(selectedCountry)}
+            youtubeFloatingOpen={youtubeOpen && youtubeMode === 'floating'}
             particleLayers={particleLayers}
             showOceanWaves={showOceanWaves}
             showWeatherDisruptions={showWeatherDisruptions}

@@ -1,11 +1,13 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { geoNaturalEarth1, geoOrthographic } from 'd3-geo';
+import { geoArea, geoNaturalEarth1, geoOrthographic } from 'd3-geo';
 import {
   buildMorphProjection,
+  buildMorphSilhouettePoints,
   computeEffective2DEndpoint,
   computeFoldClipAngleDeg,
   computeMorphFrameParams,
+  computePolygonScreenArea,
   easeFoldProgress,
   shortestAngleDeltaDeg,
   simplifyFeatureForMorph,
@@ -162,10 +164,10 @@ describe('projectionMorph', () => {
   });
 
   it('simplifies dense GeoJSON rings while preserving closed topology and tiny islands', () => {
-    // Dense 200-vertex circle of radius 10 deg
+    // Dense 200-vertex clockwise exterior circle (d3-geo / topojson winding) of radius 10 deg
     const denseRing: Array<[number, number]> = [];
     for (let i = 0; i < 200; i++) {
-      const a = (i / 200) * Math.PI * 2;
+      const a = -(i / 200) * Math.PI * 2;
       denseRing.push([10 + Math.cos(a) * 10, Math.sin(a) * 10]);
     }
     denseRing.push(denseRing[0]);
@@ -209,5 +211,73 @@ describe('projectionMorph', () => {
     const clampedHigh = computeMorphFrameParams(9, AFRICA_2D, AFRICA_3D);
     assert.equal(clampedLow.rawT, 0);
     assert.equal(clampedHigh.rawT, 1);
+  });
+
+  it('never inverts spherical winding on skinny concave island polygons', () => {
+    // Skinny crescent polygon in d3-geo clockwise exterior winding (resembles Pacific islands)
+    const skinnyIsland: Array<[number, number]> = [
+      [172.0, -43.5],
+      [171.9, -43.4],
+      [172.1, -43.1],
+      [172.4, -42.8],
+      [172.8, -42.5],
+      [173.2, -42.1],
+      [173.6, -41.8],
+      [174.0, -41.6],
+      [174.1, -41.7],
+      [173.9, -41.9],
+      [173.5, -42.2],
+      [173.1, -42.5],
+      [172.7, -42.9],
+      [172.3, -43.2],
+      [172.0, -43.5],
+    ];
+    const feat = {
+      type: 'Feature' as const,
+      properties: { name: 'SkinnyIsland' },
+      geometry: {
+        type: 'Polygon' as const,
+        coordinates: [skinnyIsland],
+      },
+    };
+    const origArea = geoArea(feat);
+    assert.ok(origArea < Math.PI * 2, `Expected small exterior ring, got ${origArea}`);
+
+    const simplified = simplifyFeatureForMorph(feat, 0.85);
+    const newArea = geoArea(simplified);
+    assert.ok(
+      newArea < Math.PI * 2,
+      `Simplified polygon must never invert to full sphere (got geoArea=${newArea})`
+    );
+  });
+
+  it('produces a smooth, monotonic planet silhouette from oval (t=0) to circle (t=1) without mid-morph dip', () => {
+    const areas: number[] = [];
+    for (let i = 0; i <= 20; i++) {
+      const t = i / 20;
+      const params = computeMorphFrameParams(t, AFRICA_2D, AFRICA_3D);
+      const pts = buildMorphSilhouettePoints(params);
+      assert.ok(pts.length >= 60, `Expected dense silhouette at t=${t}`);
+      const area = computePolygonScreenArea(pts);
+      assert.ok(Number.isFinite(area) && area > 10000, `Unexpected tiny silhouette area ${area} at t=${t}`);
+      areas.push(area);
+    }
+
+    // At t = 1, area must match π * r^2 of the 3D orthographic sphere closely
+    const paramsEnd = computeMorphFrameParams(1, AFRICA_2D, AFRICA_3D);
+    const expectedCircleArea = Math.PI * paramsEnd.scale * paramsEnd.scale;
+    const endRatio = areas[20] / expectedCircleArea;
+    assert.ok(
+      Math.abs(endRatio - 1) < 0.02,
+      `Expected circular silhouette at t=1 (ratio=${endRatio.toFixed(4)})`
+    );
+
+    // Silhouette area must shrink monotonically from oval (t=0) to 3D circle (t=1) with zero dip/rebound
+    for (let i = 1; i < areas.length; i++) {
+      assert.ok(
+        areas[i] <= areas[i - 1] + 1,
+        `Silhouette area rebounded at step ${i}: ${areas[i - 1].toFixed(0)} -> ${areas[i].toFixed(0)}`
+      );
+    }
   });
 });
