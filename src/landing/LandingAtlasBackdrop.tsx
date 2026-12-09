@@ -1064,8 +1064,17 @@ export function LandingAtlasBackdrop({ theme }: { theme: VisualTheme }) {
 
     const scheduleNextFrame = () => {
       if (disposed || isPageHidden) return;
+      if (rafId) {
+        cancelAnimationFrame(rafId);
+        rafId = 0;
+      }
+      if (swTimerId !== null) {
+        clearTimeout(swTimerId);
+        swTimerId = null;
+      }
       if (isSoftwareGl) {
         swTimerId = setTimeout(() => {
+          swTimerId = null;
           if (!disposed && !isPageHidden) {
             rafId = requestAnimationFrame(tick);
           }

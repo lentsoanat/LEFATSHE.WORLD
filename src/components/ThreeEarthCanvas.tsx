@@ -1583,7 +1583,8 @@ export function ThreeEarthCanvas({
     const onContextLost = (e: Event) => {
       e.preventDefault();
       window.cancelAnimationFrame(frameId);
-      window.clearTimeout(frameId);
+      frameId = 0;
+      renderBusy = false;
       window.clearTimeout(contextLossFallbackTimer);
       contextLossFallbackTimer = window.setTimeout(() => {
         if (!disposed) {
@@ -1594,6 +1595,7 @@ export function ThreeEarthCanvas({
     };
     const onContextRestored = () => {
       window.clearTimeout(contextLossFallbackTimer);
+      renderBusy = false;
       requestRender();
     };
     renderer.domElement.addEventListener('webglcontextlost', onContextLost, false);
@@ -1602,7 +1604,6 @@ export function ThreeEarthCanvas({
     return () => {
       disposed = true;
       window.cancelAnimationFrame(frameId);
-      window.clearTimeout(frameId);
       window.clearTimeout(contextLossFallbackTimer);
       document.removeEventListener('visibilitychange', onVisibility);
       renderer.domElement.removeEventListener('webglcontextlost', onContextLost);

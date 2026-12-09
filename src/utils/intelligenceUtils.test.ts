@@ -214,6 +214,11 @@ test('deep-link serialization and allowlist parsing preserve valid state and dro
   assert.equal(parseDeepLinkSearchParams('?theme=light').theme, 'light');
   assert.equal(parseDeepLinkSearchParams('?rx=nope&cmp=NO,KEN').compare?.[0], 'KEN');
 
+  const kidLink = buildDeepLinkSearchParams({ kid: true, theme: 'light' });
+  assert.match(kidLink, /kid=1/);
+  assert.equal(parseDeepLinkSearchParams(kidLink).kid, true);
+  assert.equal(parseDeepLinkSearchParams('?kid=0').kid, false);
+
   const tampered = parseDeepLinkSearchParams('?country=INVALID_XSS&tab=evil&sector=bogus&horizon=999y&region=mars');
   assert.equal(tampered.country, undefined);
   assert.equal(tampered.tab, undefined);

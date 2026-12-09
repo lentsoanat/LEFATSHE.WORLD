@@ -328,9 +328,11 @@ export default function App() {
     {}
   );
 
-  const [visualTheme, setVisualTheme] = useState<VisualTheme>(
-    initialDeepLink.theme ?? readInitialTheme()
-  );
+  const [visualTheme, setVisualTheme] = useState<VisualTheme>(() => {
+    if (initialDeepLink.theme) return initialDeepLink.theme;
+    if (initialDeepLink.kid === true) return 'light';
+    return readInitialTheme();
+  });
   const [reducedTransparency, setReducedTransparency] = useState<boolean>(
     readInitialReducedTransparency
   );
@@ -382,6 +384,25 @@ export default function App() {
     readInitialViewVisibility
   );
   const [focusMode, setFocusMode] = useState(false);
+  const [solarIntroActive, setSolarIntroActive] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    const initProj = initialDeepLink.projection ?? '3d';
+    if (initProj !== '3d') return false;
+    if (initialDeepLink.country || initialDeepLink.panel) return false;
+    if (new URLSearchParams(window.location.search).get('autostart') === '1') return false;
+    if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return false;
+    return true;
+  });
+  const [hudRevealReady, setHudRevealReady] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return true;
+    const initProj = initialDeepLink.projection ?? '3d';
+    if (initProj !== '3d') return true;
+    if (initialDeepLink.country || initialDeepLink.panel) return true;
+    if (new URLSearchParams(window.location.search).get('autostart') === '1') return true;
+    if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return true;
+    return false;
+  });
+  const hudSuppressed = focusMode || !hudRevealReady;
   const [legendVisible, setLegendVisible] = useState(true);
   const showOceanWaves = viewVisibility.oceanContours;
   const showWeatherDisruptions = viewVisibility.hazards;
@@ -460,7 +481,7 @@ export default function App() {
     open: boolean;
     country: CountryMetadata | null;
     source: EncyclopediaSourceId;
-  }>({ open: false, country: null, source: 'grokipedia' });
+  }>({ open: false, country: null, source: 'wikipedia' });
   const [lastCountrySyncByIso3, setLastCountrySyncByIso3] = useState<Record<string, number>>({});
 
   const [selectedIso3, setSelectedIso3] = useState<string | null>(null);
@@ -498,8 +519,12 @@ export default function App() {
   >({});
   const [loadingIndustrySnapshots, setLoadingIndustrySnapshots] = useState(false);
   const [sourcesOpen, setSourcesOpen] = useState(initialDeepLink.panel === 'sources');
-  const [kidMode, setKidMode] = useState<boolean>(() => loadKidModePreference());
+  const [kidMode, setKidMode] = useState<boolean>(() =>
+    initialDeepLink.kid !== undefined ? initialDeepLink.kid : loadKidModePreference()
+  );
   const [kidStamps, setKidStamps] = useState<string[]>(() => loadKidPassportStamps());
+  const kidStampsRef = useRef<string[]>(kidStamps);
+  kidStampsRef.current = kidStamps;
   const [latestNewStampIso3, setLatestNewStampIso3] = useState<string | null>(null);
   const preKidThemeRef = useRef<VisualTheme | null>(null);
   const [gamesModal, setGamesModal] = useState<{ open: boolean; initialGame: AtlasGameTab }>({
@@ -570,37 +595,35 @@ export default function App() {
   // Automatically collect a World Explorer Passport stamp whenever a country is visited in Kid Mode
   useEffect(() => {
     if (!kidMode || !drawerOpen || !selectedIso3) return;
-    setKidStamps((prev) => {
-      if (prev.includes(selectedIso3)) {
-        setLatestNewStampIso3(null);
-        return prev;
-      }
-      setLatestNewStampIso3(selectedIso3);
-      playStampChime(true);
-      return [selectedIso3, ...prev];
-    });
+    if (kidStampsRef.current.includes(selectedIso3)) {
+      setLatestNewStampIso3(null);
+      return;
+    }
+    const nextStamps = [selectedIso3, ...kidStampsRef.current];
+    kidStampsRef.current = nextStamps;
+    setKidStamps(nextStamps);
+    setLatestNewStampIso3(selectedIso3);
+    playStampChime(true);
   }, [kidMode, drawerOpen, selectedIso3]);
 
   const handleToggleKidMode = useCallback(() => {
-    setKidMode((prev) => {
-      const next = !prev;
-      if (next) {
-        if (visualTheme !== 'light') {
-          preKidThemeRef.current = visualTheme;
-          setVisualTheme('light');
-        }
-        setOverlayState((o) => dismissTransientOverlays(o, isMobile));
-        setIndustriesOpen(false);
-        setCompareOpen(false);
-        setFlowPopup((f) => ({ ...f, open: false }));
-        setYoutubeOpen(false);
-      } else if (preKidThemeRef.current) {
-        setVisualTheme(preKidThemeRef.current);
-        preKidThemeRef.current = null;
+    const next = !kidMode;
+    setKidMode(next);
+    if (next) {
+      if (visualTheme !== 'light') {
+        preKidThemeRef.current = visualTheme;
+        setVisualTheme('light');
       }
-      return next;
-    });
-  }, [visualTheme, isMobile]);
+      setOverlayState((o) => dismissTransientOverlays(o, isMobile));
+      setIndustriesOpen(false);
+      setCompareOpen(false);
+      setFlowPopup((f) => ({ ...f, open: false }));
+      setYoutubeOpen(false);
+    } else if (preKidThemeRef.current) {
+      setVisualTheme(preKidThemeRef.current);
+      preKidThemeRef.current = null;
+    }
+  }, [kidMode, visualTheme, isMobile]);
 
   const handleOpenGames = useCallback(
     (game: AtlasGameTab) => {
@@ -957,11 +980,7 @@ export default function App() {
           return THEME_CYCLE[(idx + 1) % THEME_CYCLE.length];
         });
       } else if (e.key === 'c' || e.key === 'C') {
-        setCinematicFlyover((prev) => {
-          const next = !prev;
-          if (next) setGlobeAutoSpin(false);
-          return next;
-        });
+        setCinematicFlyover((prev) => !prev);
       } else if (e.key === 'i' || e.key === 'I') {
         setIndustriesOpen((prev) => !prev);
       }
@@ -969,6 +988,12 @@ export default function App() {
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, []);
+
+  useEffect(() => {
+    if (cinematicFlyover) {
+      setGlobeAutoSpin(false);
+    }
+  }, [cinematicFlyover]);
 
   // Switch between any of the 6 continents or Global View, resetting subregion and ensuring global metadata is loaded
   const handleChangeRegion = useCallback(
@@ -1089,6 +1114,8 @@ export default function App() {
         const { indicators } = await fetchCountryFullIndicators(upper, forceRefresh);
         setIndicatorsByIso3((prev) => ({ ...prev, [upper]: indicators }));
         setLastCountrySyncByIso3((prev) => ({ ...prev, [upper]: Date.now() }));
+      } catch {
+        // Non-fatal: UI gracefully displays available overview metrics if indicator fetch fails
       } finally {
         setLoadingIndicatorsIso3((prev) => ({ ...prev, [upper]: false }));
       }
@@ -1117,7 +1144,7 @@ export default function App() {
     [dossiersByIso3, loadingDossierIso3]
   );
 
-  // Lazy-fetch Country AI Penetration & Readiness Intelligence (guarded against retry loops)
+  // Lazy-fetch Country AI Readiness & Connectivity Intelligence (guarded against retry loops)
   const ensureCountryAiIntel = useCallback(
     async (country: CountryMetadata, forceRefresh = false) => {
       const upper = country.cca3.toUpperCase();
@@ -1127,11 +1154,16 @@ export default function App() {
       attemptedAiRef.current.add(upper);
       setLoadingAiIso3((prev) => ({ ...prev, [upper]: true }));
       setAiErrorByIso3((prev) => ({ ...prev, [upper]: null }));
+      const internetPct =
+        overviewByIso3[upper]?.internetUsers?.value ??
+        indicatorsByIso3[upper]?.['IT.NET.USER.ZS']?.latest?.value ??
+        null;
       try {
         const data = await fetchCountryAiIntelligence({
           iso3: upper,
           countryName: country.name,
           subregion: country.africaSubregion ?? country.subregion,
+          internetPct,
           forceRefresh,
         });
         setAiIntelByIso3((prev) => ({ ...prev, [upper]: data }));
@@ -1144,7 +1176,7 @@ export default function App() {
         setLoadingAiIso3((prev) => ({ ...prev, [upper]: false }));
       }
     },
-    [aiIntelByIso3, loadingAiIso3]
+    [aiIntelByIso3, loadingAiIso3, overviewByIso3, indicatorsByIso3]
   );
 
   // Lazy-fetch Live Google Trends + Sentiment Over Time (guarded against retry loops)
@@ -1730,6 +1762,7 @@ export default function App() {
       panel,
       drawerClosed: Boolean(selectedIso3) && !drawerOpen,
       theme: visualTheme,
+      kid: kidMode || undefined,
     });
   }, [
     selectedIso3,
@@ -1751,6 +1784,7 @@ export default function App() {
     weatherPanelOpen,
     youtubeOpen,
     visualTheme,
+    kidMode,
   ]);
 
   // Keep the address bar aligned with discrete state changes and settled camera poses
@@ -2468,7 +2502,7 @@ export default function App() {
         )}
         {/* Top Floating Liquid Glass Navigation, Unified Region Switcher, Focus Mode & Display Settings */}
         <AnimatePresence>
-          {!focusMode && (
+          {!hudSuppressed && (
             <TopBar
               key="atlas-topbar"
               regionFocus={regionFocus}
@@ -2611,7 +2645,7 @@ export default function App() {
             photorealOverlayOpacity={photorealOverlayOpacity}
             globeAutoSpin={globeAutoSpin}
             cinematicFlyover={cinematicFlyover}
-            drawerOpen={Boolean(selectedCountry)}
+            drawerOpen={drawerOpen && Boolean(selectedCountry)}
             youtubeFloatingOpen={youtubeOpen && youtubeMode === 'floating'}
             particleLayers={particleLayers}
             showOceanWaves={showOceanWaves}
@@ -2642,12 +2676,22 @@ export default function App() {
               handleLocateDisruption(ev);
               handleOpenWeatherPanel();
             }}
+            solarIntroActive={solarIntroActive}
+            onSolarIntroHandoff={() => setHudRevealReady(true)}
+            onSolarIntroComplete={() => {
+              setSolarIntroActive(false);
+              setHudRevealReady(true);
+            }}
+            onSolarIntroSkip={() => {
+              setSolarIntroActive(false);
+              setHudRevealReady(true);
+            }}
           />
           </Suspense>
         </main>
 
         {/* Left Tuckable 3-Tab Map Studio (Desktop) / Layers Bottom Sheet (Mobile) & Right Spatial Navigation Stack */}
-        {!focusMode && !kidMode && (
+        {!hudSuppressed && !kidMode && (
           <MapControlsHud
             key="atlas-controls-hud"
               regionFocus={regionFocus}
@@ -2717,7 +2761,7 @@ export default function App() {
         )}
 
         {/* Searchable 27-Map-Type Cartographic Gallery Popover / Mobile Sheet */}
-        {!focusMode && !kidMode && (
+        {!hudSuppressed && !kidMode && (
           <MapTypeGallery
             isOpen={mapGalleryOpen}
             onClose={handleCloseMapGallery}
@@ -2732,7 +2776,7 @@ export default function App() {
         )}
 
         {/* Collapsible Liquid-Glass Map Legend (Desktop) / Legend Bottom Sheet (Mobile) */}
-        {!focusMode && !kidMode && legendVisible && !(isTablet && drawerOpen) && (
+        {!hudSuppressed && !kidMode && legendVisible && !(isTablet && drawerOpen) && (
           <MapLegend
             key="atlas-map-legend"
             activeMetric={activeMetric}
@@ -2761,10 +2805,10 @@ export default function App() {
         )}
 
         {/* Live 24-48h Ocean Turmoil & Global Weather Hazards Watch */}
-        {!focusMode && !kidMode && weatherPanelOpen && !drawerOpen && !flowPopup.open && (
+        {!hudSuppressed && !kidMode && weatherPanelOpen && !drawerOpen && !flowPopup.open && (
           <Suspense fallback={null}>
             <WeatherDisruptionsPanel
-              open={!focusMode && weatherPanelOpen && !drawerOpen && !flowPopup.open}
+              open={!hudSuppressed && weatherPanelOpen && !drawerOpen && !flowPopup.open}
               isMobile={isMobile}
               desktopBottomPx={desktopHudClearance.railBottomPx}
               desktopMaxHeightCss={desktopHudClearance.bottomPanelMaxHeightCss}
@@ -2809,7 +2853,7 @@ export default function App() {
             desktopMaxHeightCss={desktopHudClearance.bottomPanelMaxHeightCss}
             mobileBottomPx={mobileFloatingOffsets.tradePillBottomPx}
             hiddenByDrawer={
-              focusMode ||
+              hudSuppressed ||
               drawerOpen ||
               flowPopup.open ||
               weatherPanelOpen ||
@@ -2826,7 +2870,7 @@ export default function App() {
         )}
 
         {/* Thumb-Zone Mobile Command Dock & Stats/Tools Bottom Sheets (< 768px) */}
-        {!kidMode && isMobile && !focusMode && !drawerOpen && !flowPopup.open && (
+        {!kidMode && isMobile && !hudSuppressed && !drawerOpen && !flowPopup.open && (
           <MobileCommandDock
             activeSheet={overlayState.mobileSheet}
             activeMetricShortLabel={activeMetricMeta.shortLabel}
@@ -2904,7 +2948,7 @@ export default function App() {
 
         {/* Persistent Live World Radio Tuner (Desktop bottom-left / Mobile mini-bar + sheet) */}
         <AnimatePresence>
-          {!focusMode &&
+          {!hudSuppressed &&
             !kidMode &&
             !industriesOpen &&
             !compareOpen &&
@@ -2934,7 +2978,7 @@ export default function App() {
         </AnimatePresence>
 
         {/* Colourful Kid Explorer Floating Bar (replaces dense bottom chrome when Kid Mode is ON) */}
-        {kidMode && !focusMode && !gamesModal.open && (!isMobile || !drawerOpen) && (
+        {kidMode && !hudSuppressed && !gamesModal.open && (!isMobile || !drawerOpen) && (
           <Suspense fallback={null}>
             <KidExplorerBar
               stamps={kidStamps}
@@ -2954,7 +2998,7 @@ export default function App() {
 
         {/* Tuckable Bottom Floating Regional Summary & Discovery Dock (Desktop >= 768px) */}
         <AnimatePresence>
-          {!focusMode && !kidMode && viewVisibility.bottomDock && (
+          {!hudSuppressed && !kidMode && viewVisibility.bottomDock && (
             <ContinentalSummaryBar
               key="atlas-summary-dock"
               summary={regionalSummary}

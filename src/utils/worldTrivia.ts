@@ -167,7 +167,7 @@ export const CURATED_TRIVIA_BANK: TriviaQuestion[] = [
     id: 'nw-okavango',
     category: 'nature-wildlife',
     difficulty: 'kid',
-    prompt: 'Botswana’s Okavango Delta is famous for being the world’s largest inland delta and home to huge herds of which animal?',
+    prompt: 'Botswana’s Okavango Delta is famous for being one of the world’s largest inland deltas and home to huge herds of which animal?',
     options: ['Polar bears', 'African elephants', 'Kangaroos', 'Giant pandas'],
     correctIndex: 1,
     explanation: 'Botswana shelters the largest population of African elephants on Earth, thriving along the seasonal waters of the Okavango.',

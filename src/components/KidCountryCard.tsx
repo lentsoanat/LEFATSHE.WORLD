@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Brain,
   CloudSun,
@@ -24,6 +24,7 @@ import type {
 } from '../types/atlas';
 import { buildKidCountryProfile } from '../utils/kidMode';
 import { drawerSlideVariants } from '../utils/motionPresets';
+import { selectPreferredFemaleVoice } from '../utils/speechVoice';
 import { CountryFlag } from './CountryFlag';
 
 interface KidCountryCardProps {
@@ -58,6 +59,7 @@ export function KidCountryCard({
   onClose,
 }: KidCountryCardProps) {
   const [speaking, setSpeaking] = useState(false);
+  const voicesRef = useRef<SpeechSynthesisVoice[]>([]);
 
   const weatherTemp = dossier?.weather?.temperatureC ?? null;
   const weatherCode = dossier?.weather?.weatherCode ?? null;
@@ -79,7 +81,22 @@ export function KidCountryCard({
   const speechSupported =
     typeof window !== 'undefined' && typeof window.speechSynthesis !== 'undefined';
 
+  // Preload browser speech voices so a natural female English voice is ready immediately
   useEffect(() => {
+    if (!speechSupported) return;
+    const synth = window.speechSynthesis;
+    const syncVoices = () => {
+      voicesRef.current = synth.getVoices();
+    };
+    syncVoices();
+    synth.addEventListener?.('voiceschanged', syncVoices);
+    return () => {
+      synth.removeEventListener?.('voiceschanged', syncVoices);
+    };
+  }, [speechSupported]);
+
+  useEffect(() => {
+    setSpeaking(false);
     return () => {
       if (typeof window !== 'undefined' && typeof window.speechSynthesis !== 'undefined') {
         window.speechSynthesis.cancel();
@@ -89,19 +106,28 @@ export function KidCountryCard({
 
   const handleToggleSpeech = () => {
     if (!speechSupported) return;
+    const synth = window.speechSynthesis;
     if (speaking) {
-      window.speechSynthesis.cancel();
+      synth.cancel();
       setSpeaking(false);
       return;
     }
-    window.speechSynthesis.cancel();
+    synth.cancel();
     const utterance = new SpeechSynthesisUtterance(profile.readAloudScript);
+    const availableVoices = voicesRef.current.length > 0 ? voicesRef.current : synth.getVoices();
+    const femaleVoice = selectPreferredFemaleVoice(availableVoices, 'en');
+    if (femaleVoice) {
+      utterance.voice = femaleVoice;
+      utterance.lang = femaleVoice.lang || 'en-US';
+    } else {
+      utterance.lang = 'en-US';
+    }
     utterance.rate = 0.96;
-    utterance.pitch = 1.08;
+    utterance.pitch = 1.06;
     utterance.onend = () => setSpeaking(false);
     utterance.onerror = () => setSpeaking(false);
     setSpeaking(true);
-    window.speechSynthesis.speak(utterance);
+    synth.speak(utterance);
   };
 
   return (
@@ -319,6 +345,13 @@ export function KidCountryCard({
             </div>
           </div>
         )}
+        {/* Trusted Sources Note */}
+        <p
+          data-testid="kid-sources-note"
+          className="text-center text-[11px] font-semibold text-indigo-700/75 dark:text-sky-200/75"
+        >
+          Verified live facts from World Bank, Open-Meteo &amp; UNESCO
+        </p>
       </div>
 
       {/* Playful Footer Actions */}

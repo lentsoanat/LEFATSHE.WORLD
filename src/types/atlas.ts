@@ -609,6 +609,8 @@ export interface DeepLinkState {
   drawerClosed?: boolean;
   /** Simulator year, when it is not the default. */
   simYear?: number;
+  /** Kid Explorer Mode toggle from direct entry or shared link. */
+  kid?: boolean;
 }
 
 export type WeatherDisruptionCategory =

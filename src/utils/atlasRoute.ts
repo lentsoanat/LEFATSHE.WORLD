@@ -11,6 +11,7 @@ const ATLAS_QUERY_KEYS = [
   'rail',
   'cables',
   'mapType',
+  'kid',
 ] as const;
 
 /** Old `/?country=COD` links open the atlas. A bare `/` is the landing page. */

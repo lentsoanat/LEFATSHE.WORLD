@@ -41,7 +41,7 @@ const CURATED_KID_SPOTLIGHTS: Record<string, KidCountrySpotlight> = {
     greetingLanguage: 'Setswana',
     wonderLabel: 'Okavango Delta & Elephants',
     funFact:
-      'Botswana is home to the world’s largest inland river delta and the biggest population of African elephants on Earth!',
+      'Botswana is home to one of the world’s largest inland river deltas and the biggest population of African elephants on Earth!',
   },
   ZAF: {
     greeting: 'Sawubona!',
@@ -118,7 +118,7 @@ const CURATED_KID_SPOTLIGHTS: Record<string, KidCountrySpotlight> = {
     greetingLanguage: 'Japanese',
     wonderLabel: 'Mount Fuji & Bullet Trains',
     funFact:
-      'Japan’s super-fast Shinkansen bullet trains zoom at over 300 km/h and are famous for arriving right on the exact second!',
+      'Japan’s super-fast Shinkansen bullet trains zoom at over 300 km/h and are famous for averaging less than a minute behind schedule across the entire year!',
   },
   FRA: {
     greeting: 'Bonjour!',

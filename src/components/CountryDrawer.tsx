@@ -1254,12 +1254,12 @@ export function CountryDrawer({
               </div>
             )}
 
-            {/* Level 1 Executive Snapshot: AI Adoption, Sentiment & Live Search Pulse */}
+            {/* Level 1 Executive Snapshot: AI Readiness, Connectivity & Live News Pulse */}
             {(() => {
               const aiBaseline = AI_READINESS_BASELINES[country.cca3] ?? null;
               const readinessScore = aiIntel?.readinessIndex ?? aiBaseline?.readinessIndex ?? null;
-              const popAiPct =
-                aiIntel?.populationPenetrationPct ?? aiBaseline?.populationAdoptionPct ?? null;
+              const internetUsersPct =
+                overview?.internetUsers?.value ?? aiIntel?.infrastructureScore ?? null;
               const sentimentLabel = trendsData?.overallSentiment ?? null;
               const topTopics = (trendsData?.topics ?? []).slice(0, 3);
               return (
@@ -1275,7 +1275,7 @@ export function CountryDrawer({
                         aria-hidden="true"
                       />
                       <h3 className="font-display text-xs font-semibold text-slate-950 dark:text-white">
-                        AI &amp; Live Search Pulse
+                        AI Readiness &amp; Live News Pulse
                       </h3>
                     </div>
                     <button
@@ -1319,10 +1319,10 @@ export function CountryDrawer({
                       className="rounded-lg border border-slate-900/10 dark:border-white/10 bg-slate-50 dark:bg-white/[0.03] px-2.5 py-2"
                     >
                       <motion.div layout="position" className="text-[10px] text-slate-500 dark:text-slate-400">
-                        AI Population Use
+                        Internet Users
                       </motion.div>
                       <motion.div layout="position" className="mt-0.5 font-mono text-sm font-bold text-cyan-700 dark:text-cyan-300 tabular-nums">
-                        {popAiPct !== null ? `${popAiPct.toFixed(1)}%` : DATA_NA_LABEL}
+                        {internetUsersPct !== null ? `${internetUsersPct.toFixed(1)}%` : DATA_NA_LABEL}
                       </motion.div>
                     </motion.div>
                     <motion.div

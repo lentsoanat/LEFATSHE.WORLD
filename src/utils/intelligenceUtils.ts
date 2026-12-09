@@ -459,6 +459,9 @@ export function buildDeepLinkSearchParams(state: DeepLinkState): string {
   if (typeof state.simYear === 'number' && Number.isFinite(state.simYear)) {
     params.set('yr', String(Math.round(state.simYear)));
   }
+  if (state.kid) {
+    params.set('kid', '1');
+  }
   const qs = params.toString();
   return qs ? `?${qs}` : '';
 }
@@ -571,6 +574,9 @@ export function parseDeepLinkSearchParams(search: string): DeepLinkState {
   if (rawYear === 10 || rawYear === 20 || (rawYear >= 2024 && rawYear <= 2100)) {
     out.simYear = rawYear;
   }
+  const rawKid = params.get('kid')?.trim().toLowerCase();
+  if (rawKid === '1' || rawKid === 'true') out.kid = true;
+  else if (rawKid === '0' || rawKid === 'false') out.kid = false;
 
   return out;
 }

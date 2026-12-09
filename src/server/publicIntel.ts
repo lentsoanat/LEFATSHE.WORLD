@@ -618,27 +618,32 @@ export async function buildPublicAiIntelligence(input: {
   const headlineLine = headlines.length
     ? ` Recent headlines: ${headlines.map((h) => h.title).slice(0, 3).join('; ')}.`
     : ' The news feed returned no AI headlines for this query.';
+  const sourceLabel = base?.source || 'Oxford Insights Government AI Readiness Index 2024';
+  const yearTag = base?.year ? String(base.year) : '2024';
+  const sourceWithYear = sourceLabel.includes(yearTag) ? sourceLabel : `${sourceLabel} (${yearTag})`;
   return {
     iso3: input.iso3,
     countryName: input.countryName,
-    populationPenetrationPct: base?.populationAdoptionPct ?? null,
-    enterprisePenetrationPct: base?.enterpriseAdoptionPct ?? null,
+    populationPenetrationPct: null,
+    enterprisePenetrationPct: null,
     activeUsageMomPct: null,
-    activeUsageYoyPct: base?.yoyGrowthPct ?? null,
-    readinessIndex: base?.readinessIndex ?? null,
+    activeUsageYoyPct: null,
+    readinessIndex: typeof base?.readinessIndex === 'number' ? base.readinessIndex : null,
     infrastructureScore: typeof input.internetPct === 'number' ? input.internetPct : null,
-    infrastructureNote: typeof input.internetPct === 'number'
-      ? 'Internet users, World Bank (percent of population), not an AI infrastructure index.'
-      : null,
+    infrastructureNote:
+      typeof input.internetPct === 'number'
+        ? 'Individuals using the Internet (% of population), World Bank / UN ITU (IT.NET.USER.ZS).'
+        : null,
     mixPublished: false,
     categoryMix: { consumerPct: 0, enterprisePct: 0, developerPct: 0 },
     regionalHubs: [],
     topUseCases: headlines.map((h) => h.title),
-    policyHighlights: `Readiness figures are the bundled ${base?.source || 'Oxford Insights / ITU'} benchmark for ${base?.year ?? 'the published year'}, not a live census.${headlineLine}`,
-    takeaway: base?.readinessIndex
-      ? `${input.countryName} is ${base.readinessIndex.toFixed(1)}/100 on the bundled Oxford Insights benchmark (${base.year ?? 'published year'}). That number is not a live feed.`
-      : `${input.countryName} has no bundled Oxford Insights row. Headlines below are live; adoption percentages are not invented.`,
-    dataYear: String(base?.year ?? new Date().getUTCFullYear()),
+    policyHighlights: `Government AI Readiness Index scores come from ${sourceWithYear}. Consumer and enterprise AI adoption percentages are not published in open UN/Oxford datasets and are omitted rather than estimated.${headlineLine}`,
+    takeaway:
+      typeof base?.readinessIndex === 'number'
+        ? `${input.countryName} scores ${base.readinessIndex.toFixed(1)}/100 on the Oxford Insights Government AI Readiness Index (${yearTag}).`
+        : `${input.countryName} is not listed in the bundled Oxford Insights 2024 index. Live headlines below come directly from news RSS feeds.`,
+    dataYear: yearTag,
     sources,
     generatedAt,
   };

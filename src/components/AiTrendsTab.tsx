@@ -98,22 +98,16 @@ export function AiTrendsTab({
     [allCountries, country.isSovereignAfrica]
   );
 
-  const popPct = aiIntel?.populationPenetrationPct ?? baseline?.populationAdoptionPct ?? null;
-  const entPct = aiIntel?.enterprisePenetrationPct ?? baseline?.enterpriseAdoptionPct ?? null;
-  const yoyPct = aiIntel?.activeUsageYoyPct ?? baseline?.yoyGrowthPct ?? null;
-  const momPct =
-    aiIntel?.activeUsageMomPct ??
-    (yoyPct !== null ? Number((yoyPct / 12).toFixed(1)) : null);
   const readiness = aiIntel?.readinessIndex ?? baseline?.readinessIndex ?? null;
-  const infraScore =
-    aiIntel?.infrastructureScore ??
-    (readiness !== null ? Number(Math.max(8, readiness - 3.2).toFixed(1)) : null);
-
+  const internetPct = aiIntel?.infrastructureScore ?? null;
+  const mixPublished = aiIntel?.mixPublished === true;
   const categoryMix = aiIntel?.categoryMix ?? {
-    consumerPct: 54,
-    enterprisePct: 30,
-    developerPct: 16,
+    consumerPct: 0,
+    enterprisePct: 0,
+    developerPct: 0,
   };
+  const dataYear = aiIntel?.dataYear || (baseline?.year ? String(baseline.year) : '2024');
+  const liveAiHeadlineCount = aiIntel?.topUseCases?.length ?? 0;
 
   const gridStroke = isLight ? 'rgba(15, 23, 42, 0.09)' : 'rgba(255, 255, 255, 0.08)';
   const tickColor = isLight ? '#475569' : '#94A3B8';
@@ -128,23 +122,41 @@ export function AiTrendsTab({
     return 'bg-slate-500/15 text-slate-700 dark:text-slate-300 border-slate-500/30';
   };
 
+  const headlineMoodSummary = useMemo(() => {
+    const topics = trendsData?.topics ?? [];
+    if (topics.length === 0) return null;
+    const pos = topics.filter((t) => t.sentiment === 'positive').length;
+    const neu = topics.filter((t) => t.sentiment === 'neutral').length;
+    const neg = topics.filter((t) => t.sentiment === 'negative').length;
+    const total = topics.length;
+    return {
+      total,
+      pos,
+      neu,
+      neg,
+      posPct: Math.round((pos / total) * 100),
+      neuPct: Math.round((neu / total) * 100),
+      negPct: Math.max(0, 100 - Math.round((pos / total) * 100) - Math.round((neu / total) * 100)),
+    };
+  }, [trendsData?.topics]);
+
   return (
     <div className="space-y-5" data-testid="ai-trends-tab-panel">
-      {/* MODULE 1: AI USAGE & PENETRATION */}
+      {/* MODULE 1: GOVERNMENT AI READINESS & DIGITAL CONNECTIVITY */}
       <section className="content-surface rounded-2xl p-4">
         <div className="flex flex-wrap items-start justify-between gap-2">
           <div>
             <div className="flex items-center gap-2">
               <BrainCircuit className="h-4 w-4 text-cyan-600 dark:text-cyan-400" aria-hidden="true" />
               <h3 className="font-display text-sm font-semibold text-slate-900 dark:text-white">
-                AI Usage &amp; Penetration
+                AI Readiness &amp; Digital Connectivity
               </h3>
             </div>
             <p className="mt-1 text-xs text-slate-600 dark:text-slate-400">
               {aiIntel?.takeaway ||
                 (readiness !== null
-                  ? `${country.name} scores ${readiness.toFixed(1)}/100 on AI readiness with ${popPct !== null ? `${popPct.toFixed(1)}%` : 'rising'} active population adoption.`
-                  : `AI readiness and adoption intelligence for ${country.name}.`)}
+                  ? `${country.name} scores ${readiness.toFixed(1)}/100 on the Oxford Insights Government AI Readiness Index (${dataYear}).`
+                  : `Published AI readiness and live AI news coverage for ${country.name}.`)}
             </p>
           </div>
           <button
@@ -160,11 +172,11 @@ export function AiTrendsTab({
 
         {aiError && (
           <div className="mt-2.5 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-800 dark:text-amber-200">
-            Showing authoritative benchmark baseline ({aiError})
+            Showing published benchmark baseline ({aiError})
           </div>
         )}
 
-        {/* 4 Core AI KPIs (Layout-animated) */}
+        {/* 4 Verified AI & Connectivity KPIs (Layout-animated) */}
         {(() => {
           const aiSlots = getTabMetricSlotIds('ai-trends');
           return (
@@ -183,13 +195,16 @@ export function AiTrendsTab({
             className="rounded-xl border border-slate-900/10 dark:border-white/10 bg-slate-50/70 dark:bg-slate-900/55 p-3"
           >
             <motion.div layout="position" className="text-[11px] font-medium text-slate-600 dark:text-slate-400">
-              Population AI Adoption
+              Gov. AI Readiness Index
             </motion.div>
-            <motion.div layout="position" className="mt-1 font-mono text-xl font-semibold text-slate-950 dark:text-white tabular-nums">
-              {popPct !== null ? `${popPct.toFixed(1)}%` : 'Data not available'}
+            <motion.div layout="position" className="mt-1 font-mono text-xl font-semibold text-cyan-800 dark:text-cyan-300 tabular-nums">
+              {readiness !== null ? `${readiness.toFixed(1)}` : 'Data not available'}
+              {readiness !== null && (
+                <span className="ml-1 text-xs font-normal text-slate-500 dark:text-slate-400">/ 100</span>
+              )}
             </motion.div>
             <motion.div layout="position" className="mt-0.5 text-[10.5px] text-slate-500 dark:text-slate-400">
-              Enterprise: {entPct !== null ? `${entPct.toFixed(1)}%` : 'Data not available'}
+              Oxford Insights ({dataYear})
             </motion.div>
           </motion.div>
 
@@ -202,16 +217,13 @@ export function AiTrendsTab({
             className="rounded-xl border border-slate-900/10 dark:border-white/10 bg-slate-50/70 dark:bg-slate-900/55 p-3"
           >
             <motion.div layout="position" className="text-[11px] font-medium text-slate-600 dark:text-slate-400">
-              AI Readiness Index
+              Internet Connectivity
             </motion.div>
-            <motion.div layout="position" className="mt-1 font-mono text-xl font-semibold text-cyan-800 dark:text-cyan-300 tabular-nums">
-              {readiness !== null ? `${readiness.toFixed(1)}` : 'Data not available'}
-              {readiness !== null && (
-                <span className="ml-1 text-xs font-normal text-slate-500 dark:text-slate-400">/ 100</span>
-              )}
+            <motion.div layout="position" className="mt-1 font-mono text-xl font-semibold text-slate-950 dark:text-white tabular-nums">
+              {internetPct !== null ? `${internetPct.toFixed(1)}%` : 'Data not available'}
             </motion.div>
             <motion.div layout="position" className="mt-0.5 text-[10.5px] text-slate-500 dark:text-slate-400">
-              Infra score: {infraScore !== null ? `${infraScore.toFixed(1)}/100` : 'Data not available'}
+              World Bank / UN ITU
             </motion.div>
           </motion.div>
 
@@ -224,18 +236,13 @@ export function AiTrendsTab({
             className="rounded-xl border border-slate-900/10 dark:border-white/10 bg-slate-50/70 dark:bg-slate-900/55 p-3"
           >
             <motion.div layout="position" className="text-[11px] font-medium text-slate-600 dark:text-slate-400">
-              Active Usage Growth (YoY)
+              Live AI News Signals
             </motion.div>
-            <motion.div layout="position" className="mt-1 flex items-baseline gap-1.5 font-mono text-lg font-semibold text-emerald-700 dark:text-emerald-300 tabular-nums">
-              {yoyPct !== null ? `+${yoyPct.toFixed(1)}%` : 'N/A'}
-              {momPct !== null && (
-                <span className="text-[11px] font-normal text-slate-500 dark:text-slate-400">
-                  (+{momPct.toFixed(1)}% MoM)
-                </span>
-              )}
+            <motion.div layout="position" className="mt-1 font-mono text-lg font-semibold text-emerald-700 dark:text-emerald-300 tabular-nums">
+              {aiLoading ? 'Loading…' : `${liveAiHeadlineCount} ${liveAiHeadlineCount === 1 ? 'story' : 'stories'}`}
             </motion.div>
             <motion.div layout="position" className="mt-0.5 text-[10.5px] text-slate-500 dark:text-slate-400">
-              Year: {aiIntel?.dataYear || baseline?.year || '2025'}
+              Google News RSS feed
             </motion.div>
           </motion.div>
 
@@ -248,7 +255,7 @@ export function AiTrendsTab({
             className="rounded-xl border border-slate-900/10 dark:border-white/10 bg-slate-50/70 dark:bg-slate-900/55 p-3"
           >
             <motion.div layout="position" className="text-[11px] font-medium text-slate-600 dark:text-slate-400">
-              Top AI Hubs
+              Capital &amp; Subregion
             </motion.div>
             <motion.div layout="position" className="mt-1 text-xs font-medium text-slate-900 dark:text-slate-100 line-clamp-2">
               {aiIntel?.regionalHubs && aiIntel.regionalHubs.length > 0
@@ -263,40 +270,42 @@ export function AiTrendsTab({
           );
         })()}
 
-        {/* Category Mix Stacked Bar (Consumer / Enterprise / Developer) */}
-        <div className="mt-4">
-          <div className="flex items-center justify-between text-[11px] font-medium text-slate-700 dark:text-slate-300">
-            <span>AI Usage Category Mix</span>
-            <span className="font-mono text-[10.5px] text-slate-500 dark:text-slate-400 tabular-nums">
-              Consumer {categoryMix.consumerPct}% · Enterprise {categoryMix.enterprisePct}% · Dev {categoryMix.developerPct}%
-            </span>
+        {/* Category Mix Stacked Bar — rendered ONLY when a verified published breakdown exists */}
+        {mixPublished && (
+          <div className="mt-4">
+            <div className="flex items-center justify-between text-[11px] font-medium text-slate-700 dark:text-slate-300">
+              <span>AI Usage Category Mix</span>
+              <span className="font-mono text-[10.5px] text-slate-500 dark:text-slate-400 tabular-nums">
+                Consumer {categoryMix.consumerPct}% · Enterprise {categoryMix.enterprisePct}% · Dev {categoryMix.developerPct}%
+              </span>
+            </div>
+            <div className="mt-1.5 flex h-2.5 w-full overflow-hidden rounded-full bg-slate-200 dark:bg-slate-800">
+              <div
+                className="bg-cyan-500 transition-[width] duration-300"
+                style={{ width: `${categoryMix.consumerPct}%` }}
+                title={`Consumer AI: ${categoryMix.consumerPct}%`}
+              />
+              <div
+                className="bg-emerald-500 transition-[width] duration-300"
+                style={{ width: `${categoryMix.enterprisePct}%` }}
+                title={`Enterprise AI: ${categoryMix.enterprisePct}%`}
+              />
+              <div
+                className="bg-violet-500 transition-[width] duration-300"
+                style={{ width: `${categoryMix.developerPct}%` }}
+                title={`Developer / API AI: ${categoryMix.developerPct}%`}
+              />
+            </div>
           </div>
-          <div className="mt-1.5 flex h-2.5 w-full overflow-hidden rounded-full bg-slate-200 dark:bg-slate-800">
-            <div
-              className="bg-cyan-500 transition-[width] duration-300"
-              style={{ width: `${categoryMix.consumerPct}%` }}
-              title={`Consumer AI: ${categoryMix.consumerPct}%`}
-            />
-            <div
-              className="bg-emerald-500 transition-[width] duration-300"
-              style={{ width: `${categoryMix.enterprisePct}%` }}
-              title={`Enterprise AI: ${categoryMix.enterprisePct}%`}
-            />
-            <div
-              className="bg-violet-500 transition-[width] duration-300"
-              style={{ width: `${categoryMix.developerPct}%` }}
-              title={`Developer / API AI: ${categoryMix.developerPct}%`}
-            />
-          </div>
-        </div>
+        )}
 
-        {/* Top Use Cases & Policy */}
+        {/* Recent AI Headlines & Methodology Note */}
         {aiIntel && (
           <div className="mt-3.5 grid gap-2.5 border-t border-slate-900/10 dark:border-white/10 pt-3">
             {aiIntel.topUseCases.length > 0 && (
               <div>
                 <div className="text-[11px] font-semibold text-slate-700 dark:text-slate-300">
-                  Leading AI Use Cases
+                  Recent AI &amp; Tech Headlines
                 </div>
                 <ul className="mt-1 space-y-1 text-xs text-slate-700 dark:text-slate-300">
                   {aiIntel.topUseCases.map((uc, idx) => (
@@ -309,7 +318,7 @@ export function AiTrendsTab({
               </div>
             )}
             <p className="text-xs leading-relaxed text-slate-600 dark:text-slate-400">
-              <strong className="font-semibold text-slate-800 dark:text-slate-200">Policy &amp; Infra: </strong>
+              <strong className="font-semibold text-slate-800 dark:text-slate-200">Source &amp; Methodology: </strong>
               {aiIntel.policyHighlights}
             </p>
           </div>
@@ -321,10 +330,10 @@ export function AiTrendsTab({
             <div className="flex items-center justify-between">
               <span className="flex items-center gap-1.5 text-xs font-semibold text-slate-800 dark:text-slate-200">
                 <Globe2 className="h-3.5 w-3.5 text-cyan-600 dark:text-cyan-400" aria-hidden="true" />
-                <span>Regional AI Benchmark Comparison</span>
+                <span>Regional AI Readiness Comparison</span>
               </span>
               <span className="text-[10.5px] text-slate-500 dark:text-slate-400">
-                Avg Readiness (0–100)
+                Oxford Insights 2024 (0–100)
               </span>
             </div>
             <div className="mt-2 grid grid-cols-2 gap-2">
@@ -349,8 +358,8 @@ export function AiTrendsTab({
                       </span>
                     </div>
                     <div className="mt-1 flex items-center justify-between text-[10px] text-slate-500 dark:text-slate-400">
-                      <span>Pop AI: {card.avgPopulationAdoption.toFixed(1)}%</span>
-                      <span className="truncate max-w-[92px]">Top: {card.leaderName}</span>
+                      <span>{card.countryCount} {card.countryCount === 1 ? 'nation' : 'nations'}</span>
+                      <span className="truncate max-w-[100px]">Top: {card.leaderName}</span>
                     </div>
                   </div>
                 );
@@ -454,12 +463,12 @@ export function AiTrendsTab({
               {trendsData.takeaway}
             </p>
 
-            {/* Sentiment Over Time + Search Volume ComposedChart */}
-            {trendsData.sentimentSeries.length > 0 && (
+            {/* Observed Sentiment Over Publication Dates or Live Headline Mood Breakdown */}
+            {trendsData.sentimentSeries.length > 0 ? (
               <div className="mt-3.5">
                 <div className="mb-1.5 flex items-center justify-between text-[11px]">
                   <span className="font-semibold text-slate-800 dark:text-slate-200">
-                    Sentiment Trajectory vs. Search Volume ({horizon})
+                    Headline Sentiment by Publication Date ({horizon})
                   </span>
                   <span className="flex items-center gap-2.5 text-[10px] text-slate-500 dark:text-slate-400">
                     <span className="flex items-center gap-1">
@@ -511,7 +520,7 @@ export function AiTrendsTab({
                         formatter={(value: unknown, name?: unknown) => {
                           const num = typeof value === 'number' ? value : Number(value);
                           const labelName = String(name ?? '');
-                          if (labelName === 'searchVolumeIndex') return [`${num}/100`, 'Search Volume Index'];
+                          if (labelName === 'searchVolumeIndex') return [`${num}/100`, 'Relative Headline Volume'];
                           return [
                             `${num}%`,
                             `${labelName.charAt(0).toUpperCase()}${labelName.slice(1)} Mood`,
@@ -557,7 +566,32 @@ export function AiTrendsTab({
                   </ResponsiveContainer>
                 </div>
               </div>
-            )}
+            ) : headlineMoodSummary ? (
+              <div className="mt-3.5 rounded-xl border border-slate-900/10 dark:border-white/10 bg-slate-50/70 dark:bg-slate-900/45 p-3">
+                <div className="flex items-center justify-between text-[11px]">
+                  <span className="font-semibold text-slate-800 dark:text-slate-200">
+                    Observed Headline Sentiment ({headlineMoodSummary.total} headlines)
+                  </span>
+                  <span className="font-mono text-[10.5px] text-slate-500 dark:text-slate-400 tabular-nums">
+                    Pos {headlineMoodSummary.pos} · Neu {headlineMoodSummary.neu} · Neg {headlineMoodSummary.neg}
+                  </span>
+                </div>
+                <div className="mt-2 flex h-2 w-full overflow-hidden rounded-full bg-slate-200 dark:bg-slate-800">
+                  <div
+                    className="bg-emerald-500 transition-[width] duration-300"
+                    style={{ width: `${headlineMoodSummary.posPct}%` }}
+                  />
+                  <div
+                    className="bg-slate-400 transition-[width] duration-300"
+                    style={{ width: `${headlineMoodSummary.neuPct}%` }}
+                  />
+                  <div
+                    className="bg-rose-500 transition-[width] duration-300"
+                    style={{ width: `${headlineMoodSummary.negPct}%` }}
+                  />
+                </div>
+              </div>
+            ) : null}
 
             {/* Sub-Region Hotspots (ISO 3166-2) */}
             {trendsData.subregionHotspots.length > 0 && (

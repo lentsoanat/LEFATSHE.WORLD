@@ -14,11 +14,13 @@ import {
   Radio,
   Satellite,
   Ship,
+  Sparkles,
   Sun,
 } from 'lucide-react';
 import { BuiltByCredit } from '../components/BuiltByCredit';
 import type { VisualTheme } from '../types/atlas';
 import { navigateClientRoute } from '../utils/atlasRoute';
+import { saveKidModePreference } from '../utils/kidMode';
 import { LandingAtlasBackdrop } from './LandingAtlasBackdrop';
 
 const THEME_STORAGE_KEY = 'terrapulse_visual_theme_v1';
@@ -169,7 +171,7 @@ const ATLAS_PILLARS = [
   {
     index: '02',
     title: 'Layered views you control',
-    body: 'Switch between 12 color-coded map layers, filter by any continent or subregion, tune in to top 10 local radio stations, or turn on live shipping lanes and storm alerts.',
+    body: 'Switch between 12 color-coded map layers, filter by any continent or subregion, tune in to live local radio stations, or turn on live shipping lanes and storm alerts.',
   },
   {
     index: '03',
@@ -201,19 +203,19 @@ const SOURCES = [
   },
   {
     name: 'Radio Browser, News & TV',
-    role: 'Live top 10 radio & headlines',
+    role: 'Live world radio & headlines',
     cadence: 'Public live audio broadcasts per country alongside current global news feeds.',
   },
   {
     name: 'Wikipedia & Oxford Insights',
     role: 'Historical context & AI readiness',
-    cadence: 'In-app country background reading plus annual government AI readiness scores.',
+    cadence: 'In-app country background reading plus annual Government AI Readiness Index scores.',
   },
 ];
 
 const QUICK_HIGHLIGHTS = [
   { value: '195+', label: 'Countries & territories across every continent' },
-  { value: 'Top 10', label: 'Live radio stations streaming from every country' },
+  { value: 'Live Radio', label: 'Public radio stations streaming from across the globe' },
   { value: '2D & 3D', label: 'Flat world map, 3D globe & NASA satellite view' },
   { value: 'Offline', label: 'Cached map boundaries & core metadata ready anytime' },
 ];
@@ -326,9 +328,14 @@ export default function LandingPage() {
     return () => controller.abort();
   }, []);
 
-  const handleSpaClick = (href: string) => (e: MouseEvent<HTMLAnchorElement>) => {
+  const handleSpaClick = (href: string, mode: 'adult' | 'kid' | 'preserve' = 'adult') => (e: MouseEvent<HTMLAnchorElement>) => {
     if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
     e.preventDefault();
+    if (mode === 'kid') {
+      saveKidModePreference(true);
+    } else if (mode === 'adult') {
+      saveKidModePreference(false);
+    }
     navigateClientRoute(href);
   };
 
@@ -341,6 +348,7 @@ export default function LandingPage() {
     };
 
   const primaryHref = atlasHref(theme);
+  const kidModeHref = '/atlas?kid=1&theme=light';
   const globeHref = atlasHref(theme, 'projection=3d');
   const compareHref = atlasHref(theme, 'panel=compare');
   const flowsHref = atlasHref(theme, 'shipping=1&cables=1');
@@ -610,53 +618,70 @@ export default function LandingPage() {
                 <span>Offline-ready map geometry</span>
               </div>
 
-              {/* Interactive Map Style Switcher */}
+              {/* Interactive Map Style Switcher + Direct Kid Mode Launcher */}
               <div className="mt-7">
                 <p
                   className={`mb-2 text-xs font-semibold tracking-wide ${
                     light ? 'text-slate-700' : 'text-slate-300'
                   }`}
                 >
-                  Preview the 3D globe &amp; launch in your preferred style
+                  Preview the 3D globe, pick a style, or jump straight into Kid Mode
                 </p>
-                <div
-                  role="radiogroup"
-                  aria-label="Map appearance"
-                  data-testid="landing-appearance"
-                  className="liquid-glass inline-flex flex-wrap rounded-xl p-1"
-                  onKeyDown={(event) => {
-                    if (event.key !== 'ArrowRight' && event.key !== 'ArrowLeft') return;
-                    event.preventDefault();
-                    const index = APPEARANCE.findIndex((item) => item.id === theme);
-                    const step = event.key === 'ArrowRight' ? 1 : -1;
-                    const next = APPEARANCE[(index + step + APPEARANCE.length) % APPEARANCE.length];
-                    setTheme(next.id);
-                  }}
-                >
-                  {APPEARANCE.map((item) => {
-                    const selected = theme === item.id;
-                    const Icon = item.Icon;
-                    return (
-                      <button
-                        key={item.id}
-                        type="button"
-                        role="radio"
-                        aria-checked={selected}
-                        data-testid={`landing-theme-${item.id}`}
-                        onClick={() => setTheme(item.id)}
-                        className={`inline-flex min-h-[36px] items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cyan-400 ${
-                          selected
-                            ? 'bg-cyan-300 text-slate-950 shadow-sm'
-                            : light
-                              ? 'text-slate-800 hover:bg-slate-900/5 hover:text-slate-950'
-                              : 'text-slate-200 hover:bg-white/10 hover:text-white'
-                        }`}
-                      >
-                        <Icon className="h-3.5 w-3.5" aria-hidden="true" />
-                        <span>{item.label}</span>
-                      </button>
-                    );
-                  })}
+                <div className="flex flex-wrap items-center gap-2.5">
+                  <div
+                    role="radiogroup"
+                    aria-label="Map appearance"
+                    data-testid="landing-appearance"
+                    className="liquid-glass inline-flex flex-wrap rounded-xl p-1"
+                    onKeyDown={(event) => {
+                      if (event.key !== 'ArrowRight' && event.key !== 'ArrowLeft') return;
+                      event.preventDefault();
+                      const index = APPEARANCE.findIndex((item) => item.id === theme);
+                      const step = event.key === 'ArrowRight' ? 1 : -1;
+                      const next = APPEARANCE[(index + step + APPEARANCE.length) % APPEARANCE.length];
+                      setTheme(next.id);
+                    }}
+                  >
+                    {APPEARANCE.map((item) => {
+                      const selected = theme === item.id;
+                      const Icon = item.Icon;
+                      return (
+                        <button
+                          key={item.id}
+                          type="button"
+                          role="radio"
+                          aria-checked={selected}
+                          data-testid={`landing-theme-${item.id}`}
+                          onClick={() => setTheme(item.id)}
+                          className={`inline-flex min-h-[36px] items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cyan-400 ${
+                            selected
+                              ? 'bg-cyan-300 text-slate-950 shadow-sm'
+                              : light
+                                ? 'text-slate-800 hover:bg-slate-900/5 hover:text-slate-950'
+                                : 'text-slate-200 hover:bg-white/10 hover:text-white'
+                          }`}
+                        >
+                          <Icon className="h-3.5 w-3.5" aria-hidden="true" />
+                          <span>{item.label}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  <a
+                    href={kidModeHref}
+                    onClick={handleSpaClick(kidModeHref, 'kid')}
+                    data-testid="landing-kid-mode-btn"
+                    aria-label="Open Kid Mode Atlas"
+                    className="glass-interactive group inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-gradient-to-r from-amber-400 via-orange-400 to-rose-400 px-4 py-2 text-xs font-extrabold text-slate-950 shadow-[0_10px_24px_-6px_rgba(251,146,60,0.65)] ring-1 ring-white/55 hover:-translate-y-0.5 hover:from-amber-300 hover:via-orange-300 hover:to-rose-300 active:translate-y-0 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-300 whitespace-nowrap"
+                  >
+                    <Sparkles className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                    <span>Kid Mode</span>
+                    <ArrowRight
+                      className="h-3.5 w-3.5 shrink-0 transition-transform duration-200 group-hover:translate-x-0.5"
+                      aria-hidden="true"
+                    />
+                  </a>
                 </div>
               </div>
 

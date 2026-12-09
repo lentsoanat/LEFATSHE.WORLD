@@ -25,6 +25,7 @@ interface GlobeAssemblyCanvasProps {
   visualTheme: VisualTheme;
   showGraticule: boolean;
   useThreeUnderlay: boolean;
+  fromSolarIntro?: boolean;
   onThreeReveal?: (alpha: number) => void;
   onEvolutionFrame?: (threeAlpha: number, svgHandoffAlpha: number) => void;
   onComplete: () => void;
@@ -65,6 +66,7 @@ export function GlobeAssemblyCanvas({
   visualTheme,
   showGraticule,
   useThreeUnderlay,
+  fromSolarIntro = false,
   onThreeReveal,
   onEvolutionFrame,
   onComplete,
@@ -254,7 +256,8 @@ export function GlobeAssemblyCanvas({
       const isLight = theme === 'light';
       const isPhotoreal = theme === 'photoreal';
       const oceanAlpha = hasThree ? 1 - effectiveThreeReveal : 1;
-      const curRadius = projectionMode === '3d' ? radius * stage.sphereScale : radius;
+      const effectiveSphereScale = fromSolarIntro ? 1 : stage.sphereScale;
+      const curRadius = projectionMode === '3d' ? radius * effectiveSphereScale : radius;
 
       // 1. Primordial Ocean Sphere & Evolving Atmospheric Halo (3D mode)
       if (projectionMode === '3d') {
@@ -327,9 +330,9 @@ export function GlobeAssemblyCanvas({
         ctx.arc(cx, cy, curRadius + 0.5, 0, Math.PI * 2);
         ctx.clip();
 
-        if (Math.abs(stage.sphereScale - 1) > 0.0005) {
+        if (Math.abs(effectiveSphereScale - 1) > 0.0005) {
           ctx.translate(cx, cy);
-          ctx.scale(stage.sphereScale, stage.sphereScale);
+          ctx.scale(effectiveSphereScale, effectiveSphereScale);
           ctx.translate(-cx, -cy);
         }
       }

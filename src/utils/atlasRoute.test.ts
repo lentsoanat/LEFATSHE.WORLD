@@ -7,5 +7,7 @@ test('bare home is the landing page and query deep links open the atlas', () => 
   assert.equal(shouldOpenAtlas('/', '?country=COD&tab=ai-trends&metric=population&region=global&projection=3d'), true);
   assert.equal(shouldOpenAtlas('/atlas', ''), true);
   assert.equal(shouldOpenAtlas('/atlas/', '?metric=gdp'), true);
+  assert.equal(shouldOpenAtlas('/', '?kid=1&theme=light'), true);
+  assert.equal(shouldOpenAtlas('/atlas', '?kid=1&theme=light'), true);
   assert.equal(shouldOpenAtlas('/about', ''), false);
 });

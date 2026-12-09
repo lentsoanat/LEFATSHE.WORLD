@@ -69,3 +69,12 @@ test('sector employment share stays at the published ILO group', () => {
   assert.equal(profile.ageDistribution.brackets.length, 0);
   assert.match(profile.demographics.takeaway, /national/);
 });
+
+test('AI readiness benchmark values stay grounded in Oxford Insights 2024 without fabricating adoption splits', async () => {
+  const { AI_READINESS_BASELINES } = await import('../data/globalFlows.ts');
+  assert.equal(AI_READINESS_BASELINES.USA.readinessIndex, 87.03);
+  assert.equal(AI_READINESS_BASELINES.USA.year, 2024);
+  assert.equal(AI_READINESS_BASELINES.ZAF.readinessIndex, 52.91);
+  assert.equal(AI_READINESS_BASELINES.MUS.readinessIndex, 53.94);
+  assert.equal(AI_READINESS_BASELINES.RWA.readinessIndex, 51.25);
+});

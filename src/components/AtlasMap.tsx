@@ -102,6 +102,7 @@ import {
   type MorphPinItem,
 } from './ProjectionMorphCanvas';
 import { GlobeAssemblyCanvas } from './GlobeAssemblyCanvas';
+import { SolarSystemIntroCanvas } from './SolarSystemIntroCanvas';
 import {
   featureCountryCcn3,
   isPrimaryAtlasFeature,
@@ -184,6 +185,10 @@ interface AtlasMapProps {
   onSelectCorridor?: (corridorId: string | null) => void;
   onSelectDisruption?: (event: WeatherDisruptionEvent) => void;
   onSelectCountry: (country: CountryMetadata) => void;
+  solarIntroActive?: boolean;
+  onSolarIntroHandoff?: () => void;
+  onSolarIntroComplete?: () => void;
+  onSolarIntroSkip?: () => void;
 }
 
 interface HoverState {
@@ -285,6 +290,10 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
     onSelectCorridor,
     onSelectDisruption,
     onSelectCountry,
+    solarIntroActive = false,
+    onSolarIntroHandoff,
+    onSolarIntroComplete,
+    onSolarIntroSkip,
   },
   ref
 ) {
@@ -316,10 +325,11 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
   const [flightArc, setFlightArc] = useState<ActiveFlightArc | null>(null);
   const [morphState, setMorphState] = useState<ActiveProjectionMorph | null>(null);
   const [threeMountedOnce, setThreeMountedOnce] = useState<boolean>(
-    () => projectionMode === '3d' && detectWebGLCapability().supported
+    () => !solarIntroActive && projectionMode === '3d' && detectWebGLCapability().supported
   );
   const [threeReady, setThreeReady] = useState<boolean>(false);
   const [assemblyActive, setAssemblyActive] = useState<boolean>(false);
+  const [assemblyFromSolar, setAssemblyFromSolar] = useState<boolean>(false);
   const assemblyPlayedRef = useRef<boolean>(false);
   const assemblyActiveRef = useRef<boolean>(false);
   assemblyActiveRef.current = assemblyActive;
@@ -467,20 +477,35 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
   const isLight = visualTheme === 'light';
   const isPhotoreal = visualTheme === 'photoreal';
 
-  // Measure container cleanly
+  // Measure container cleanly (rAF-coalesced so rapid window resizes never cause layout storms)
   useEffect(() => {
     const el = containerRef.current;
     if (!el) return;
-    const update = () => {
+    let resizeRaf = 0;
+    const measure = () => {
       const rect = el.getBoundingClientRect();
       if (rect.width > 0 && rect.height > 0) {
-        setSize({ width: rect.width, height: rect.height });
+        setSize((prev) =>
+          Math.abs(prev.width - rect.width) < 0.5 && Math.abs(prev.height - rect.height) < 0.5
+            ? prev
+            : { width: rect.width, height: rect.height }
+        );
       }
     };
-    update();
-    const ro = new ResizeObserver(update);
+    const scheduleMeasure = () => {
+      if (resizeRaf) return;
+      resizeRaf = window.requestAnimationFrame(() => {
+        resizeRaf = 0;
+        measure();
+      });
+    };
+    measure();
+    const ro = new ResizeObserver(scheduleMeasure);
     ro.observe(el);
-    return () => ro.disconnect();
+    return () => {
+      if (resizeRaf) window.cancelAnimationFrame(resizeRaf);
+      ro.disconnect();
+    };
   }, []);
 
   // Gentle orbital auto-spin in 3D Globe mode (paused while assembling or folding/flattening)
@@ -500,11 +525,19 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
       window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
     if (prefersReduced) return;
 
+    const isSoftwareGl = detectWebGLCapability().isSoftwareGl;
+    const minStepMs = isSoftwareGl ? 50 : 0;
     let rafId = 0;
     let lastTime = performance.now();
+    let lastEmitTime = lastTime;
     const tick = (now: number) => {
-      const dt = Math.min(48, now - lastTime);
+      if (minStepMs > 0 && now - lastEmitTime < minStepMs) {
+        rafId = requestAnimationFrame(tick);
+        return;
+      }
+      const dt = Math.min(80, now - lastTime);
       lastTime = now;
+      lastEmitTime = now;
       setRotation3d(([lambda, phi, gamma]) => [lambda + dt * 0.0085, phi, gamma]);
       rafId = requestAnimationFrame(tick);
     };
@@ -2182,14 +2215,16 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
   const isMorphPending = prevProjectionModeRef.current !== projectionMode;
   const hideLiveSurfaces = isMorphing || isMorphPending;
   const useThreeGlobe = projectionMode === '3d' && !webglFallback;
-  // Mount ThreeEarthCanvas once the first 2D->3D fold completes (or immediately if starting in 3D),
-  // then keep it warm & paused in 2D so repeat folds never re-init WebGL or block the main thread.
+  // Mount ThreeEarthCanvas once the first 2D->3D fold completes (or immediately if starting in 3D without solar intro),
+  // deferring during the Solar System intro so only one WebGL2 context renders at a time.
   const shouldKeepThreeMounted =
-    !webglFallback && (threeMountedOnce || (useThreeGlobe && !hideLiveSurfaces));
-  // Pause ThreeEarthCanvas during flattening (3D -> 2D) so 100% of GPU bandwidth drives the continuous morph
-  // and zero stale globe frames ghost behind the flattening sheet.
+    !webglFallback &&
+    !solarIntroActive &&
+    (threeMountedOnce || (useThreeGlobe && !hideLiveSurfaces));
+  // Pause ThreeEarthCanvas during flattening (3D -> 2D) or during Solar System intro so 100% of GPU bandwidth drives the active stage.
   const isThreeActive =
     !webglFallback &&
+    !solarIntroActive &&
     ((useThreeGlobe && !hideLiveSurfaces) ||
       (threeMountedOnce && isMorphing && morphState.direction === 'folding'));
 
@@ -2239,15 +2274,55 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
   }, [features]);
 
   // Trigger the sequential magnetic country-assembly entrance once on first arrival into the Atlas
+  // (deferred while the Solar System warp intro is active, and bypassed when ?autostart=1 is set).
   useEffect(() => {
+    if (solarIntroActive) return;
     if (assemblyPlayedRef.current || simplifiedMorphFeatures.length === 0) return;
     assemblyPlayedRef.current = true;
     const prefersReduced =
       typeof window !== 'undefined' &&
       window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
-    if (prefersReduced) return;
+    const autostartSkip =
+      typeof window !== 'undefined' &&
+      new URLSearchParams(window.location.search).get('autostart') === '1';
+    if (prefersReduced || autostartSkip) return;
     setAssemblyActive(true);
-  }, [simplifiedMorphFeatures.length]);
+  }, [solarIntroActive, simplifiedMorphFeatures.length]);
+
+  const handleSolarBeginHandoff = useCallback(() => {
+    assemblyPlayedRef.current = true;
+    assemblyThreeOpacityRef.current = 0;
+    assemblySvgOpacityRef.current = 0;
+    setAssemblyFromSolar(true);
+    setAssemblyActive(true);
+    onSolarIntroHandoff?.();
+  }, [onSolarIntroHandoff]);
+
+  const handleSolarComplete = useCallback(() => {
+    if (projectionModeRef.current === '3d' && !webglFallback) {
+      setThreeMountedOnce(true);
+    }
+    onSolarIntroComplete?.();
+  }, [onSolarIntroComplete, webglFallback]);
+
+  const handleSolarSkip = useCallback(() => {
+    assemblyPlayedRef.current = true;
+    assemblyThreeOpacityRef.current = projectionModeRef.current === '3d' ? 1 : 0;
+    assemblySvgOpacityRef.current = 1;
+    setAssemblyActive(false);
+    setAssemblyFromSolar(false);
+    if (projectionModeRef.current === '3d' && !webglFallback) {
+      setThreeMountedOnce(true);
+    }
+    if (threeRevealWrapRef.current) {
+      threeRevealWrapRef.current.style.opacity = projectionModeRef.current === '3d' ? '1' : '0';
+    }
+    if (svgRef.current) {
+      svgRef.current.style.opacity = '';
+      svgRef.current.style.visibility = '';
+    }
+    onSolarIntroSkip?.();
+  }, [onSolarIntroSkip, webglFallback]);
 
   const handleAssemblyEvolutionFrame = useCallback((threeAlpha: number, svgAlpha: number) => {
     assemblyThreeOpacityRef.current = threeAlpha;
@@ -2809,6 +2884,21 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
         </svg>
       )}
 
+      {/* Distant Solar System -> Warp-Speed Fly-In -> Spinning Blue Earth Opening Sequence */}
+      {solarIntroActive && (
+        <SolarSystemIntroCanvas
+          width={size.width}
+          height={size.height}
+          visualTheme={visualTheme}
+          zoom3d={zoom3d}
+          globeCenterOffset={globeCenterOffset}
+          featuresReady={simplifiedMorphFeatures.length > 0}
+          onBeginHandoff={handleSolarBeginHandoff}
+          onComplete={handleSolarComplete}
+          onSkip={handleSolarSkip}
+        />
+      )}
+
       {/* Magnetic Sequential Country-Assembly Entrance onto the Bare Ocean Globe */}
       {assemblyActive && !morphState && morphStyledFeatures.length > 0 && (
         <GlobeAssemblyCanvas
@@ -2828,6 +2918,7 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
           visualTheme={visualTheme}
           showGraticule={viewVisibility.graticule}
           useThreeUnderlay={!webglFallback && threeMountedOnce && threeReady}
+          fromSolarIntro={assemblyFromSolar}
           onEvolutionFrame={handleAssemblyEvolutionFrame}
           onComplete={handleAssemblyComplete}
         />
@@ -2863,17 +2954,22 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
         width={size.width}
         height={size.height}
         style={
-          assemblyActive
+          solarIntroActive && !assemblyActive
             ? {
-                opacity: assemblySvgOpacityRef.current,
-                visibility: assemblySvgOpacityRef.current > 0.005 ? 'visible' : 'hidden',
+                opacity: 0,
+                visibility: 'hidden',
               }
-            : undefined
+            : assemblyActive
+              ? {
+                  opacity: assemblySvgOpacityRef.current,
+                  visibility: assemblySvgOpacityRef.current > 0.005 ? 'visible' : 'hidden',
+                }
+              : undefined
         }
         className={`atlas-map-svg relative z-10 block w-full h-full touch-none ${
           hideLiveSurfaces
             ? 'invisible opacity-0 pointer-events-none'
-            : assemblyActive
+            : solarIntroActive || assemblyActive
               ? 'pointer-events-none'
               : isDragging
                 ? 'cursor-grabbing'
@@ -3751,7 +3847,7 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
       )}
 
       {/* Loading overlay while 50m TopoJSON loads */}
-      {!features && (
+      {!features && !solarIntroActive && (
         <div className="absolute inset-0 z-20 flex items-center justify-center bg-slate-100/75 dark:bg-[#090D16]/75 backdrop-blur-sm">
           <div className="liquid-glass rounded-xl px-6 py-4 text-center">
             <div className="mx-auto mb-2.5 h-5 w-5 animate-spin rounded-full border-2 border-cyan-600 dark:border-cyan-400 border-t-transparent" />

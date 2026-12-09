@@ -457,7 +457,7 @@ export async function fetchOverviewMetricsBatch(
   catalogUpdated: string | null;
   failedCodes: WorldBankIndicatorCode[];
 }> {
-  const cacheKey = 'wb_overview_batch_v5';
+  const cacheKey = 'wb_overview_batch_v6';
   if (!forceRefresh) {
     const cached = readCache<{
       metricsByIso3: Record<string, CountryOverviewMetrics>;
@@ -950,7 +950,7 @@ export async function fetchCountryAiIntelligence(payload: {
   forceRefresh?: boolean;
 }): Promise<CountryAiIntelligence> {
   const upper = payload.iso3.toUpperCase();
-  const cacheKey = `ai_intel_v1_${upper}`;
+  const cacheKey = `ai_intel_v2_${upper}`;
   if (!payload.forceRefresh) {
     const cached = readCache<CountryAiIntelligence>(cacheKey);
     if (cached) return cached.data;
@@ -987,7 +987,7 @@ export async function fetchCountryTrendsSentiment(payload: {
 }): Promise<CountryTrendsSentiment> {
   const upper3 = payload.iso3.toUpperCase();
   const upper2 = payload.iso2.toUpperCase();
-  const cacheKey = `trends_sent_v2_${upper3}_${payload.horizon}`;
+  const cacheKey = `trends_sent_v3_${upper3}_${payload.horizon}`;
   if (!payload.forceRefresh) {
     const cached = readCache<CountryTrendsSentiment>(cacheKey);
     if (cached && Date.now() - cached.timestamp < 1000 * 60 * 30) {

@@ -306,41 +306,75 @@ async function fetchGoogleNewsRss(query: string, limit = 14): Promise<GoogleNews
   }
 }
 
-function buildDeterministicSentimentSeries(
-  horizon: string,
-  topics: Array<{ title: string; category: string; sentiment: 'positive' | 'neutral' | 'negative' }>
-) {
-  const labelsByHorizon: Record<string, string[]> = {
-    '24h': ['00:00', '04:00', '08:00', '12:00', '16:00', '20:00'],
-    '7d': ['6d ago', '5d ago', '4d ago', '3d ago', '2d ago', 'Yesterday', 'Today'],
-    '30d': ['Wk 1', 'Wk 2', 'Wk 3', 'Wk 4', 'Recent', 'Now'],
-    '1y': ['Q2 2025', 'Q3 2025', 'Q4 2025', 'Q1 2026', 'Apr 2026', 'Now'],
-    '5y': ['2022', '2023', '2024', '2025', '2026'],
-  };
-  const labels = labelsByHorizon[horizon] ?? labelsByHorizon['30d'];
-  const total = Math.max(1, topics.length);
-  const posCount = topics.filter((t) => t.sentiment === 'positive').length;
-  const negCount = topics.filter((t) => t.sentiment === 'negative').length;
-  const basePos = Math.round((posCount / total) * 58 + 22);
-  const baseNeg = Math.round((negCount / total) * 44 + 10);
+function formatShortHeadlineDate(pubDate: string | null): string | null {
+  if (!pubDate) return null;
+  const parsed = new Date(pubDate);
+  if (Number.isNaN(parsed.getTime())) return null;
+  return parsed.toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' });
+}
 
-  return labels.map((period, idx) => {
-    const wave = Math.round(Math.sin((idx + 1) * 1.15) * 6);
-    const positive = Math.max(12, Math.min(78, basePos + wave));
-    const negative = Math.max(6, Math.min(55, baseNeg - Math.round(wave * 0.5)));
-    const neutral = Math.max(8, 100 - positive - negative);
-    const normSum = positive + neutral + negative;
-    const pNorm = Math.round((positive / normSum) * 100);
-    const nNorm = Math.round((neutral / normSum) * 100);
-    const negNorm = Math.max(0, 100 - pNorm - nNorm);
-    const topicRef = topics[idx % Math.max(1, topics.length)];
+function buildObservedHeadlineSentimentSeries(
+  topics: Array<{
+    title: string;
+    category: string;
+    sentiment: 'positive' | 'neutral' | 'negative';
+    publishedAt: string | null;
+  }>
+) {
+  const buckets = new Map<
+    string,
+    {
+      label: string;
+      pos: number;
+      neu: number;
+      neg: number;
+      sampleCategory: string;
+      sampleTitle: string;
+    }
+  >();
+
+  for (const topic of topics) {
+    if (!topic.publishedAt) continue;
+    const parsed = new Date(topic.publishedAt);
+    if (Number.isNaN(parsed.getTime())) continue;
+    const key = parsed.toISOString().slice(0, 10);
+    const label = parsed.toLocaleDateString('en-US', {
+      month: 'short',
+      day: 'numeric',
+      timeZone: 'UTC',
+    });
+    const entry = buckets.get(key) ?? {
+      label,
+      pos: 0,
+      neu: 0,
+      neg: 0,
+      sampleCategory: topic.category,
+      sampleTitle: topic.title,
+    };
+    if (topic.sentiment === 'positive') entry.pos += 1;
+    else if (topic.sentiment === 'negative') entry.neg += 1;
+    else entry.neu += 1;
+    buckets.set(key, entry);
+  }
+
+  // Only emit a time-series chart when there are at least 2 distinct real publication dates.
+  if (buckets.size < 2) return [];
+
+  const sorted = [...buckets.entries()].sort((a, b) => a[0].localeCompare(b[0]));
+  const maxDayCount = Math.max(1, ...sorted.map(([, b]) => b.pos + b.neu + b.neg));
+
+  return sorted.map(([, b]) => {
+    const total = Math.max(1, b.pos + b.neu + b.neg);
+    const positive = Math.round((b.pos / total) * 100);
+    const neutral = Math.round((b.neu / total) * 100);
+    const negative = Math.max(0, 100 - positive - neutral);
     return {
-      period,
-      positive: pNorm,
-      neutral: nNorm,
-      negative: negNorm,
-      searchVolumeIndex: Math.max(38, Math.min(96, 56 + ((idx * 11 + posCount * 5) % 36))),
-      driverNote: topicRef ? `${topicRef.category}: ${topicRef.title.slice(0, 46)}` : 'Tech & industry momentum',
+      period: b.label,
+      positive,
+      neutral,
+      negative,
+      searchVolumeIndex: Math.round((total / maxDayCount) * 100),
+      driverNote: `${b.sampleCategory}: ${b.sampleTitle.slice(0, 46)}`,
     };
   });
 }
@@ -354,21 +388,18 @@ function buildTechTrendsFallback(params: {
   filteredNews: GoogleNewsRssItem[];
 }) {
   const { iso2, iso3, countryName, subregion, horizon, filteredNews } = params;
-  const topics = filteredNews.slice(0, 8).map((item, idx) => {
+  const topics = filteredNews.slice(0, 8).map((item) => {
     const category = classifyTechBusinessCategory(item.title);
     const scored = scoreBusinessHeadlineSentiment(item.title);
+    const shortDate = formatShortHeadlineDate(item.pubDate);
     return {
       title: item.title,
-      trafficLabel: idx < 2 ? 'High Industry Interest' : idx < 5 ? 'Rising Business Signal' : 'Active Sector Topic',
+      trafficLabel: shortDate ? `${item.sourceName} · ${shortDate}` : item.sourceName,
       category,
       sentiment: scored.sentiment,
       sentimentScore: scored.score,
-      summary: `Reported by ${item.sourceName} — tracking ${category.toLowerCase()} and commercial developments in ${countryName}.`,
-      relatedQueries: [
-        `${countryName} ${category.split(' ')[0]}`,
-        `${countryName} investment`,
-        `${countryName} tech`,
-      ],
+      summary: `Published by ${item.sourceName}${shortDate ? ` on ${shortDate}` : ''} — categorized under ${category}.`,
+      relatedQueries: [],
       sourceUrl: item.link,
       publishedAt: item.pubDate,
     };
@@ -377,11 +408,11 @@ function buildTechTrendsFallback(params: {
   const avgScore =
     topics.length > 0
       ? Math.round(topics.reduce((acc, t) => acc + t.sentimentScore, 0) / topics.length)
-      : 12;
+      : 0;
   const overallSentiment: 'positive' | 'neutral' | 'negative' =
     avgScore >= 14 ? 'positive' : avgScore <= -14 ? 'negative' : 'neutral';
 
-  const sentimentSeries = buildDeterministicSentimentSeries(horizon, topics);
+  const sentimentSeries = buildObservedHeadlineSentimentSeries(topics);
 
   const uniqueSources: Array<{ title: string; uri: string }> = [];
   const seen = new Set<string>();
@@ -401,26 +432,12 @@ function buildTechTrendsFallback(params: {
     netSentimentScore: avgScore,
     takeaway:
       topics.length > 0
-        ? `Tracking ${topics.length} live tech, AI, industry, and business opportunity signals across ${countryName} (${horizon}), led by ${topics[0].category}.`
-        : `Monitoring tech, AI, and commercial developments across ${countryName} (${subregion || 'Global'}).`,
+        ? `Analyzed ${topics.length} live tech, AI, and business headlines for ${countryName} (${horizon}), led by ${topics[0].category}.`
+        : `No live tech, AI, or business headlines matched ${countryName} (${subregion || 'Global'}) in this window.`,
     topics,
     sentimentSeries,
-    subregionHotspots:
-      topics.length > 0
-        ? [
-            {
-              region: subregion || countryName,
-              interestIndex: 86,
-              topTopic: topics[0].category,
-            },
-            {
-              region: `${countryName} Innovation Corridors`,
-              interestIndex: 74,
-              topTopic: topics[1]?.category ?? 'Business & Investment',
-            },
-          ]
-        : [],
-    feedSource: `Live Tech, AI & Industry News Feed (${countryName})`,
+    subregionHotspots: [],
+    feedSource: `Google News RSS — Tech, AI & Business (${countryName})`,
     sources: uniqueSources,
     generatedAt: new Date().toISOString(),
   };
@@ -2173,11 +2190,9 @@ export async function createExpressApp(options?: {
         iso3?: unknown;
         countryName?: unknown;
         subregion?: unknown;
+        internetPct?: unknown;
         baseline?: {
           readinessIndex?: number;
-          populationAdoptionPct?: number;
-          enterpriseAdoptionPct?: number;
-          yoyGrowthPct?: number;
           year?: number;
           source?: string;
         } | null;
@@ -2185,32 +2200,40 @@ export async function createExpressApp(options?: {
       const base = body.baseline ?? null;
       const iso3 = sanitizeShortString(body.iso3, 8).toUpperCase();
       const countryName = sanitizeShortString(body.countryName, 100);
-      const subregion = sanitizeShortString(body.subregion, 80);
+      const internetPct = typeof body.internetPct === 'number' && Number.isFinite(body.internetPct) ? body.internetPct : null;
       if (base && countryName && iso3) {
         const fallbackPayload = {
           iso3,
           countryName,
-          populationPenetrationPct: base.populationAdoptionPct ?? null,
-          enterprisePenetrationPct: base.enterpriseAdoptionPct ?? null,
-          activeUsageMomPct: base.yoyGrowthPct ? Number((base.yoyGrowthPct / 12).toFixed(1)) : null,
-          activeUsageYoyPct: base.yoyGrowthPct ?? null,
-          readinessIndex: base.readinessIndex ?? null,
-          infrastructureScore: base.readinessIndex
-            ? Number(Math.max(8, base.readinessIndex - 3).toFixed(1))
-            : null,
-          categoryMix: { consumerPct: 56, enterprisePct: 29, developerPct: 15 },
-          regionalHubs: subregion ? [subregion] : [],
-          topUseCases: [
-            'Enterprise workflow & productivity copilots',
-            'Financial services & telecom customer support',
-            'Education, research & software development',
-          ],
-          policyHighlights: `${countryName} is benchmarked in the ${base.source || 'Oxford Insights Government AI Readiness Index'} (${base.year || 2025}).`,
-          takeaway: `${countryName} records an AI Readiness score of ${base.readinessIndex ?? 'N/A'}/100 with ~${base.populationAdoptionPct ?? 'N/A'}% population AI adoption (${base.source || 'Oxford Insights / ITU'}).`,
-          dataYear: String(base.year || 2025),
+          populationPenetrationPct: null,
+          enterprisePenetrationPct: null,
+          activeUsageMomPct: null,
+          activeUsageYoyPct: null,
+          readinessIndex: typeof base.readinessIndex === 'number' ? base.readinessIndex : null,
+          infrastructureScore: internetPct,
+          infrastructureNote:
+            internetPct !== null
+              ? 'Individuals using the Internet (% of population), World Bank / UN ITU (IT.NET.USER.ZS).'
+              : null,
+          mixPublished: false,
+          categoryMix: { consumerPct: 0, enterprisePct: 0, developerPct: 0 },
+          regionalHubs: [],
+          topUseCases: [],
+          policyHighlights: `${countryName} is benchmarked in the ${
+            (base.source || 'Oxford Insights Government AI Readiness Index 2024').includes(
+              String(base.year || 2024)
+            )
+              ? base.source || 'Oxford Insights Government AI Readiness Index 2024'
+              : `${base.source || 'Oxford Insights Government AI Readiness Index'} (${base.year || 2024})`
+          }.`,
+          takeaway:
+            typeof base.readinessIndex === 'number'
+              ? `${countryName} scores ${base.readinessIndex.toFixed(1)}/100 on the Oxford Insights Government AI Readiness Index (${base.year || 2024}).`
+              : `${countryName} benchmark data is currently unavailable.`,
+          dataYear: String(base.year || 2024),
           sources: [
             {
-              title: base.source || 'Oxford Insights Government AI Readiness Index',
+              title: base.source || 'Oxford Insights Government AI Readiness Index 2024',
               uri: 'https://oxfordinsights.com/ai-readiness/ai-readiness-index/',
             },
           ],

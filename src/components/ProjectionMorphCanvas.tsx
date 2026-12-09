@@ -594,6 +594,7 @@ export function ProjectionMorphCanvas({
       scene.add(sheetMesh);
 
       let rafId = 0;
+      let swTimerId: number | null = null;
       let cancelled = false;
       let startTs = 0;
 
@@ -616,6 +617,20 @@ export function ProjectionMorphCanvas({
         renderer!.render(scene, camera);
       };
 
+      const scheduleTick = () => {
+        if (cancelled) return;
+        if (isSoftwareGl) {
+          swTimerId = window.setTimeout(() => {
+            swTimerId = null;
+            if (!cancelled) {
+              rafId = window.requestAnimationFrame(tick);
+            }
+          }, 16);
+        } else {
+          rafId = window.requestAnimationFrame(tick);
+        }
+      };
+
       const tick = (now: number) => {
         if (cancelled) return;
         const elapsedMs = Math.max(0, now - startTs);
@@ -625,7 +640,7 @@ export function ProjectionMorphCanvas({
         renderFrame(curRawT);
 
         if (frac < 1) {
-          rafId = window.requestAnimationFrame(tick);
+          scheduleTick();
         } else {
           rafId = 0;
           callbacksRef.current.onComplete(targetT === 1 ? '3d' : '2d');
@@ -636,16 +651,18 @@ export function ProjectionMorphCanvas({
       // anchor startTs right after shader compilation + first draw so timing is smooth on every GPU.
       renderFrame(clampedStart);
       startTs = performance.now();
-      rafId = window.requestAnimationFrame(tick);
+      scheduleTick();
 
       return () => {
         cancelled = true;
         if (rafId) window.cancelAnimationFrame(rafId);
+        if (swTimerId !== null) window.clearTimeout(swTimerId);
         sheetGeom.dispose();
         sheetMat.dispose();
         haloGeom.dispose();
         haloMat.dispose();
         texture.dispose();
+        renderer?.forceContextLoss();
         renderer?.dispose();
       };
     }

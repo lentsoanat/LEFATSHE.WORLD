@@ -222,16 +222,22 @@ export function CompareModal({
     getMetric(indC, ovC, 'SL.TLF.CACT.ZS', 'laborParticipation'),
   ];
 
+  const rawInternet = [
+    getMetric(indA, ovA, 'IT.NET.USER.ZS', 'internetUsers'),
+    getMetric(indB, ovB, 'IT.NET.USER.ZS', 'internetUsers'),
+    getMetric(indC, ovC, 'IT.NET.USER.ZS', 'internetUsers'),
+  ];
+
   const metricRows: Array<{
     label: string;
     vals: Array<{ text: string; year?: number | null }>;
     lead: 0 | 1 | 2 | null;
   }> = [
     {
-      label: 'AI Readiness Index (/100)',
+      label: 'Gov. AI Readiness (/100)',
       vals: [aiA, aiB, aiC].map((a) => ({
         text: a ? `${a.readinessIndex.toFixed(1)}` : DATA_NA_LABEL,
-        year: a ? 2025 : null,
+        year: a ? a.year : null,
       })),
       lead: pickLead([
         aiA?.readinessIndex ?? null,
@@ -240,16 +246,9 @@ export function CompareModal({
       ]),
     },
     {
-      label: 'AI Population Adoption (%)',
-      vals: [aiA, aiB, aiC].map((a) => ({
-        text: a ? `${a.populationAdoptionPct.toFixed(1)}%` : DATA_NA_LABEL,
-        year: a ? 2025 : null,
-      })),
-      lead: pickLead([
-        aiA?.populationAdoptionPct ?? null,
-        aiB?.populationAdoptionPct ?? null,
-        aiC?.populationAdoptionPct ?? null,
-      ]),
+      label: 'Internet Users (% of pop)',
+      vals: rawInternet.map((p) => ({ text: formatPercent(p?.value, 1), year: p?.year })),
+      lead: pickLead(rawInternet.map((p) => p?.value ?? null)),
     },
     {
       label: 'Nominal GDP (USD)',
