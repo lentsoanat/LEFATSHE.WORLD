@@ -31,6 +31,8 @@ interface InAppResearchWindowProps {
   open: boolean;
   country: CountryMetadata | null;
   initialSource: EncyclopediaSourceId;
+  isMobile?: boolean;
+  minimizedBottomPx?: number;
   onClose: () => void;
 }
 
@@ -106,6 +108,8 @@ export function InAppResearchWindow({
   open,
   country,
   initialSource,
+  isMobile = false,
+  minimizedBottomPx = 88,
   onClose,
 }: InAppResearchWindowProps) {
   const [source, setSource] = useState<EncyclopediaSourceId>(initialSource);
@@ -214,7 +218,10 @@ export function InAppResearchWindow({
           role="region"
           aria-label="Minimized research window"
           data-testid="research-window-minimized"
-          className="pointer-events-auto fixed bottom-20 left-1/2 z-50 -translate-x-1/2 flex items-center gap-2.5 rounded-2xl liquid-glass modal-luminous-shell px-3.5 py-2 shadow-2xl border border-cyan-500/35"
+          style={isMobile ? { bottom: `${minimizedBottomPx}px` } : undefined}
+          className={`pointer-events-auto fixed left-1/2 z-50 -translate-x-1/2 flex items-center gap-2.5 rounded-2xl liquid-glass modal-luminous-shell px-3.5 py-2 shadow-2xl border border-cyan-500/35 max-w-[calc(100vw-1.5rem)] ${
+            isMobile ? '' : 'top-[4.75rem]'
+          }`}
         >
           <CountryFlag
             svgUrl={country.flagSvg}

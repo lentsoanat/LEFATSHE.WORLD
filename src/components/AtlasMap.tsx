@@ -3603,6 +3603,13 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
                 : flightArc.progress < 0.76
                   ? 'Cruising'
                   : 'Approaching';
+          // On tablet/mobile (< 1024px) while CountryDrawer is open, skip the transient flight badge so it never overlaps the drawer
+          if (drawerOpen && size.width < 1024) return null;
+          const badgeCenteredInOpenMap =
+            drawerOpen && size.width >= 1024
+              ? Math.round(Math.max(160, (size.width - 616 - 96) / 2))
+              : null;
+          const useLowerRow = drawerOpen || size.width < 1180;
           return (
             <motion.div
               key="flight-telemetry-hud"
@@ -3612,7 +3619,12 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
               transition={{ duration: 0.15, ease: [0.22, 1, 0.36, 1] }}
               data-testid="flight-telemetry-badge"
               aria-live="polite"
-              className="pointer-events-auto fixed left-1/2 top-[4.65rem] z-30 -translate-x-1/2 flex flex-col gap-1.5 rounded-2xl liquid-glass modal-luminous-shell px-4 py-2 text-xs text-slate-900 dark:text-cyan-50 min-w-[248px] max-w-[92vw]"
+              style={badgeCenteredInOpenMap !== null ? { left: `${badgeCenteredInOpenMap}px` } : undefined}
+              className={`pointer-events-auto fixed ${
+                badgeCenteredInOpenMap === null ? 'left-1/2' : ''
+              } ${
+                useLowerRow ? 'top-[7.75rem]' : 'top-[4.65rem]'
+              } z-30 -translate-x-1/2 flex flex-col gap-1.5 rounded-2xl liquid-glass modal-luminous-shell px-4 py-2 text-xs text-slate-900 dark:text-cyan-50 min-w-[248px] max-w-[92vw]`}
             >
               <div className="flex items-center justify-between gap-3">
                 <div className="flex items-center gap-2 min-w-0">
@@ -3660,7 +3672,7 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
             </motion.div>
           );
         })()}
-        {cinematicFlyover && !flightArc && (
+        {cinematicFlyover && !flightArc && !(drawerOpen && size.width < 1024) && (
           <motion.div
             key="cinematic-flyover-hud"
             initial={{ opacity: 0, y: -8, scale: 0.95 }}
@@ -3670,18 +3682,17 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
             data-testid="cinematic-flyover-hud"
             aria-live="polite"
             style={
-              drawerOpen && size.width >= 900
+              drawerOpen && size.width >= 1024
                 ? {
-                    left: `${Math.round(
-                      Math.max(
-                        170,
-                        Math.min(size.width - 900, safeCorridor.safeCenterX)
-                      )
-                    )}px`,
+                    left: `${Math.round(Math.max(160, (size.width - 616 - 96) / 2))}px`,
                   }
                 : undefined
             }
-            className="pointer-events-auto fixed left-1/2 top-[4.65rem] z-30 -translate-x-1/2 flex items-center gap-2.5 rounded-full liquid-glass modal-luminous-shell px-3.5 py-1.5 text-xs text-slate-900 dark:text-cyan-50 max-w-[90vw]"
+            className={`pointer-events-auto fixed ${
+              drawerOpen && size.width >= 1024 ? '' : 'left-1/2'
+            } ${
+              drawerOpen || size.width < 1180 ? 'top-[7.75rem]' : 'top-[4.65rem]'
+            } z-30 -translate-x-1/2 flex items-center gap-2.5 rounded-full liquid-glass modal-luminous-shell px-3.5 py-1.5 text-xs text-slate-900 dark:text-cyan-50 max-w-[90vw]`}
           >
             <span className="relative flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-cyan-500/18 text-cyan-700 dark:text-cyan-300 ring-1 ring-cyan-500/35">
               <Orbit className="h-3 w-3 animate-[spin_6s_linear_infinite]" aria-hidden="true" />

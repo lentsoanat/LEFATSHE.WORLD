@@ -8,7 +8,7 @@ import {
   XAxis,
   YAxis,
 } from 'recharts';
-import { ArrowLeftRight, GitCompareArrows, Layers, RefreshCw, X } from 'lucide-react';
+import { ArrowLeftRight, GitCompareArrows, Layers, RefreshCw, RotateCcw, X } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
 import { INDUSTRY_SECTOR_CATALOG } from '../data/africaConstants';
 import { AI_READINESS_BASELINES } from '../data/globalFlows';
@@ -46,6 +46,7 @@ interface CompareModalProps {
   onChangeSlot: (slotIndex: 0 | 1 | 2, iso3: string | null) => void;
   onSelectPreset: (isos: [string, string, string | null]) => void;
   onSwapSlots: () => void;
+  onResetCompare: () => void;
   onEnsureIndicators: (iso3: string) => void;
   onEnsureSectorWorkforce: (
     country: CountryMetadata,
@@ -81,18 +82,21 @@ export function CompareModal({
   onChangeSlot,
   onSelectPreset,
   onSwapSlots,
+  onResetCompare,
   onEnsureIndicators,
   onEnsureSectorWorkforce,
   onClose,
 }: CompareModalProps) {
   const [mode, setMode] = useState<'countries' | 'sectors'>('countries');
-  const [sectorCountryIso3, setSectorCountryIso3] = useState<string>(
-    defaultSectorCountryIso3 || 'ZAF'
-  );
+  const defaultSectorIso = defaultSectorCountryIso3 || 'ZAF';
+  const [sectorCountryIso3, setSectorCountryIso3] = useState<string>(defaultSectorIso);
   const [sectorA, setSectorA] = useState<IndustrySectorId>('healthcare');
   const [sectorB, setSectorB] = useState<IndustrySectorId>('tech');
 
   const [isoA, isoB, isoC] = compareIso3s;
+  const hasSelectedCountries = Boolean(isoA || isoB || isoC);
+  const hasCustomSectorSelection =
+    sectorCountryIso3 !== defaultSectorIso || sectorA !== 'healthcare' || sectorB !== 'tech';
   const isLight = visualTheme === 'light';
 
   useEffect(() => {
@@ -472,7 +476,7 @@ export function CompareModal({
         {/* MODE A: UP TO 3 COUNTRIES COMPARISON */}
         {mode === 'countries' && (
           <>
-            <div className="grid grid-cols-1 gap-2.5 border-b border-slate-900/10 dark:border-white/10 bg-slate-900/[0.025] dark:bg-white/[0.02] px-5 py-3.5 sm:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)_minmax(0,1fr)] sm:items-center">
+            <div className="grid grid-cols-1 gap-2.5 border-b border-slate-900/10 dark:border-white/10 bg-slate-900/[0.025] dark:bg-white/[0.02] px-5 py-3.5 sm:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)_minmax(0,1fr)_auto] sm:items-center">
               {/* Slot 1 */}
               <div className="flex items-center gap-2 min-w-0">
                 {countryA && (
@@ -576,6 +580,33 @@ export function CompareModal({
                     ))}
                   </select>
                 </div>
+              </div>
+
+              {/* Action Controls: Mobile Swap + Reset Selection */}
+              <div className="flex items-center justify-end gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={onSwapSlots}
+                  disabled={!isoA && !isoB}
+                  aria-label="Swap Country 1 and Country 2"
+                  title="Swap Country 1 & 2"
+                  className="glass-interactive flex sm:hidden h-8 items-center gap-1.5 rounded-lg border border-slate-900/12 dark:border-white/10 bg-white/70 dark:bg-white/[0.05] px-2.5 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-900/10 dark:hover:bg-white/10 disabled:opacity-40 whitespace-nowrap shrink-0"
+                >
+                  <ArrowLeftRight className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>Swap</span>
+                </button>
+                <button
+                  type="button"
+                  data-testid="compare-reset-btn"
+                  onClick={onResetCompare}
+                  disabled={!hasSelectedCountries}
+                  aria-label="Reset comparison selection"
+                  title="Clear selected countries"
+                  className="glass-interactive flex h-8 items-center gap-1.5 rounded-lg border border-slate-900/12 dark:border-white/12 bg-white/75 dark:bg-white/[0.05] px-2.5 text-xs font-medium text-slate-700 dark:text-slate-200 hover:border-rose-500/40 hover:bg-rose-500/10 hover:text-rose-700 dark:hover:text-rose-200 disabled:opacity-40 disabled:pointer-events-none whitespace-nowrap shrink-0 transition-colors"
+                >
+                  <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>Reset</span>
+                </button>
               </div>
             </div>
 
@@ -762,7 +793,7 @@ export function CompareModal({
         {/* MODE B: 2-SECTOR WORKFORCE & INTELLIGENCE COMPARISON */}
         {mode === 'sectors' && (
           <>
-            <div className="grid grid-cols-1 gap-2.5 border-b border-slate-900/10 dark:border-white/10 bg-slate-900/[0.025] dark:bg-white/[0.02] px-5 py-3.5 sm:grid-cols-3">
+            <div className="grid grid-cols-1 gap-2.5 border-b border-slate-900/10 dark:border-white/10 bg-slate-900/[0.025] dark:bg-white/[0.02] px-5 py-3.5 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_minmax(0,1fr)_auto] sm:items-end">
               <div>
                 <label
                   htmlFor="compare-sector-country"
@@ -822,6 +853,24 @@ export function CompareModal({
                     </option>
                   ))}
                 </select>
+              </div>
+              <div className="flex items-center justify-end shrink-0">
+                <button
+                  type="button"
+                  data-testid="compare-sectors-reset-btn"
+                  onClick={() => {
+                    setSectorCountryIso3(defaultSectorIso);
+                    setSectorA('healthcare');
+                    setSectorB('tech');
+                  }}
+                  disabled={!hasCustomSectorSelection}
+                  aria-label="Reset sector comparison selection"
+                  title="Restore default sector comparison"
+                  className="glass-interactive flex h-[34px] items-center gap-1.5 rounded-lg border border-slate-900/12 dark:border-white/12 bg-white/75 dark:bg-white/[0.05] px-2.5 text-xs font-medium text-slate-700 dark:text-slate-200 hover:border-rose-500/40 hover:bg-rose-500/10 hover:text-rose-700 dark:hover:text-rose-200 disabled:opacity-40 disabled:pointer-events-none whitespace-nowrap shrink-0 transition-colors"
+                >
+                  <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>Reset</span>
+                </button>
               </div>
             </div>
 

@@ -39,6 +39,9 @@ interface MapLegendProps {
   bottomDockVisible: boolean;
   liveFeedVisible: boolean;
   radioTunerVisible?: boolean;
+  bottomOffsetPx?: number;
+  maxHeightCss?: string;
+  hiddenByRadioExpanded?: boolean;
   expanded: boolean;
   isMobile?: boolean;
   freshnessLabel?: string;
@@ -75,6 +78,9 @@ export function MapLegend({
   bottomDockVisible,
   liveFeedVisible,
   radioTunerVisible = false,
+  bottomOffsetPx,
+  maxHeightCss = 'min(64vh, 520px)',
+  hiddenByRadioExpanded = false,
   expanded,
   isMobile = false,
   freshnessLabel,
@@ -97,15 +103,16 @@ export function MapLegend({
   const bivYMeta =
     CHOROPLETH_METRICS.find((m) => m.key === mapSubOptions.bivariateY) ?? CHOROPLETH_METRICS[10];
 
-  // Position dynamically above the desktop bottom dock and/or live ticker so zero overlap occurs
-  const bottomOffsetClass =
-    bottomDockVisible && liveFeedVisible
-      ? 'bottom-[7.75rem]'
+  // Fallback vertical offset if caller doesn't pass explicit pixel offset
+  const fallbackBottomPx =
+    (bottomDockVisible && liveFeedVisible
+      ? 126
       : bottomDockVisible
-        ? 'bottom-[5.5rem]'
+        ? 86
         : liveFeedVisible
-          ? 'bottom-12'
-          : 'bottom-4';
+          ? 52
+          : 16) + (radioTunerVisible ? 72 : 0);
+  const resolvedBottomPx = bottomOffsetPx ?? fallbackBottomPx;
 
   const legendContent = (
     <div className="space-y-3">
@@ -527,15 +534,18 @@ export function MapLegend({
     );
   }
 
+  if (hiddenByRadioExpanded && !expanded) {
+    return null;
+  }
+
   return (
     <aside
       data-testid="map-legend"
       aria-label="Map choropleth scale and symbol legend"
-      className={`pointer-events-none fixed flex flex-col items-start transition-[bottom,left] duration-200 ${
-        radioTunerVisible ? 'left-[23.75rem]' : 'left-5'
-      } ${
+      style={{ bottom: `${resolvedBottomPx}px` }}
+      className={`pointer-events-none fixed left-4 flex flex-col items-start transition-[bottom] duration-200 ${
         expanded ? 'z-[25]' : 'z-20'
-      } ${bottomOffsetClass}`}
+      }`}
     >
       <AnimatePresence initial={false} mode="popLayout">
         {!expanded ? (
@@ -550,13 +560,13 @@ export function MapLegend({
             aria-expanded={false}
             onClick={onToggleExpanded}
             title="Expand map legend (choropleth scale & symbols)"
-            className="pointer-events-auto glass-interactive flex items-center gap-2.5 rounded-2xl liquid-glass px-3.5 py-2 text-xs font-medium text-slate-800 dark:text-slate-100 hover:border-cyan-500/40"
+            className="pointer-events-auto glass-interactive flex h-9 items-center gap-2.5 rounded-2xl liquid-glass px-3.5 text-xs font-medium text-slate-800 dark:text-slate-100 hover:border-cyan-500/40 whitespace-nowrap"
           >
             <MapIcon className="h-3.5 w-3.5 text-cyan-600 dark:text-cyan-400 shrink-0" aria-hidden="true" />
             <span className="font-semibold">Legend</span>
             <span
               aria-hidden="true"
-              className="flex h-2 w-14 overflow-hidden rounded-full ring-1 ring-slate-900/12 dark:ring-white/15"
+              className="flex h-2 w-12 overflow-hidden rounded-full ring-1 ring-slate-900/12 dark:ring-white/15 shrink-0"
             >
               {(activeMapType !== 'choropleth' && mapTypeDef
                 ? mapTypeDef.previewPalette
@@ -565,14 +575,14 @@ export function MapLegend({
                 <span key={`${hex}-${i}`} className="flex-1" style={{ backgroundColor: hex }} />
               ))}
             </span>
-            <span className="max-w-[9rem] truncate font-mono text-[10.5px] text-slate-600 dark:text-slate-300">
+            <span className="max-w-[8rem] truncate font-mono text-[10.5px] text-slate-600 dark:text-slate-300">
               {activeMapType !== 'choropleth' && mapTypeDef
                 ? mapTypeDef.shortName
                 : freshnessLabel
                   ? freshnessLabel.split(' · ')[0]
                   : activeMeta.shortLabel}
             </span>
-            <ChevronUp className="h-3.5 w-3.5 text-slate-400" aria-hidden="true" />
+            <ChevronUp className="h-3.5 w-3.5 text-slate-400 shrink-0" aria-hidden="true" />
           </motion.button>
         ) : (
           <motion.div
@@ -582,7 +592,8 @@ export function MapLegend({
             animate="visible"
             exit="exit"
             data-testid="map-legend-panel"
-            className="pointer-events-auto w-[300px] max-w-[calc(100vw-2.5rem)] max-h-[min(70vh,550px)] flex flex-col overflow-hidden rounded-2xl liquid-glass modal-luminous-shell"
+            style={{ maxHeight: maxHeightCss }}
+            className="pointer-events-auto w-[300px] max-w-[calc(100vw-2rem)] flex flex-col overflow-hidden rounded-2xl liquid-glass modal-luminous-shell"
           >
             {/* Header */}
             <div className="shrink-0 flex items-center justify-between gap-2 border-b border-slate-900/10 dark:border-white/10 px-3.5 py-2.5">

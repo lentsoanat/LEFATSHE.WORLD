@@ -18,6 +18,7 @@ import {
   type RankedCountryEntry,
 } from '../utils/atlasMath';
 import { dockSlideUpVariants, popoverZoomVariants } from '../utils/motionPresets';
+import { AnimatedMetricValue } from './AnimatedMetricValue';
 import { CountryFlag } from './CountryFlag';
 
 interface ContinentalSummaryBarProps {
@@ -29,6 +30,10 @@ interface ContinentalSummaryBarProps {
   topRanked: RankedCountryEntry[];
   isLoading: boolean;
   liveFeedVisible?: boolean;
+  drawerOpen?: boolean;
+  leadersOpen?: boolean;
+  onToggleLeaders?: () => void;
+  onCloseLeaders?: () => void;
   onToggleLiveFeed?: () => void;
   youtubePlayerOpen?: boolean;
   onToggleYouTubePlayer?: () => void;
@@ -48,6 +53,10 @@ export function ContinentalSummaryBar({
   topRanked,
   isLoading,
   liveFeedVisible = false,
+  drawerOpen = false,
+  leadersOpen: controlledLeadersOpen,
+  onToggleLeaders,
+  onCloseLeaders,
   onToggleLiveFeed,
   youtubePlayerOpen = false,
   onToggleYouTubePlayer,
@@ -57,8 +66,29 @@ export function ContinentalSummaryBar({
   onSelectFastestGrowing,
   onExploreRandom,
 }: ContinentalSummaryBarProps) {
-  const [leadersOpen, setLeadersOpen] = useState(false);
+  const [internalLeadersOpen, setInternalLeadersOpen] = useState(false);
   const [tucked, setTucked] = useState(false);
+
+  const leadersOpen =
+    controlledLeadersOpen !== undefined ? controlledLeadersOpen : internalLeadersOpen;
+
+  const handleToggleLeaders = () => {
+    if (onToggleLeaders) {
+      onToggleLeaders();
+    } else {
+      setInternalLeadersOpen((v) => !v);
+    }
+  };
+
+  const handleCloseLeaders = () => {
+    if (onCloseLeaders) {
+      onCloseLeaders();
+    } else {
+      setInternalLeadersOpen(false);
+    }
+  };
+
+  const scopeKey = `${regionFocus}:${subregion}`;
 
   const scopeLabel =
     regionFocus !== 'global' && subregion !== 'All'
@@ -79,13 +109,21 @@ export function ContinentalSummaryBar({
       animate="visible"
       exit="exit"
       aria-label="Regional economic summary and discovery dock"
-      className={`pointer-events-none fixed inset-x-0 z-20 hidden px-5 transition-[bottom] duration-200 md:block ${
+      className={`pointer-events-none fixed z-20 hidden transition-[bottom,left,right] duration-200 ${
+        drawerOpen
+          ? 'left-4 right-[620px] xl:block'
+          : 'inset-x-0 px-4 md:block'
+      } ${
         liveFeedVisible
           ? 'bottom-[calc(3rem+env(safe-area-inset-bottom,0px))]'
           : 'bottom-4'
       }`}
     >
-      <div className="pointer-events-none mx-auto flex max-w-6xl flex-col items-center gap-2">
+      <div
+        className={`pointer-events-none mx-auto flex flex-col items-center gap-2 ${
+          drawerOpen ? 'max-w-full' : 'max-w-6xl'
+        }`}
+      >
         <AnimatePresence initial={false} mode="popLayout">
           {tucked ? (
             <motion.button
@@ -105,17 +143,25 @@ export function ContinentalSummaryBar({
               {summary.totalGdp !== null && (
                 <>
                   <span aria-hidden="true" className="text-slate-400">·</span>
-                  <span className="font-mono font-semibold text-cyan-800 dark:text-cyan-300 tabular-nums">
-                    {formatCompactCurrency(summary.totalGdp)}
-                  </span>
+                  <AnimatedMetricValue
+                    value={summary.totalGdp}
+                    scopeKey={scopeKey}
+                    format={formatCompactCurrency}
+                    testId="summary-tucked-gdp"
+                    className="font-mono font-semibold text-cyan-800 dark:text-cyan-300 tabular-nums"
+                  />
                 </>
               )}
               {summary.totalPopulation !== null && (
                 <>
                   <span aria-hidden="true" className="hidden sm:inline text-slate-400">·</span>
-                  <span className="hidden sm:inline font-mono text-slate-600 dark:text-slate-300 tabular-nums">
-                    {formatCompactNumber(summary.totalPopulation)}
-                  </span>
+                  <AnimatedMetricValue
+                    value={summary.totalPopulation}
+                    scopeKey={scopeKey}
+                    format={formatCompactNumber}
+                    testId="summary-tucked-population"
+                    className="hidden sm:inline font-mono text-slate-600 dark:text-slate-300 tabular-nums"
+                  />
                 </>
               )}
               <ChevronUp className="h-3.5 w-3.5 text-slate-500" aria-hidden="true" />
@@ -154,7 +200,7 @@ export function ContinentalSummaryBar({
                           type="button"
                           onClick={() => {
                             onSelectCountry(entry.country);
-                            setLeadersOpen(false);
+                            handleCloseLeaders();
                           }}
                           className="glass-interactive flex items-center gap-2 rounded-xl border border-slate-900/10 dark:border-white/10 bg-white/75 dark:bg-white/[0.04] px-2.5 py-1.5 text-left hover:border-cyan-600/45 dark:hover:border-cyan-400/45 hover:bg-cyan-50/75 dark:hover:bg-cyan-500/12 min-w-0"
                         >
@@ -194,7 +240,7 @@ export function ContinentalSummaryBar({
                     {topFive.length > 0 && (
                       <button
                         type="button"
-                        onClick={() => setLeadersOpen((v) => !v)}
+                        onClick={handleToggleLeaders}
                         aria-expanded={leadersOpen}
                         className={`glass-interactive flex h-7 items-center gap-1 rounded-lg border px-2 text-[11px] font-medium ${
                           leadersOpen
@@ -231,7 +277,7 @@ export function ContinentalSummaryBar({
                     <button
                       type="button"
                       onClick={() => {
-                        setLeadersOpen(false);
+                        handleCloseLeaders();
                         setTucked(true);
                       }}
                       aria-label="Tuck regional summary bar"
@@ -243,7 +289,7 @@ export function ContinentalSummaryBar({
                 </div>
 
                 {/* Scope Label */}
-                <div className="hidden lg:block shrink-0 border-r border-slate-900/10 dark:border-white/10 pr-4">
+                <div className={`hidden shrink-0 border-r border-slate-900/10 dark:border-white/10 pr-3.5 ${drawerOpen ? '2xl:block' : 'xl:block'}`}>
                   <div className="text-[10.5px] font-medium text-slate-500 dark:text-slate-400">
                     Active Scope
                   </div>
@@ -253,7 +299,7 @@ export function ContinentalSummaryBar({
                 </div>
 
                 {/* Live Metrics Row */}
-                <div className="grid flex-1 grid-cols-3 gap-3 sm:gap-4">
+                <div className={`grid flex-1 min-w-0 gap-3 ${drawerOpen ? 'grid-cols-2' : 'grid-cols-2 lg:grid-cols-3 lg:gap-4'}`}>
                   <div className="min-w-0">
                     <div className="truncate text-[10.5px] text-slate-600 dark:text-slate-400">
                       Combined GDP
@@ -262,9 +308,13 @@ export function ContinentalSummaryBar({
                       <div className="mt-1 h-5 w-20 animate-pulse rounded bg-slate-900/10 dark:bg-white/10" />
                     ) : summary.totalGdp !== null ? (
                       <div className="mt-0.5 flex items-baseline gap-1.5">
-                        <span className="font-mono text-sm font-semibold text-slate-950 dark:text-white sm:text-base tabular-nums whitespace-nowrap">
-                          {formatCompactCurrency(summary.totalGdp)}
-                        </span>
+                        <AnimatedMetricValue
+                          value={summary.totalGdp}
+                          scopeKey={scopeKey}
+                          format={formatCompactCurrency}
+                          testId="summary-metric-gdp"
+                          className="font-mono text-sm font-semibold text-slate-950 dark:text-white sm:text-base tabular-nums whitespace-nowrap"
+                        />
                         {summary.gdpLatestYear && (
                           <span className="font-mono text-[10px] text-slate-500 dark:text-slate-400 tabular-nums truncate">
                             {summary.gdpLatestYear}
@@ -286,9 +336,13 @@ export function ContinentalSummaryBar({
                       <div className="mt-1 h-5 w-20 animate-pulse rounded bg-slate-900/10 dark:bg-white/10" />
                     ) : summary.totalPopulation !== null ? (
                       <div className="mt-0.5 flex items-baseline gap-1.5">
-                        <span className="font-mono text-sm font-semibold text-slate-950 dark:text-white sm:text-base tabular-nums whitespace-nowrap">
-                          {formatCompactNumber(summary.totalPopulation)}
-                        </span>
+                        <AnimatedMetricValue
+                          value={summary.totalPopulation}
+                          scopeKey={scopeKey}
+                          format={formatCompactNumber}
+                          testId="summary-metric-population"
+                          className="font-mono text-sm font-semibold text-slate-950 dark:text-white sm:text-base tabular-nums whitespace-nowrap"
+                        />
                         {summary.popLatestYear && (
                           <span className="font-mono text-[10px] text-slate-500 dark:text-slate-400 tabular-nums truncate">
                             {summary.popLatestYear}
@@ -302,7 +356,7 @@ export function ContinentalSummaryBar({
                     )}
                   </div>
 
-                  <div className="min-w-0 border-l border-slate-900/10 dark:border-white/10 pl-3 sm:pl-4">
+                  <div className={`min-w-0 border-l border-slate-900/10 dark:border-white/10 pl-3 sm:pl-4 ${drawerOpen ? 'hidden' : 'hidden lg:block'}`}>
                     <div className="truncate text-[10.5px] text-slate-600 dark:text-slate-400">
                       Fastest-Growing
                     </div>
@@ -319,7 +373,13 @@ export function ContinentalSummaryBar({
                         </span>
                         <span className="inline-flex items-center gap-0.5 font-mono text-xs font-semibold text-amber-700 dark:text-amber-300 shrink-0 tabular-nums">
                           <TrendingUp className="hidden sm:inline h-3 w-3" aria-hidden="true" />
-                          +{formatPercent(summary.fastestGrowing.value, 1)}
+                          <AnimatedMetricValue
+                            value={summary.fastestGrowing.value}
+                            scopeKey={`${scopeKey}:${summary.fastestGrowing.iso3}`}
+                            format={(v) => `${v >= 0 ? '+' : ''}${formatPercent(v, 1)}`}
+                            testId="summary-metric-growth"
+                            className="tabular-nums"
+                          />
                         </span>
                       </button>
                     ) : (
@@ -331,14 +391,14 @@ export function ContinentalSummaryBar({
                 </div>
 
                 {/* Discovery, Live Feed Toggle & Tuck Action */}
-                <div className="hidden sm:flex items-center gap-1.5 border-l border-slate-900/10 dark:border-white/10 pl-3.5 shrink-0">
+                <div className="hidden sm:flex items-center gap-1.5 border-l border-slate-900/10 dark:border-white/10 pl-3 shrink-0">
                   {topFive.length > 0 && (
                     <button
                       type="button"
-                      onClick={() => setLeadersOpen((v) => !v)}
+                      onClick={handleToggleLeaders}
                       aria-expanded={leadersOpen}
                       data-testid="toggle-top5-btn"
-                      className={`glass-interactive flex items-center gap-1 rounded-xl border px-2.5 py-1.5 text-xs font-medium whitespace-nowrap ${
+                      className={`glass-interactive flex h-8 items-center gap-1 rounded-xl border px-2.5 text-xs font-medium whitespace-nowrap ${
                         leadersOpen
                           ? 'border-cyan-600/35 dark:border-cyan-400/35 bg-cyan-600/15 dark:bg-cyan-500/20 text-cyan-950 dark:text-cyan-100'
                           : 'border-slate-900/10 dark:border-white/10 bg-slate-900/[0.04] dark:bg-white/[0.05] text-slate-700 dark:text-slate-200 hover:bg-slate-900/10 dark:hover:bg-white/10'
@@ -357,11 +417,12 @@ export function ContinentalSummaryBar({
                     type="button"
                     onClick={onExploreRandom}
                     title="Fly to a random country in scope (Press R)"
+                    aria-label="Discover random country"
                     data-testid="explore-random-btn"
-                    className="glass-interactive flex items-center gap-1.5 rounded-xl border border-cyan-600/35 dark:border-cyan-400/35 bg-cyan-600/12 dark:bg-cyan-500/16 px-2.5 py-1.5 text-xs font-medium text-cyan-950 dark:text-cyan-100 hover:bg-cyan-600/20 dark:hover:bg-cyan-500/25 whitespace-nowrap"
+                    className="glass-interactive flex h-8 items-center gap-1.5 rounded-xl border border-cyan-600/35 dark:border-cyan-400/35 bg-cyan-600/12 dark:bg-cyan-500/16 px-2.5 text-xs font-medium text-cyan-950 dark:text-cyan-100 hover:bg-cyan-600/20 dark:hover:bg-cyan-500/25 whitespace-nowrap"
                   >
-                    <Shuffle className="h-3.5 w-3.5" aria-hidden="true" />
-                    <span>Discover</span>
+                    <Shuffle className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                    <span className={drawerOpen ? 'hidden 2xl:inline' : 'hidden lg:inline'}>Discover</span>
                   </button>
 
                   {onToggleRadio && (
@@ -376,14 +437,14 @@ export function ContinentalSummaryBar({
                       }
                       data-testid="dock-radio-btn"
                       title="Listen to Top 10 live radio broadcasts per country (Press B)"
-                      className={`glass-interactive flex items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-xs font-medium whitespace-nowrap transition-colors ${
+                      className={`glass-interactive flex h-8 items-center gap-1.5 rounded-xl border px-2.5 text-xs font-medium whitespace-nowrap transition-colors ${
                         radioActive
                           ? 'border-cyan-500/45 bg-cyan-500/18 text-cyan-950 dark:text-cyan-100 glow-cyan'
                           : 'border-slate-900/10 dark:border-white/10 bg-slate-900/[0.04] dark:bg-white/[0.05] text-slate-700 dark:text-slate-200 hover:border-cyan-500/40 hover:bg-cyan-500/10'
                       }`}
                     >
-                      <Radio className="h-3.5 w-3.5 text-cyan-600 dark:text-cyan-400" aria-hidden="true" />
-                      <span>Live Radio</span>
+                      <Radio className="h-3.5 w-3.5 shrink-0 text-cyan-600 dark:text-cyan-400" aria-hidden="true" />
+                      <span className={drawerOpen ? 'hidden 2xl:inline' : 'hidden lg:inline'}>Radio</span>
                     </button>
                   )}
 
@@ -403,14 +464,14 @@ export function ContinentalSummaryBar({
                           ? 'Hide Explore TV mini player'
                           : 'Watch tourism, culture, leisure, social & news videos for this area'
                       }
-                      className={`glass-interactive flex items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-xs font-medium whitespace-nowrap transition-colors ${
+                      className={`glass-interactive flex h-8 items-center gap-1.5 rounded-xl border px-2.5 text-xs font-medium whitespace-nowrap transition-colors ${
                         youtubePlayerOpen
                           ? 'border-rose-500/45 bg-rose-500/18 text-rose-800 dark:text-rose-200'
                           : 'border-slate-900/10 dark:border-white/10 bg-slate-900/[0.04] dark:bg-white/[0.05] text-slate-700 dark:text-slate-200 hover:border-rose-500/40 hover:bg-rose-500/10'
                       }`}
                     >
-                      <Tv className="h-3.5 w-3.5 text-rose-600 dark:text-rose-400" aria-hidden="true" />
-                      <span>Explore TV</span>
+                      <Tv className="h-3.5 w-3.5 shrink-0 text-rose-600 dark:text-rose-400" aria-hidden="true" />
+                      <span className={drawerOpen ? 'hidden 2xl:inline' : 'hidden xl:inline'}>Explore TV</span>
                     </button>
                   )}
 
@@ -439,7 +500,7 @@ export function ContinentalSummaryBar({
                     type="button"
                     data-testid="tuck-summary-dock"
                     onClick={() => {
-                      setLeadersOpen(false);
+                      handleCloseLeaders();
                       setTucked(true);
                     }}
                     aria-label="Tuck regional summary bar"

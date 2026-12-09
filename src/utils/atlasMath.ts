@@ -1,5 +1,6 @@
 import { CHOROPLETH_PALETTE, NO_DATA_FILL } from '../data/africaConstants.ts';
 import { getCountryCanonicalSubregion } from '../data/continents.ts';
+import { buildCountryKnowledgeBase } from './knowledgeBase.ts';
 import type {
   ChoroplethMetricKey,
   ContinentalLaborBenchmarks,
@@ -594,133 +595,15 @@ export function slugifyCountryName(name: string): string {
 }
 
 /**
- * Generates direct, verified links to 14 free authoritative global intelligence
- * and open-data databases targeted specifically to the selected country.
+ * Generates direct, verified links to 40+ free authoritative global platforms
+ * organized by user interest (Data Science including Kaggle, Arts & Culture,
+ * Sites & Heritage, Travel & Geography, Economy & Trade, Science & Research,
+ * Society & Governance, and Health & Climate) targeted to the selected country.
  */
 export function buildAuthoritativeCountryLinks(
   country: Pick<CountryMetadata, 'name' | 'cca2' | 'cca3' | 'ccn3' | 'isSovereignAfrica'>
 ): import('../types/atlas').ExternalPortalLink[] {
-  const iso2Lower = country.cca2.toLowerCase();
-  const iso3Upper = country.cca3.toUpperCase();
-  const iso3Lower = country.cca3.toLowerCase();
-  const ccn3 = country.ccn3;
-  const slug = slugifyCountryName(country.name);
-  const wikiTitle = encodeURIComponent(country.name.replace(/\s+/g, '_'));
-  const encodedName = encodeURIComponent(country.name);
-
-  const links: import('../types/atlas').ExternalPortalLink[] = [
-    // Macro & Trade
-    {
-      id: 'world-bank',
-      name: 'World Bank Open Data',
-      category: 'Macro & Trade',
-      description: 'Full 1,400+ WDI macroeconomic, industry, debt, and poverty series',
-      url: `https://data.worldbank.org/country/${iso2Lower || iso3Lower}`,
-    },
-    {
-      id: 'imf',
-      name: 'IMF Country DataMapper',
-      category: 'Macro & Trade',
-      description: 'World Economic Outlook forecasts, fiscal balance, and Article IV reports',
-      url: `https://www.imf.org/en/Countries/${iso3Upper}`,
-    },
-    {
-      id: 'oec',
-      name: 'Observatory of Economic Complexity',
-      category: 'Macro & Trade',
-      description: 'Granular HS-code bilateral imports, exports, and product complexity',
-      url: `https://oec.world/en/profile/country/${iso3Lower}`,
-    },
-    {
-      id: 'wto',
-      name: 'World Trade Organization (WTO)',
-      category: 'Macro & Trade',
-      description: 'Tariff profiles, merchandise & services trade agreements',
-      url: `https://stats.wto.org/?idSavedQuery=${iso3Upper}`,
-    },
-
-    // Demographics & Governance
-    {
-      id: 'un-data',
-      name: 'United Nations Data Portal',
-      category: 'Demographics & Governance',
-      description: 'UN Statistics Division demographic, social, and SDG country profile',
-      url: `https://data.un.org/en/iso/${iso2Lower}.html`,
-    },
-    {
-      id: 'cia-factbook',
-      name: 'CIA World Factbook',
-      category: 'Demographics & Governance',
-      description: 'Geography, government, infrastructure, energy, military, and communications',
-      url: `https://www.cia.gov/the-world-factbook/countries/${slug}/`,
-    },
-    {
-      id: 'owid',
-      name: 'Our World in Data',
-      category: 'Demographics & Governance',
-      description: 'Long-run charts on energy, EVs, living standards, and technology adoption',
-      url: `https://ourworldindata.org/country/${slug}`,
-    },
-    {
-      id: country.isSovereignAfrica ? 'afdb' : 'oecd',
-      name: country.isSovereignAfrica ? 'African Development Bank Portal' : 'OECD Data Explorer',
-      category: 'Demographics & Governance',
-      description: country.isSovereignAfrica
-        ? 'African Economic Outlook, regional infrastructure, and AfDB statistics'
-        : 'Policy benchmarks, taxation, industrial productivity, and economic surveys',
-      url: country.isSovereignAfrica
-        ? `https://dataportal.opendataforafrica.org/search?query=${encodedName}`
-        : `https://www.oecd.org/en/countries/${slug}.html`,
-    },
-
-    // Health & Climate
-    {
-      id: 'who',
-      name: 'WHO Global Health Data',
-      category: 'Health & Climate',
-      description: 'Public health metrics, immunization, life expectancy, and hospital capacity',
-      url: `https://data.who.int/countries/${ccn3 || iso3Upper}`,
-    },
-    {
-      id: 'unesco',
-      name: 'UNESCO Education & Science',
-      category: 'Health & Climate',
-      description: 'Literacy, STEM enrollment, R&D intensity, and cultural heritage sites',
-      url: `https://uis.unesco.org/en/country/${iso2Lower}`,
-    },
-    {
-      id: 'climate-watch',
-      name: 'Climate Watch & Emissions',
-      category: 'Health & Climate',
-      description: 'Sectoral GHG emissions, net-zero pledges, and NDC climate commitments',
-      url: `https://www.climatewatchdata.org/countries/${iso3Upper}`,
-    },
-    {
-      id: 'reliefweb',
-      name: 'ReliefWeb (UN OCHA)',
-      category: 'Health & Climate',
-      description: 'Live humanitarian dispatches, situation reports, and disaster updates',
-      url: `https://reliefweb.int/country/${iso3Lower}`,
-    },
-
-    // Geography & Reference
-    {
-      id: 'wikipedia',
-      name: 'Wikipedia Encyclopedia',
-      category: 'Geography & Reference',
-      description: 'Comprehensive history, politics, regions, transport, and economy articles',
-      url: `https://en.wikipedia.org/wiki/${wikiTitle}`,
-    },
-    {
-      id: 'osm',
-      name: 'OpenStreetMap Geography',
-      category: 'Geography & Reference',
-      description: 'Street-level open cartography, railways, ports, power grids, and cities',
-      url: `https://www.openstreetmap.org/search?query=${encodedName}`,
-    },
-  ];
-
-  return links;
+  return buildCountryKnowledgeBase(country);
 }
 
 /**

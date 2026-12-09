@@ -309,12 +309,27 @@ export interface CountryDossierData {
   fetchedAt: string;
 }
 
+export type KnowledgeInterestCategory =
+  | 'Data Science & Open Data'
+  | 'Arts & Culture'
+  | 'Sites & Heritage'
+  | 'Travel & Geography'
+  | 'Economy & Trade'
+  | 'Science & Research'
+  | 'Society & Governance'
+  | 'Health & Climate';
+
 export interface ExternalPortalLink {
   id: string;
   name: string;
-  category: 'Macro & Trade' | 'Demographics & Governance' | 'Health & Climate' | 'Geography & Reference';
+  category: KnowledgeInterestCategory;
+  domain: string;
+  interestFocus: string;
   description: string;
   url: string;
+  featured?: boolean;
+  inAppSourceId?: EncyclopediaSourceId;
+  keywords?: string[];
 }
 
 export interface SmallNationPin {

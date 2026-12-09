@@ -29,6 +29,8 @@ import { PanelErrorBoundary } from './PanelErrorBoundary';
 interface WeatherDisruptionsPanelProps {
   open: boolean;
   isMobile?: boolean;
+  desktopBottomPx?: number;
+  desktopMaxHeightCss?: string;
   payload: GlobalWeatherDisruptionsPayload | null;
   oceanTurmoil: OceanTurmoilPayload | null;
   loading: boolean;
@@ -61,6 +63,8 @@ const FILTER_ORDER: Array<'all' | WeatherDisruptionCategory> = [
 export function WeatherDisruptionsPanel({
   open,
   isMobile = false,
+  desktopBottomPx = 96,
+  desktopMaxHeightCss = 'min(64vh, 520px)',
   payload,
   oceanTurmoil,
   loading,
@@ -466,7 +470,8 @@ export function WeatherDisruptionsPanel({
               aria-label="Live ocean turmoil and global weather hazard watch"
               ref={panelRef}
               data-testid="weather-disruptions-panel"
-              className="pointer-events-auto fixed right-[4.75rem] bottom-24 z-30 flex w-[372px] max-w-[calc(100vw-6rem)] max-h-[min(64vh,540px)] flex-col overflow-hidden rounded-2xl liquid-glass modal-luminous-shell"
+              style={{ bottom: `${desktopBottomPx}px`, maxHeight: desktopMaxHeightCss }}
+              className="pointer-events-auto fixed right-[4.5rem] z-30 flex w-[360px] max-w-[calc(100vw-6rem)] flex-col overflow-hidden rounded-2xl liquid-glass modal-luminous-shell transition-[bottom] duration-200"
             >
               {/* Desktop Header */}
               <div className="flex items-start justify-between gap-2 border-b border-slate-900/10 dark:border-white/10 px-4 py-3">

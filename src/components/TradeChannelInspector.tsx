@@ -35,6 +35,9 @@ interface TradeChannelInspectorProps {
   isMobile?: boolean;
   mobileSheetOpen?: boolean;
   liveFeedVisible?: boolean;
+  desktopBottomPx?: number;
+  desktopMaxHeightCss?: string;
+  mobileBottomPx?: number;
   onOpenMobileSheet?: () => void;
   onCloseMobileSheet?: () => void;
   onSelectCorridor: (corridorId: string | null) => void;
@@ -98,6 +101,9 @@ export function TradeChannelInspector({
   isMobile = false,
   mobileSheetOpen = false,
   liveFeedVisible = false,
+  desktopBottomPx,
+  desktopMaxHeightCss = 'calc(100dvh - 15rem)',
+  mobileBottomPx,
   onOpenMobileSheet,
   onCloseMobileSheet,
   onSelectCorridor,
@@ -361,11 +367,15 @@ export function TradeChannelInspector({
               type="button"
               onClick={onOpenMobileSheet}
               data-testid="expand-channel-inspector-btn"
-              className={`fixed left-3 z-20 glass-interactive flex min-h-[40px] items-center gap-2 rounded-2xl liquid-glass px-3.5 py-2 text-xs font-semibold text-slate-900 dark:text-slate-100 transition-[bottom] duration-200 ${
-                liveFeedVisible
-                  ? 'bottom-[calc(7.1rem+env(safe-area-inset-bottom,0px))]'
-                  : 'bottom-[calc(4.75rem+env(safe-area-inset-bottom,0px))]'
-              }`}
+              style={{
+                bottom:
+                  mobileBottomPx !== undefined
+                    ? `calc(${mobileBottomPx}px + env(safe-area-inset-bottom, 0px))`
+                    : liveFeedVisible
+                      ? 'calc(7.1rem + env(safe-area-inset-bottom, 0px))'
+                      : 'calc(4.75rem + env(safe-area-inset-bottom, 0px))',
+              }}
+              className="fixed left-3 z-20 glass-interactive flex min-h-[40px] max-w-[calc(100vw-1.5rem)] items-center gap-2 rounded-2xl liquid-glass px-3.5 py-2 text-xs font-semibold text-slate-900 dark:text-slate-100 transition-[bottom] duration-200"
             >
               <Package className="h-4 w-4 text-amber-500 shrink-0" aria-hidden="true" />
               <span>
@@ -417,7 +427,8 @@ export function TradeChannelInspector({
           exit="exit"
           aria-label="Global trade and travel channel commodity inspector"
           data-testid="trade-channel-inspector"
-          className="pointer-events-none fixed right-[4.75rem] bottom-24 z-30 flex flex-col items-end"
+          style={{ bottom: `${desktopBottomPx ?? (liveFeedVisible ? 126 : 88)}px` }}
+          className="pointer-events-none fixed right-[4.5rem] z-30 flex flex-col items-end transition-[bottom] duration-200"
         >
           <AnimatePresence initial={false} mode="popLayout">
             {collapsed ? (
@@ -430,16 +441,16 @@ export function TradeChannelInspector({
                 type="button"
                 onClick={() => setCollapsed(false)}
                 data-testid="expand-channel-inspector-btn"
-                className="pointer-events-auto glass-interactive flex items-center gap-2 rounded-xl liquid-glass px-3.5 py-2 text-xs font-medium text-slate-900 dark:text-slate-100"
+                className="pointer-events-auto glass-interactive flex h-9 items-center gap-2 rounded-xl liquid-glass px-3.5 text-xs font-medium text-slate-900 dark:text-slate-100 whitespace-nowrap"
               >
-                <Package className="h-3.5 w-3.5 text-amber-500" aria-hidden="true" />
+                <Package className="h-3.5 w-3.5 text-amber-500 shrink-0" aria-hidden="true" />
                 <span>
                   {summary.totalChannels} Trade Channels ·{' '}
                   <strong className="font-mono tabular-nums">
                     {formatTradeBillions(summary.totalAnnualTradeBillions)}
                   </strong>
                 </span>
-                <ChevronUp className="h-3.5 w-3.5 text-slate-500" aria-hidden="true" />
+                <ChevronUp className="h-3.5 w-3.5 text-slate-500 shrink-0" aria-hidden="true" />
               </motion.button>
             ) : (
               <motion.div
@@ -448,7 +459,8 @@ export function TradeChannelInspector({
                 initial="hidden"
                 animate="visible"
                 exit="exit"
-                className="pointer-events-auto w-[340px] max-w-[calc(100vw-6rem)] max-h-[calc(100vh-18rem)] flex flex-col overflow-hidden rounded-2xl liquid-glass modal-luminous-shell"
+                style={{ maxHeight: desktopMaxHeightCss }}
+                className="pointer-events-auto w-[340px] max-w-[calc(100vw-6rem)] flex flex-col overflow-hidden rounded-2xl liquid-glass modal-luminous-shell"
               >
                 {/* Header */}
                 <div className="shrink-0 flex items-center justify-between gap-2 border-b border-slate-900/10 dark:border-white/10 px-3.5 py-2.5">

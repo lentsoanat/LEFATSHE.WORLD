@@ -1,4 +1,4 @@
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
 import {
   AlertCircle,
   AlertTriangle,
@@ -14,11 +14,18 @@ import {
   FileSpreadsheet,
   Globe,
   GraduationCap,
+  HeartPulse,
   History,
   Landmark,
+  MapPin,
+  Palette,
   RefreshCw,
+  Scale,
+  Search,
   Sparkles,
+  TrendingUp,
   Wind,
+  X,
 } from 'lucide-react';
 import { motion } from 'motion/react';
 import { ALL_WORLD_BANK_INDICATORS } from '../data/africaConstants';
@@ -32,7 +39,7 @@ import type {
   CountryFullIndicators,
   CountryMetadata,
   EncyclopediaSourceId,
-  ExternalPortalLink,
+  KnowledgeInterestCategory,
   WeatherDisruptionEvent,
 } from '../types/atlas';
 import {
@@ -40,6 +47,12 @@ import {
   buildCountryExportCsv,
   describeWmoWeatherCode,
 } from '../utils/atlasMath';
+import {
+  KNOWLEDGE_INTEREST_CATEGORIES,
+  countPlatformsByInterest,
+  filterKnowledgePlatforms,
+  groupKnowledgePlatformsByInterest,
+} from '../utils/knowledgeBase';
 import {
   WEATHER_CATEGORY_META,
   deriveOpenMeteoAlert,
@@ -62,12 +75,26 @@ interface CountryDossierTabProps {
   onRequestBriefing: (country: CountryMetadata) => void;
 }
 
-const PORTAL_CATEGORIES: ExternalPortalLink['category'][] = [
-  'Macro & Trade',
-  'Demographics & Governance',
-  'Health & Climate',
-  'Geography & Reference',
-];
+function getCategoryIcon(category: KnowledgeInterestCategory) {
+  switch (category) {
+    case 'Data Science & Open Data':
+      return Database;
+    case 'Arts & Culture':
+      return Palette;
+    case 'Sites & Heritage':
+      return MapPin;
+    case 'Travel & Geography':
+      return Compass;
+    case 'Economy & Trade':
+      return TrendingUp;
+    case 'Science & Research':
+      return GraduationCap;
+    case 'Society & Governance':
+      return Scale;
+    case 'Health & Climate':
+      return HeartPulse;
+  }
+}
 
 function triggerFileDownload(filename: string, content: string, mimeType: string) {
   const blob = new Blob([content], { type: mimeType });
@@ -94,15 +121,24 @@ export function CountryDossierTab({
   onLocateDisruption,
   onRequestBriefing,
 }: CountryDossierTabProps) {
+  const [selectedInterest, setSelectedInterest] = useState<'All' | KnowledgeInterestCategory>('All');
+  const [kbQuery, setKbQuery] = useState('');
+
   const portalLinks = useMemo(() => buildAuthoritativeCountryLinks(country), [country]);
 
-  const groupedLinks = useMemo(
-    () =>
-      PORTAL_CATEGORIES.map((category) => ({
-        category,
-        links: portalLinks.filter((l) => l.category === category),
-      })).filter((g) => g.links.length > 0),
+  const categoryCounts = useMemo(
+    () => countPlatformsByInterest(portalLinks),
     [portalLinks]
+  );
+
+  const filteredLinks = useMemo(
+    () => filterKnowledgePlatforms(portalLinks, selectedInterest, kbQuery),
+    [portalLinks, selectedInterest, kbQuery]
+  );
+
+  const groupedLinks = useMemo(
+    () => groupKnowledgePlatformsByInterest(filteredLinks),
+    [filteredLinks]
   );
 
   const weatherWatch = useMemo(
@@ -177,7 +213,199 @@ export function CountryDossierTab({
         </div>
       </div>
 
-      {/* 2. MULTI-PERSPECTIVE IN-APP COUNTRY KNOWLEDGE LIBRARY (6 INDEPENDENT SOURCES) */}
+      {/* 2. CATEGORIZED COUNTRY KNOWLEDGE BASE BY USER INTEREST (42+ PLATFORMS INCLUDING KAGGLE, ARTS & SITES) */}
+      <section
+        className="rounded-xl content-surface p-4"
+        aria-label="Categorized country knowledge base"
+        data-testid="country-knowledge-base-section"
+      >
+        <div className="flex flex-wrap items-start justify-between gap-2">
+          <div className="min-w-0">
+            <div className="flex items-center gap-2">
+              <Globe className="h-4 w-4 text-cyan-600 dark:text-cyan-400 shrink-0" aria-hidden="true" />
+              <h3 className="font-display text-sm font-semibold text-slate-950 dark:text-white">
+                Country Knowledge Base · {country.name}
+              </h3>
+            </div>
+            <p className="mt-0.5 text-[11.5px] text-slate-600 dark:text-slate-400">
+              {portalLinks.length} curated global platforms organized by user interest — Kaggle datasets, museums, heritage sites, travel, research &amp; macro data
+            </p>
+          </div>
+          <span className="font-mono text-[10.5px] text-slate-500 dark:text-slate-400 tabular-nums shrink-0">
+            {filteredLinks.length} / {portalLinks.length} · ISO {country.cca3}
+          </span>
+        </div>
+
+        {/* Instant Platform & Topic Search */}
+        <div className="relative mt-3">
+          <Search
+            className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400 dark:text-slate-500"
+            aria-hidden="true"
+          />
+          <input
+            type="search"
+            value={kbQuery}
+            onChange={(e) => setKbQuery(e.target.value)}
+            placeholder={`Search Kaggle, UNESCO, museums, parks, travel, papers for ${country.name}…`}
+            aria-label={`Filter knowledge platforms for ${country.name}`}
+            data-testid="kb-search-input"
+            className="h-9 w-full rounded-lg border border-slate-900/12 dark:border-white/12 bg-white/85 dark:bg-slate-950/60 pl-9 pr-8 text-xs text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:border-cyan-500/60 focus:outline-none focus:ring-2 focus:ring-cyan-500/20"
+          />
+          {kbQuery && (
+            <button
+              type="button"
+              onClick={() => setKbQuery('')}
+              aria-label="Clear platform search"
+              className="absolute right-2 top-1/2 flex h-6 w-6 -translate-y-1/2 items-center justify-center rounded-md text-slate-400 hover:bg-slate-900/10 dark:hover:bg-white/10 hover:text-slate-700 dark:hover:text-slate-200"
+            >
+              <X className="h-3.5 w-3.5" aria-hidden="true" />
+            </button>
+          )}
+        </div>
+
+        {/* User-Interest Category Filter Tabs */}
+        <div
+          role="tablist"
+          aria-label="Filter knowledge base by user interest"
+          className="mt-3 flex items-center gap-1.5 overflow-x-auto pb-1 atlas-scroll"
+        >
+          <button
+            type="button"
+            role="tab"
+            aria-selected={selectedInterest === 'All'}
+            data-testid="kb-category-all"
+            onClick={() => setSelectedInterest('All')}
+            className={`glass-interactive inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg border px-2.5 text-[11.5px] font-medium whitespace-nowrap ${
+              selectedInterest === 'All'
+                ? 'border-cyan-600/45 dark:border-cyan-400/45 bg-cyan-600/14 dark:bg-cyan-500/20 text-cyan-950 dark:text-cyan-100'
+                : 'border-slate-900/10 dark:border-white/10 bg-white/70 dark:bg-white/[0.04] text-slate-700 dark:text-slate-300 hover:bg-slate-900/[0.06] dark:hover:bg-white/[0.08]'
+            }`}
+          >
+            <span>All Interests</span>
+            <span className="font-mono text-[10px] opacity-75 tabular-nums">
+              {categoryCounts.All}
+            </span>
+          </button>
+
+          {KNOWLEDGE_INTEREST_CATEGORIES.map((cat) => {
+            const Icon = getCategoryIcon(cat.id);
+            const active = selectedInterest === cat.id;
+            const slug = cat.id.toLowerCase().replace(/[^a-z0-9]+/g, '-');
+            return (
+              <button
+                key={cat.id}
+                type="button"
+                role="tab"
+                aria-selected={active}
+                data-testid={`kb-category-${slug}`}
+                onClick={() => setSelectedInterest(cat.id)}
+                className={`glass-interactive inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg border px-2.5 text-[11.5px] font-medium whitespace-nowrap ${
+                  active
+                    ? 'border-cyan-600/45 dark:border-cyan-400/45 bg-cyan-600/14 dark:bg-cyan-500/20 text-cyan-950 dark:text-cyan-100'
+                    : 'border-slate-900/10 dark:border-white/10 bg-white/70 dark:bg-white/[0.04] text-slate-700 dark:text-slate-300 hover:bg-slate-900/[0.06] dark:hover:bg-white/[0.08]'
+                }`}
+              >
+                <Icon className={`h-3.5 w-3.5 shrink-0 ${active ? 'text-cyan-700 dark:text-cyan-300' : cat.accentClass}`} aria-hidden="true" />
+                <span>{cat.shortLabel}</span>
+                <span className="font-mono text-[10px] opacity-75 tabular-nums">
+                  {categoryCounts[cat.id]}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+
+        {/* Categorized Platform Cards */}
+        {groupedLinks.length === 0 ? (
+          <div className="mt-4 rounded-xl border border-dashed border-slate-900/15 dark:border-white/15 px-4 py-6 text-center">
+            <p className="text-xs font-medium text-slate-700 dark:text-slate-300">
+              No platforms matched &ldquo;{kbQuery}&rdquo; in {selectedInterest}.
+            </p>
+            <button
+              type="button"
+              onClick={() => {
+                setSelectedInterest('All');
+                setKbQuery('');
+              }}
+              className="mt-2 text-xs font-semibold text-cyan-700 dark:text-cyan-300 hover:underline"
+            >
+              Reset interest filters
+            </button>
+          </div>
+        ) : (
+          <div className="mt-4 space-y-5">
+            {groupedLinks.map(({ meta, links }) => {
+              const CategoryIcon = getCategoryIcon(meta.id);
+              return (
+                <div key={meta.id} data-testid={`kb-group-${meta.id.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`}>
+                  <div className="mb-2 flex flex-wrap items-baseline justify-between gap-2 border-b border-slate-900/[0.08] dark:border-white/[0.08] pb-1.5">
+                    <div className="flex items-center gap-1.5 min-w-0">
+                      <CategoryIcon className={`h-3.5 w-3.5 shrink-0 ${meta.accentClass}`} aria-hidden="true" />
+                      <h4 className="font-display text-xs font-semibold text-slate-900 dark:text-slate-100">
+                        {meta.id}
+                      </h4>
+                    </div>
+                    <span className="text-[10.5px] text-slate-500 dark:text-slate-400">
+                      {meta.tagline}
+                    </span>
+                  </div>
+
+                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                    {links.map((portal) => (
+                      <div
+                        key={portal.id}
+                        className={`group flex flex-col justify-between rounded-xl border px-3 py-2.5 transition-colors ${
+                          portal.featured
+                            ? 'border-cyan-600/22 dark:border-cyan-400/22 bg-white/85 dark:bg-white/[0.04] hover:border-cyan-600/50 dark:hover:border-cyan-400/50'
+                            : 'border-slate-900/10 dark:border-white/[0.09] bg-white/70 dark:bg-white/[0.025] hover:border-cyan-600/45 dark:hover:border-cyan-400/40'
+                        }`}
+                      >
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="min-w-0 flex-1">
+                            <a
+                              href={portal.url}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              data-testid={`portal-link-${portal.id}`}
+                              className="inline-flex max-w-full items-center gap-1.5 text-xs font-semibold text-slate-950 dark:text-white group-hover:text-cyan-800 dark:group-hover:text-cyan-200 focus-visible:outline-none focus-visible:underline"
+                            >
+                              <span className="truncate">{portal.name}</span>
+                              <ExternalLink
+                                className="h-3 w-3 shrink-0 text-slate-400 group-hover:text-cyan-600 dark:group-hover:text-cyan-300"
+                                aria-hidden="true"
+                              />
+                            </a>
+                            <div className="mt-0.5 truncate font-mono text-[10px] text-slate-500 dark:text-slate-400">
+                              {portal.domain} · {portal.interestFocus}
+                            </div>
+                          </div>
+                          {portal.inAppSourceId && (
+                            <button
+                              type="button"
+                              onClick={() => onOpenResearchWindow(country, portal.inAppSourceId!)}
+                              data-testid={`portal-inapp-${portal.id}`}
+                              title={`Read ${portal.name} inside the app`}
+                              className="glass-interactive inline-flex h-7 shrink-0 items-center gap-1 rounded-md border border-cyan-600/30 dark:border-cyan-400/30 bg-cyan-50/80 dark:bg-cyan-500/12 px-2 text-[10.5px] font-semibold text-cyan-900 dark:text-cyan-200 hover:bg-cyan-100/80 dark:hover:bg-cyan-500/22 whitespace-nowrap"
+                            >
+                              <BookOpen className="h-3 w-3" aria-hidden="true" />
+                              <span>Reader</span>
+                            </button>
+                          )}
+                        </div>
+                        <p className="mt-1.5 text-[11px] leading-snug text-slate-600 dark:text-slate-400">
+                          {portal.description}
+                        </p>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </section>
+
+      {/* 3. MULTI-PERSPECTIVE IN-APP COUNTRY KNOWLEDGE LIBRARY (6 INDEPENDENT SOURCES) */}
       <section
         className="rounded-xl content-surface p-4"
         aria-label="Multi-perspective country knowledge library"
@@ -629,80 +857,6 @@ export function CountryDossierTab({
               within 1,250 km of {country.name}.
             </p>
           )}
-        </div>
-      </section>
-
-      {/* 4. COMPLETE LINKED FREE GLOBAL OPEN-DATA DIRECTORY (14 PORTALS) */}
-      <section className="rounded-xl glass-panel-subtle p-4" aria-label="Linked global open data portals">
-        <div className="flex flex-wrap items-baseline justify-between gap-2">
-          <div>
-            <h3 className="font-display text-sm font-semibold text-slate-950 dark:text-white">
-              Connected Global Open-Data Portals ({portalLinks.length})
-            </h3>
-            <p className="mt-0.5 text-[11.5px] text-slate-600 dark:text-slate-400">
-              Direct country-targeted deep links to every major free international dataset for{' '}
-              {country.name}
-            </p>
-          </div>
-          <span className="font-mono text-[10.5px] text-slate-500">ISO {country.cca3}</span>
-        </div>
-
-        <div className="mt-4 space-y-4">
-          {groupedLinks.map((group) => (
-            <div key={group.category}>
-              <div className="mb-2 text-[11px] font-semibold text-slate-600 dark:text-slate-400">
-                {group.category}
-              </div>
-              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-                {group.links.map((portal) =>
-                  portal.id === 'wikipedia' ? (
-                    <button
-                      key={portal.id}
-                      type="button"
-                      onClick={() => onOpenResearchWindow(country, 'wikipedia')}
-                      data-testid={`portal-link-${portal.id}`}
-                      className="group glass-interactive flex items-start justify-between gap-2.5 rounded-lg border border-cyan-600/25 dark:border-cyan-400/25 bg-cyan-50/50 dark:bg-cyan-500/[0.06] px-3 py-2.5 text-left hover:border-cyan-600/50 dark:hover:border-cyan-400/50"
-                    >
-                      <div className="min-w-0">
-                        <div className="truncate text-xs font-semibold text-slate-900 dark:text-slate-100 group-hover:text-cyan-900 dark:group-hover:text-cyan-100">
-                          {portal.name}
-                        </div>
-                        <div className="mt-0.5 text-[11px] leading-snug text-slate-600 dark:text-slate-400">
-                          Opens inside app · {portal.description}
-                        </div>
-                      </div>
-                      <BookOpen
-                        className="mt-0.5 h-3.5 w-3.5 shrink-0 text-cyan-600 dark:text-cyan-400"
-                        aria-hidden="true"
-                      />
-                    </button>
-                  ) : (
-                    <a
-                      key={portal.id}
-                      href={portal.url}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      data-testid={`portal-link-${portal.id}`}
-                      className="group glass-interactive flex items-start justify-between gap-2.5 rounded-lg border border-slate-900/10 dark:border-white/[0.09] bg-white/75 dark:bg-white/[0.025] px-3 py-2.5 hover:border-cyan-600/45 dark:hover:border-cyan-400/40 hover:bg-cyan-50/70 dark:hover:bg-cyan-500/[0.08]"
-                    >
-                      <div className="min-w-0">
-                        <div className="truncate text-xs font-semibold text-slate-900 dark:text-slate-100 group-hover:text-cyan-900 dark:group-hover:text-cyan-100">
-                          {portal.name}
-                        </div>
-                        <div className="mt-0.5 text-[11px] leading-snug text-slate-600 dark:text-slate-400">
-                          {portal.description}
-                        </div>
-                      </div>
-                      <ExternalLink
-                        className="mt-0.5 h-3.5 w-3.5 shrink-0 text-slate-400 group-hover:text-cyan-700 dark:group-hover:text-cyan-300"
-                        aria-hidden="true"
-                      />
-                    </a>
-                  )
-                )}
-              </div>
-            </div>
-          ))}
         </div>
       </section>
 

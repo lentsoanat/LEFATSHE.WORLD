@@ -716,17 +716,17 @@ export function TopBar({
               data-testid="open-industries-btn"
               aria-label="Open Industry and Industrialization Deep-Dive Studio"
               title="Explore 16 industries, top sales & export performers, value chains, and country truth (Press I)"
-              className={`glass-interactive hidden md:flex h-8 items-center gap-1.5 rounded-xl border px-2.5 text-xs font-medium whitespace-nowrap shrink-0 ${
+              className={`glass-interactive hidden md:flex h-8 items-center gap-1.5 rounded-xl border px-2 lg:px-2.5 text-xs font-medium whitespace-nowrap shrink-0 ${
                 industriesOpen
                   ? 'border-cyan-500/50 bg-cyan-500/18 text-cyan-950 dark:text-cyan-50 glow-cyan'
                   : 'border-cyan-500/25 dark:border-cyan-400/25 bg-cyan-500/[0.08] dark:bg-cyan-500/[0.10] text-cyan-950 dark:text-cyan-100 hover:bg-cyan-500/[0.15] dark:hover:bg-cyan-500/[0.18]'
               }`}
             >
               <Factory
-                className="h-3.5 w-3.5 text-cyan-600 dark:text-cyan-400"
+                className="h-3.5 w-3.5 text-cyan-600 dark:text-cyan-400 shrink-0"
                 aria-hidden="true"
               />
-              <span>Industries</span>
+              <span className="hidden lg:inline">Industries</span>
             </button>
           )}
 
@@ -734,18 +734,19 @@ export function TopBar({
             type="button"
             onClick={onOpenCompare}
             data-testid="open-compare-btn"
+            title="Compare countries side-by-side"
             aria-label={compareCount > 0 ? `Compare (${compareCount} selected)` : 'Compare countries'}
-            className={`glass-interactive hidden md:flex h-8 items-center gap-1.5 rounded-xl border px-2.5 text-xs font-medium whitespace-nowrap shrink-0 ${
+            className={`glass-interactive hidden md:flex h-8 items-center gap-1.5 rounded-xl border px-2 lg:px-2.5 text-xs font-medium whitespace-nowrap shrink-0 ${
               compareCount > 0
                 ? 'border-amber-500/45 bg-amber-500/15 text-amber-900 dark:text-amber-100 glow-amber'
                 : 'border-slate-900/10 dark:border-white/10 bg-slate-900/[0.04] dark:bg-white/[0.05] text-slate-800 dark:text-slate-200 hover:bg-slate-900/[0.08] dark:hover:bg-white/[0.09]'
             }`}
           >
             <GitCompareArrows
-              className="h-3.5 w-3.5 text-amber-600 dark:text-amber-400"
+              className="h-3.5 w-3.5 text-amber-600 dark:text-amber-400 shrink-0"
               aria-hidden="true"
             />
-            <span>Compare</span>
+            <span className="hidden lg:inline">Compare</span>
             {compareCount > 0 && (
               <span className="font-mono text-[10.5px] text-amber-800 dark:text-amber-200 tabular-nums">
                 {compareCount}
@@ -765,10 +766,10 @@ export function TopBar({
             }}
             aria-label={linkCopied ? 'Link copied' : 'Copy shareable link to this view'}
             title={linkCopied ? 'Link copied' : 'Copy link to this country, tab, metric, and projection'}
-            className="glass-interactive hidden md:flex h-8 items-center gap-1.5 rounded-xl border border-slate-900/10 dark:border-white/10 bg-slate-900/[0.04] dark:bg-white/[0.05] px-2.5 text-xs font-medium text-slate-800 dark:text-slate-200 hover:bg-slate-900/[0.08] dark:hover:bg-white/[0.09] whitespace-nowrap shrink-0"
+            className="glass-interactive hidden md:flex h-8 items-center gap-1.5 rounded-xl border border-slate-900/10 dark:border-white/10 bg-slate-900/[0.04] dark:bg-white/[0.05] px-2 xl:px-2.5 text-xs font-medium text-slate-800 dark:text-slate-200 hover:bg-slate-900/[0.08] dark:hover:bg-white/[0.09] whitespace-nowrap shrink-0"
           >
-            <Link2 className="h-3.5 w-3.5 text-cyan-600 dark:text-cyan-400" aria-hidden="true" />
-            <span className="hidden lg:inline">{linkCopied ? 'Copied' : 'Share'}</span>
+            <Link2 className="h-3.5 w-3.5 text-cyan-600 dark:text-cyan-400 shrink-0" aria-hidden="true" />
+            <span className="hidden xl:inline">{linkCopied ? 'Copied' : 'Share'}</span>
           </button>
 
           <button
@@ -777,9 +778,9 @@ export function TopBar({
             data-testid="toggle-focus-mode"
             aria-pressed={focusMode}
             title="Hide all menus for unobstructed map exploration (Press H)"
-            className="glass-interactive hidden md:flex h-8 items-center gap-1.5 rounded-xl border border-slate-900/10 dark:border-white/10 bg-slate-900/[0.04] dark:bg-white/[0.05] px-2.5 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-900/[0.08] dark:hover:bg-white/[0.09] hover:text-slate-950 dark:hover:text-white whitespace-nowrap shrink-0"
+            className="glass-interactive hidden md:flex h-8 items-center gap-1.5 rounded-xl border border-slate-900/10 dark:border-white/10 bg-slate-900/[0.04] dark:bg-white/[0.05] px-2 xl:px-2.5 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-900/[0.08] dark:hover:bg-white/[0.09] hover:text-slate-950 dark:hover:text-white whitespace-nowrap shrink-0"
           >
-            <EyeOff className="h-3.5 w-3.5 text-slate-500 dark:text-slate-400" aria-hidden="true" />
+            <EyeOff className="h-3.5 w-3.5 text-slate-500 dark:text-slate-400 shrink-0" aria-hidden="true" />
             <span className="hidden xl:inline">Hide UI</span>
           </button>
 

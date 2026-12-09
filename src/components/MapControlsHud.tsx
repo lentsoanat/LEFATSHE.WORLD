@@ -82,7 +82,9 @@ interface MapControlsHudProps {
   studioOpen: boolean;
   isMobile?: boolean;
   spatialHudHidden?: boolean;
+  leftHudHidden?: boolean;
   drawerOpen?: boolean;
+  topLeftMaxHeightCss?: string;
   selectedCountryName?: string | null;
   bookmarks: AtlasBookmark[];
   activeBookmarkId: string | null;
@@ -136,7 +138,9 @@ export function MapControlsHud({
   studioOpen,
   isMobile = false,
   spatialHudHidden = false,
+  leftHudHidden = false,
   drawerOpen = false,
+  topLeftMaxHeightCss = 'calc(100dvh - 15rem)',
   selectedCountryName = null,
   bookmarks,
   activeBookmarkId,
@@ -1204,10 +1208,10 @@ export function MapControlsHud({
               {studioTabBody}
             </div>
           </MobileBottomSheet>
-        ) : (
+        ) : !leftHudHidden ? (
           <aside
             aria-label="Map Studio layers, overlays, and saved views"
-            className={`pointer-events-none fixed left-5 top-[4.75rem] flex flex-col items-start ${
+            className={`pointer-events-none fixed left-4 top-[4.75rem] flex flex-col items-start ${
               studioOpen ? 'z-30' : 'z-20'
             }`}
           >
@@ -1226,7 +1230,7 @@ export function MapControlsHud({
                       onClick={onToggleMapGallery}
                       aria-expanded={mapGalleryOpen}
                       title="Browse all 27 cartographic map types (Press M)"
-                      className={`glass-interactive flex items-center gap-2 rounded-2xl liquid-glass px-3.5 py-2 text-xs font-medium whitespace-nowrap transition-colors ${
+                      className={`glass-interactive flex h-9 items-center gap-2 rounded-2xl liquid-glass px-3.5 text-xs font-medium whitespace-nowrap transition-colors ${
                         mapGalleryOpen
                           ? 'border-sky-500/60 bg-sky-500/15 text-sky-950 dark:text-sky-100'
                           : 'text-slate-800 dark:text-slate-100 hover:border-sky-500/45'
@@ -1240,7 +1244,7 @@ export function MapControlsHud({
                       </span>
                       <span
                         aria-hidden="true"
-                        className="flex h-1.5 w-7 overflow-hidden rounded-full ring-1 ring-slate-900/10 dark:ring-white/15"
+                        className="hidden sm:flex h-1.5 w-7 overflow-hidden rounded-full ring-1 ring-slate-900/10 dark:ring-white/15"
                       >
                         {(MAP_TYPE_BY_ID[activeMapType]?.previewPalette ?? CHOROPLETH_PALETTE.slice(0, 4)).map((hex, idx) => (
                           <span key={`${hex}-${idx}`} className="flex-1" style={{ backgroundColor: hex }} />
@@ -1260,7 +1264,7 @@ export function MapControlsHud({
                     onClick={onToggleStudio}
                     aria-expanded={false}
                     title="Open Map Studio (Data metrics, trade flows, weather & saved views)"
-                    className="glass-interactive flex items-center gap-2.5 rounded-2xl liquid-glass px-3.5 py-2 text-xs font-medium text-slate-800 dark:text-slate-100 hover:border-cyan-500/40 whitespace-nowrap"
+                    className="glass-interactive flex h-9 items-center gap-2 rounded-2xl liquid-glass px-3.5 text-xs font-medium text-slate-800 dark:text-slate-100 hover:border-cyan-500/40 whitespace-nowrap"
                   >
                     <Layers className="h-3.5 w-3.5 text-cyan-600 dark:text-cyan-400 shrink-0" aria-hidden="true" />
                     <span className="font-semibold">Layers</span>
@@ -1283,7 +1287,8 @@ export function MapControlsHud({
                   animate="visible"
                   exit="exit"
                   data-testid="map-studio-panel"
-                  className="pointer-events-auto w-[296px] max-w-[calc(100vw-2.5rem)] max-h-[calc(100dvh-14.5rem)] flex flex-col overflow-hidden rounded-2xl liquid-glass modal-luminous-shell"
+                  style={{ maxHeight: topLeftMaxHeightCss }}
+                  className="pointer-events-auto w-[300px] max-w-[calc(100vw-2rem)] flex flex-col overflow-hidden rounded-2xl liquid-glass modal-luminous-shell"
                 >
                   {/* Studio Header with Clear X Close Button */}
                   <div className="shrink-0 flex items-center justify-between gap-2 border-b border-slate-900/10 dark:border-white/10 px-3.5 py-2.5">
@@ -1316,13 +1321,14 @@ export function MapControlsHud({
               )}
             </AnimatePresence>
           </aside>
-        ))}
+        ) : null)}
 
       {/* RIGHT ZONE: Minimal Spatial Navigation ONLY (2D|3D + Zoom Stack) */}
       <AnimatePresence>
         {showRightControls && (
           <motion.div
             key="spatial-controls-stack"
+            data-testid="spatial-controls-stack"
             variants={popoverZoomVariants}
             initial="hidden"
             animate="visible"
@@ -1330,8 +1336,8 @@ export function MapControlsHud({
             aria-label="Map projection and zoom navigation"
             className={`pointer-events-none fixed top-[4.65rem] z-20 flex flex-col items-end gap-2 sm:top-[4.75rem] transition-[right] duration-200 ${
               drawerOpen
-                ? 'right-3 sm:right-5 lg:right-[620px]'
-                : 'right-3 sm:right-5'
+                ? 'right-3 sm:right-4 lg:right-[616px]'
+                : 'right-3 sm:right-4'
             }`}
           >
             {/* Modern Segmented 2D | 3D Projection Switcher with Sliding Active Pill */}

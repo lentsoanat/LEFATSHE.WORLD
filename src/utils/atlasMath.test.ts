@@ -315,19 +315,21 @@ test('slugifyCountryName normalizes diacritics and punctuation cleanly', () => {
   assert.equal(slugifyCountryName('São Tomé and Príncipe'), 'sao-tome-and-principe');
 });
 
-test('buildAuthoritativeCountryLinks produces 14 country-targeted HTTPS open-data portal links', () => {
+test('buildAuthoritativeCountryLinks produces 40+ interest-categorized HTTPS platform links including Kaggle', () => {
   const zafLinks = buildAuthoritativeCountryLinks(SAMPLE_COUNTRIES[1]);
-  assert.equal(zafLinks.length, 14);
+  assert.ok(zafLinks.length >= 40, `Expected at least 40 portal links, got ${zafLinks.length}`);
   for (const link of zafLinks) {
     assert.ok(link.url.startsWith('https://'), `Expected https URL for ${link.id}`);
   }
   const wb = zafLinks.find((l) => l.id === 'world-bank');
   assert.ok(wb?.url.includes('/country/za'));
+  const kaggle = zafLinks.find((l) => l.id === 'kaggle');
+  assert.ok(kaggle?.url.includes('kaggle.com/search?q=South%20Africa'));
   const afdb = zafLinks.find((l) => l.id === 'afdb');
   assert.ok(afdb, 'Expected AfDB link for African nation');
 
   const jpnLinks = buildAuthoritativeCountryLinks(SAMPLE_COUNTRIES[3]);
-  assert.equal(jpnLinks.length, 14);
+  assert.ok(jpnLinks.length >= 40);
   const oecd = jpnLinks.find((l) => l.id === 'oecd');
   assert.ok(oecd, 'Expected OECD link for non-African nation');
 });

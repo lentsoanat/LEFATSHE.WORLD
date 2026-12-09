@@ -34,6 +34,7 @@ import {
   formatPercent,
   type RankedCountryEntry,
 } from '../utils/atlasMath';
+import { AnimatedMetricValue } from './AnimatedMetricValue';
 import { CountryFlag } from './CountryFlag';
 import { MobileBottomSheet } from './MobileBottomSheet';
 import { PWAInstallButton } from './PWAInstallButton';
@@ -249,9 +250,13 @@ export function MobileCommandDock({
                 <div className="mt-1.5 h-6 w-24 animate-pulse rounded bg-slate-900/10 dark:bg-white/10" />
               ) : summary.totalGdp !== null ? (
                 <div className="mt-1 flex items-baseline gap-1.5">
-                  <span className="font-mono text-lg font-bold text-slate-950 dark:text-white tabular-nums">
-                    {formatCompactCurrency(summary.totalGdp)}
-                  </span>
+                  <AnimatedMetricValue
+                    value={summary.totalGdp}
+                    scopeKey={`${regionFocus}:${subregion}`}
+                    format={formatCompactCurrency}
+                    testId="mobile-summary-metric-gdp"
+                    className="font-mono text-lg font-bold text-slate-950 dark:text-white tabular-nums"
+                  />
                   {summary.gdpLatestYear && (
                     <span className="font-mono text-[11px] text-slate-500 dark:text-slate-400">
                       {summary.gdpLatestYear}
@@ -269,9 +274,13 @@ export function MobileCommandDock({
                 <div className="mt-1.5 h-6 w-24 animate-pulse rounded bg-slate-900/10 dark:bg-white/10" />
               ) : summary.totalPopulation !== null ? (
                 <div className="mt-1 flex items-baseline gap-1.5">
-                  <span className="font-mono text-lg font-bold text-slate-950 dark:text-white tabular-nums">
-                    {formatCompactNumber(summary.totalPopulation)}
-                  </span>
+                  <AnimatedMetricValue
+                    value={summary.totalPopulation}
+                    scopeKey={`${regionFocus}:${subregion}`}
+                    format={formatCompactNumber}
+                    testId="mobile-summary-metric-population"
+                    className="font-mono text-lg font-bold text-slate-950 dark:text-white tabular-nums"
+                  />
                   {summary.popLatestYear && (
                     <span className="font-mono text-[11px] text-slate-500 dark:text-slate-400">
                       {summary.popLatestYear}
@@ -302,7 +311,13 @@ export function MobileCommandDock({
                 </div>
                 <span className="inline-flex items-center gap-1 font-mono text-sm font-bold text-amber-700 dark:text-amber-300 tabular-nums">
                   <TrendingUp className="h-4 w-4" aria-hidden="true" />
-                  +{formatPercent(summary.fastestGrowing.value, 1)}
+                  <AnimatedMetricValue
+                    value={summary.fastestGrowing.value}
+                    scopeKey={`${regionFocus}:${subregion}:${summary.fastestGrowing.iso3}`}
+                    format={(v) => `${v >= 0 ? '+' : ''}${formatPercent(v, 1)}`}
+                    testId="mobile-summary-metric-growth"
+                    className="tabular-nums"
+                  />
                 </span>
               </button>
             )}

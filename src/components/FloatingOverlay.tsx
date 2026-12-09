@@ -26,13 +26,13 @@ export function useFloatingBox(
     const place = () => {
       const rect = anchorRef.current?.getBoundingClientRect();
       if (!rect) return;
-      const margin = 8;
+      const margin = 10;
       const width = Math.min(preferredWidth, window.innerWidth - margin * 2);
       const left = Math.max(margin, Math.min(rect.left, window.innerWidth - width - margin));
       const spaceBelow = window.innerHeight - rect.bottom - margin;
       const spaceAbove = rect.top - margin;
       const openBelow = spaceBelow >= 180 || spaceBelow >= spaceAbove;
-      const maxHeight = Math.max(140, Math.min(560, (openBelow ? spaceBelow : spaceAbove) - 16));
+      const maxHeight = Math.max(160, Math.min(520, (openBelow ? spaceBelow : spaceAbove) - 20));
       const top = openBelow
         ? rect.bottom + 8
         : Math.max(margin, rect.top - maxHeight - 8);

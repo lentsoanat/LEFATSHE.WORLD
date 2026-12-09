@@ -16,6 +16,7 @@ import {
   type MapTypeDefinition,
 } from '../data/mapTypes';
 import { CHOROPLETH_METRICS } from '../data/africaConstants';
+import { MobileBottomSheet } from './MobileBottomSheet';
 
 interface MapTypeGalleryProps {
   isOpen: boolean;
@@ -26,6 +27,7 @@ interface MapTypeGalleryProps {
   onChangeSubOptions: (next: Partial<MapTypeSubOptions>) => void;
   visualTheme: VisualTheme;
   isMobile?: boolean;
+  desktopMaxHeightCss?: string;
 }
 
 /** Custom miniature inline SVG preview conveying each map type's exact cartographic signature */
@@ -355,6 +357,7 @@ export function MapTypeGallery({
   onChangeSubOptions,
   visualTheme,
   isMobile = false,
+  desktopMaxHeightCss = 'calc(100dvh - 18rem)',
 }: MapTypeGalleryProps) {
   const [query, setQuery] = useState('');
   const [activeCategory, setActiveCategory] = useState<'all' | MapTypeCategoryId>('all');
@@ -390,8 +393,6 @@ export function MapTypeGallery({
 
   const activeDef = MAP_TYPE_BY_ID[activeMapType];
 
-  if (!isOpen) return null;
-
   const panelSurface = isLight
     ? 'bg-white/95 border-slate-200/90 text-slate-900 shadow-[0_24px_60px_rgba(15,23,42,0.16)]'
     : 'bg-slate-950/94 border-white/12 text-slate-100 shadow-[0_24px_64px_rgba(0,0,0,0.68)]';
@@ -399,14 +400,140 @@ export function MapTypeGallery({
   const subtleBorder = isLight ? 'border-slate-200/80' : 'border-white/10';
   const mutedText = isLight ? 'text-slate-500' : 'text-slate-400';
 
+  if (isMobile) {
+    return (
+      <MobileBottomSheet
+        open={isOpen}
+        title="Cartographic Map Types"
+        subtitle={`Active: ${activeDef.name} · 27 modes`}
+        icon={<Compass className="h-5 w-5 text-sky-500" aria-hidden="true" />}
+        testId="map-type-gallery"
+        closeLabel="Close Map Types Gallery"
+        onClose={onClose}
+      >
+        <div className="-mx-4 -my-3.5 flex flex-col">
+          {/* Search & Category Tabs */}
+          <div className={`space-y-2.5 border-b px-4 py-3 ${subtleBorder}`}>
+            <div className="relative">
+              <Search className={`pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 ${mutedText}`} />
+              <input
+                ref={searchRef}
+                type="text"
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                placeholder="Search 27 map modes (e.g. choropleth, bivariate, night, radar)…"
+                aria-label="Search map types"
+                data-testid="map-type-search"
+                className={`h-9 w-full rounded-xl border pl-9 pr-8 text-xs outline-none transition ${
+                  isLight
+                    ? 'border-slate-200 bg-slate-50 text-slate-900 placeholder:text-slate-400 focus:border-sky-500 focus:bg-white'
+                    : 'border-white/10 bg-white/5 text-slate-100 placeholder:text-slate-500 focus:border-sky-400/70 focus:bg-white/10'
+                }`}
+              />
+              {query && (
+                <button
+                  type="button"
+                  onClick={() => setQuery('')}
+                  aria-label="Clear map type search"
+                  className="absolute right-2 top-1/2 -translate-y-1/2 rounded p-1 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              )}
+            </div>
+            <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5 atlas-scroll">
+              <button
+                type="button"
+                onClick={() => setActiveCategory('all')}
+                className={`shrink-0 rounded-lg px-2.5 py-1.5 text-[11px] font-medium whitespace-nowrap transition ${
+                  activeCategory === 'all'
+                    ? 'bg-sky-500 text-white'
+                    : isLight
+                      ? 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+                      : 'bg-white/8 text-slate-300 hover:bg-white/12'
+                }`}
+              >
+                All ({MAP_TYPES.length})
+              </button>
+              {MAP_TYPE_CATEGORIES.map((cat) => (
+                <button
+                  key={cat.id}
+                  type="button"
+                  onClick={() => setActiveCategory(cat.id)}
+                  className={`shrink-0 rounded-lg px-2.5 py-1.5 text-[11px] font-medium whitespace-nowrap transition ${
+                    activeCategory === cat.id
+                      ? 'bg-sky-500 text-white'
+                      : isLight
+                        ? 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+                        : 'bg-white/8 text-slate-300 hover:bg-white/12'
+                  }`}
+                >
+                  {cat.shortLabel}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {/* Mobile Cards */}
+          <div className="space-y-2 px-4 py-3">
+            {filteredMaps.length === 0 ? (
+              <div className={`py-8 text-center text-xs ${mutedText}`}>
+                No map types matched “{query}”.
+              </div>
+            ) : (
+              filteredMaps.map((m) => {
+                const isSelected = m.id === activeMapType;
+                const catMeta = MAP_TYPE_CATEGORIES.find((c) => c.id === m.category);
+                return (
+                  <button
+                    key={m.id}
+                    type="button"
+                    data-testid={`map-type-option-${m.id}`}
+                    onClick={() => onSelectMapType(m.id)}
+                    className={`group flex w-full items-start gap-3 rounded-xl border p-2.5 text-left transition ${
+                      isSelected
+                        ? isLight
+                          ? 'border-sky-500 bg-sky-50/90 ring-1 ring-sky-500/30'
+                          : 'border-sky-400/70 bg-sky-500/15 ring-1 ring-sky-400/30'
+                        : isLight
+                          ? 'border-slate-200/80 bg-white/80 hover:border-slate-300'
+                          : 'border-white/8 bg-white/[0.025] hover:border-white/20'
+                    }`}
+                  >
+                    <MapTypeMiniPreview def={m} isLight={isLight} />
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="truncate text-xs font-semibold">{m.name}</span>
+                        <div className="flex shrink-0 items-center gap-1.5">
+                          <span className={`text-[10px] ${mutedText}`}>{catMeta?.shortLabel}</span>
+                          {isSelected && (
+                            <span className="flex h-4 w-4 items-center justify-center rounded-full bg-sky-500 text-white">
+                              <Check className="h-2.5 w-2.5" />
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                      <p className={`mt-0.5 line-clamp-2 text-[11px] leading-snug ${mutedText}`}>
+                        {m.description}
+                      </p>
+                    </div>
+                  </button>
+                );
+              })
+            )}
+          </div>
+        </div>
+      </MobileBottomSheet>
+    );
+  }
+
+  if (!isOpen) return null;
+
   return (
     <div
       data-testid="map-type-gallery"
-      className={
-        isMobile
-          ? `fixed inset-x-2 bottom-[calc(4.6rem+env(safe-area-inset-bottom))] top-16 z-[60] flex flex-col overflow-hidden rounded-2xl border backdrop-blur-xl ${panelSurface}`
-          : `pointer-events-auto fixed left-4 top-[7.75rem] z-[45] flex max-h-[calc(100dvh-13.25rem)] w-[540px] max-w-[calc(100vw-2rem)] flex-col overflow-hidden rounded-2xl border backdrop-blur-xl ${panelSurface}`
-      }
+      style={{ maxHeight: desktopMaxHeightCss }}
+      className={`pointer-events-auto fixed left-4 top-[7.5rem] z-[45] flex w-[420px] lg:w-[500px] max-w-[calc(100vw-2rem)] flex-col overflow-hidden rounded-2xl border backdrop-blur-xl ${panelSurface}`}
     >
       {/* Header */}
       <div className={`flex items-center justify-between border-b px-4 py-3 ${subtleBorder}`}>

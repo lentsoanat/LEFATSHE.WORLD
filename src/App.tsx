@@ -110,12 +110,17 @@ import {
 import { describeMetricFreshness, summarizeMetricYears } from './utils/dataVintage';
 import {
   INITIAL_ATLAS_OVERLAY_STATE,
+  computeDesktopHudClearance,
+  computeMobileFloatingOffsets,
   dismissTransientOverlays,
   openTopPopover,
   shouldDimOrYieldSpatialHud,
   toggleLegendPanel,
+  toggleMapGalleryPanel,
   toggleMobileSheet,
+  toggleRadioExpanded,
   toggleStudioPanel,
+  toggleSummaryLeaders,
   toggleWeatherPanel,
   type AtlasOverlayState,
   type MobileSheetId,
@@ -321,6 +326,11 @@ export default function App() {
       ? window.matchMedia('(max-width: 767px)').matches
       : false
   );
+  const [isTablet, setIsTablet] = useState<boolean>(() =>
+    typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+      ? window.matchMedia('(min-width: 768px) and (max-width: 1023px)').matches
+      : false
+  );
   const [subregion, setSubregion] = useState<SubregionFilter>(
     (initialDeepLink.subregion as SubregionFilter) || 'All'
   );
@@ -336,7 +346,6 @@ export default function App() {
   const [mapSubOptions, setMapSubOptions] = useState<MapTypeSubOptions>(
     DEFAULT_MAP_TYPE_SUB_OPTIONS
   );
-  const [mapGalleryOpen, setMapGalleryOpen] = useState(false);
   const [particleLayers, setParticleLayers] = useState<MapParticleLayers>({
     shippingLanes: Boolean(initialDeepLink.shipping),
     airRoutes: Boolean(initialDeepLink.air),
@@ -518,11 +527,18 @@ export default function App() {
 
   useEffect(() => {
     if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
-    const mq = window.matchMedia('(max-width: 767px)');
-    const onChange = (event: MediaQueryListEvent) => setIsMobile(event.matches);
-    setIsMobile(mq.matches);
-    mq.addEventListener('change', onChange);
-    return () => mq.removeEventListener('change', onChange);
+    const mqMobile = window.matchMedia('(max-width: 767px)');
+    const mqTablet = window.matchMedia('(min-width: 768px) and (max-width: 1023px)');
+    const onMobileChange = (event: MediaQueryListEvent) => setIsMobile(event.matches);
+    const onTabletChange = (event: MediaQueryListEvent) => setIsTablet(event.matches);
+    setIsMobile(mqMobile.matches);
+    setIsTablet(mqTablet.matches);
+    mqMobile.addEventListener('change', onMobileChange);
+    mqTablet.addEventListener('change', onTabletChange);
+    return () => {
+      mqMobile.removeEventListener('change', onMobileChange);
+      mqTablet.removeEventListener('change', onTabletChange);
+    };
   }, []);
 
   const weatherPanelOpen = isMobile
@@ -531,15 +547,62 @@ export default function App() {
   const studioOpen = isMobile
     ? overlayState.mobileSheet === 'layers'
     : overlayState.studioOpen;
+  const mapGalleryOpen = isMobile
+    ? overlayState.mobileSheet === 'maps'
+    : overlayState.mapGalleryOpen;
   const legendExpanded = isMobile
     ? overlayState.mobileSheet === 'legend'
     : overlayState.legendExpanded;
+  const summaryLeadersOpen = !isMobile && overlayState.summaryLeadersOpen;
+  const radioExpanded = !isMobile && overlayState.radioExpanded;
   const spatialHudHidden = shouldDimOrYieldSpatialHud({
     isMobile,
+    isTablet,
     mobileSheet: overlayState.mobileSheet,
     drawerOpen,
     topPopover: overlayState.topPopover,
+    mapGalleryOpen,
+    weatherOpen: weatherPanelOpen,
   });
+
+  const hasActiveTradeFlows =
+    particleLayers.shippingLanes ||
+    particleLayers.airRoutes ||
+    particleLayers.railCorridors ||
+    particleLayers.internetCables;
+
+  const desktopHudClearance = useMemo(
+    () =>
+      computeDesktopHudClearance({
+        bottomDockVisible: viewVisibility.bottomDock && !(drawerOpen && isTablet),
+        liveFeedVisible: viewVisibility.countryLiveFeed,
+        summaryLeadersOpen,
+        radioTunerVisible: radio.tunerVisible && !(isTablet && drawerOpen),
+      }),
+    [
+      viewVisibility.bottomDock,
+      viewVisibility.countryLiveFeed,
+      summaryLeadersOpen,
+      radio.tunerVisible,
+      isTablet,
+      drawerOpen,
+    ]
+  );
+
+  const mobileFloatingOffsets = useMemo(
+    () =>
+      computeMobileFloatingOffsets({
+        liveFeedVisible: viewVisibility.countryLiveFeed,
+        radioVisible: radio.tunerVisible,
+        tradeVisible: viewVisibility.tradeInspector && hasActiveTradeFlows,
+      }),
+    [
+      viewVisibility.countryLiveFeed,
+      viewVisibility.tradeInspector,
+      radio.tunerVisible,
+      hasActiveTradeFlows,
+    ]
+  );
 
   const handleToggleTopPopover = useCallback(
     (popover: Exclude<TopBarPopoverId, 'none'>) => {
@@ -555,20 +618,29 @@ export default function App() {
   }, []);
 
   const handleToggleMapGallery = useCallback(() => {
-    setMapGalleryOpen((prev) => {
-      const next = !prev;
-      if (next) {
-        setOverlayState((o) => dismissTransientOverlays(o, isMobile));
-      }
-      return next;
-    });
-  }, [isMobile]);
+    if (drawerOpen && (isTablet || (typeof window !== 'undefined' && window.innerWidth < 1180))) {
+      setDrawerOpen(false);
+    }
+    setOverlayState((prev) => toggleMapGalleryPanel(prev, isMobile, isTablet));
+  }, [isMobile, isTablet, drawerOpen]);
+
+  const handleCloseMapGallery = useCallback(() => {
+    setOverlayState((prev) => ({
+      ...prev,
+      mapGalleryOpen: false,
+      mobileSheet: prev.mobileSheet === 'maps' ? 'none' : prev.mobileSheet,
+    }));
+  }, []);
 
   const handleSelectMapType = useCallback(
     (id: MapTypeId) => {
       setActiveMapType(id);
       if (isMobile) {
-        setMapGalleryOpen(false);
+        setOverlayState((prev) => ({
+          ...prev,
+          mapGalleryOpen: false,
+          mobileSheet: prev.mobileSheet === 'maps' ? 'none' : prev.mobileSheet,
+        }));
       }
     },
     [isMobile]
@@ -579,9 +651,9 @@ export default function App() {
   }, []);
 
   const handleToggleStudio = useCallback(() => {
-    setMapGalleryOpen(false);
-    setOverlayState((prev) => toggleStudioPanel(prev, isMobile));
-  }, [isMobile]);
+    if (isTablet && drawerOpen) setDrawerOpen(false);
+    setOverlayState((prev) => toggleStudioPanel(prev, isMobile, isTablet));
+  }, [isMobile, isTablet, drawerOpen]);
 
   const handleCloseStudio = useCallback(() => {
     setOverlayState((prev) => ({
@@ -592,9 +664,9 @@ export default function App() {
   }, []);
 
   const handleToggleLegend = useCallback(() => {
-    if (isMobile) setMapGalleryOpen(false);
-    setOverlayState((prev) => toggleLegendPanel(prev, isMobile));
-  }, [isMobile]);
+    if (isTablet && drawerOpen) setDrawerOpen(false);
+    setOverlayState((prev) => toggleLegendPanel(prev, isMobile, isTablet));
+  }, [isMobile, isTablet, drawerOpen]);
 
   const handleCloseLegend = useCallback(() => {
     setOverlayState((prev) => ({
@@ -605,17 +677,16 @@ export default function App() {
   }, []);
 
   const handleToggleWeatherPanel = useCallback(() => {
-    setOverlayState((prev) => toggleWeatherPanel(prev, isMobile));
-  }, [isMobile]);
+    if (isTablet && drawerOpen) setDrawerOpen(false);
+    setOverlayState((prev) => toggleWeatherPanel(prev, isMobile, isTablet));
+  }, [isMobile, isTablet, drawerOpen]);
 
   const handleOpenWeatherPanel = useCallback(() => {
-    setMapGalleryOpen(false);
+    if (isTablet && drawerOpen) setDrawerOpen(false);
     setOverlayState((prev) =>
       isMobile
         ? {
-            topPopover: 'none',
-            studioOpen: false,
-            legendExpanded: false,
+            ...INITIAL_ATLAS_OVERLAY_STATE,
             weatherOpen: true,
             mobileSheet: 'weather',
           }
@@ -623,9 +694,14 @@ export default function App() {
             ...prev,
             topPopover: 'none',
             weatherOpen: true,
+            summaryLeadersOpen: false,
+            studioOpen: isTablet ? false : prev.studioOpen,
+            mapGalleryOpen: isTablet ? false : prev.mapGalleryOpen,
+            legendExpanded: isTablet ? false : prev.legendExpanded,
+            radioExpanded: isTablet ? false : prev.radioExpanded,
           }
     );
-  }, [isMobile]);
+  }, [isMobile, isTablet, drawerOpen]);
 
   const handleCloseWeatherPanel = useCallback(() => {
     setOverlayState((prev) => ({
@@ -635,19 +711,27 @@ export default function App() {
     }));
   }, []);
 
+  const handleToggleSummaryLeaders = useCallback(() => {
+    setOverlayState((prev) => toggleSummaryLeaders(prev, isTablet));
+  }, [isTablet]);
+
+  const handleCloseSummaryLeaders = useCallback(() => {
+    setOverlayState((prev) =>
+      prev.summaryLeadersOpen ? { ...prev, summaryLeadersOpen: false } : prev
+    );
+  }, []);
+
+  const handleToggleRadioExpanded = useCallback(() => {
+    if (isTablet && drawerOpen) setDrawerOpen(false);
+    setOverlayState((prev) => toggleRadioExpanded(prev, isTablet));
+  }, [isTablet, drawerOpen]);
+
   const handleSelectMobileSheet = useCallback((sheet: Exclude<MobileSheetId, 'none'>) => {
-    setMapGalleryOpen(false);
     setOverlayState((prev) => toggleMobileSheet(prev, sheet));
   }, []);
 
   const handleCloseMobileSheet = useCallback(() => {
-    setOverlayState((prev) => ({
-      ...prev,
-      studioOpen: false,
-      legendExpanded: false,
-      weatherOpen: false,
-      mobileSheet: 'none',
-    }));
+    setOverlayState({ ...INITIAL_ATLAS_OVERLAY_STATE });
   }, []);
 
   // Load 50m World Atlas geometry, country metadata, and batch World Bank + AI overview independently
@@ -1246,8 +1330,7 @@ export default function App() {
       // on every country click. If the user explicitly opened News TV, keep it synced to this country.
       if (presentation === 'drawer') {
         setFlowPopup((prev) => ({ ...prev, open: false }));
-        setMapGalleryOpen(false);
-        setOverlayState((prev) => dismissTransientOverlays(prev, isMobile));
+        setOverlayState((prev) => dismissTransientOverlays(prev, isMobile || isTablet));
         setDrawerOpen(true);
       }
       if (!matchesRegionFocus(country, regionFocus, 'All')) {
@@ -1286,6 +1369,7 @@ export default function App() {
       trendsHorizon,
       viewVisibility.countryLiveFeed,
       isMobile,
+      isTablet,
       buildCountryYouTubeContext,
       handleChangeRegion,
       ensureCountryIndicators,
@@ -1810,6 +1894,10 @@ export default function App() {
     setCompareSlots((prev) => [prev[1], prev[0], prev[2]]);
   }, []);
 
+  const handleResetCompare = useCallback(() => {
+    setCompareSlots([null, null, null]);
+  }, []);
+
   // On-demand Gemini Live 2026 Briefing
   const handleRequestBriefing = useCallback(
     async (country: CountryMetadata) => {
@@ -1961,7 +2049,7 @@ export default function App() {
         e.preventDefault();
         setZoomCommand((c) => ({ seq: c.seq + 1, type: 'reset' }));
       } else if (e.key === 'Escape' && mapGalleryOpen) {
-        setMapGalleryOpen(false);
+        handleCloseMapGallery();
       } else if (
         e.key === 'Escape' &&
         focusMode &&
@@ -1980,6 +2068,7 @@ export default function App() {
     handleExploreRandom,
     handleOpenLiveRadio,
     handleToggleMapGallery,
+    handleCloseMapGallery,
     mapGalleryOpen,
     radio.tunerVisible,
     radio.toggleMute,
@@ -2488,7 +2577,9 @@ export default function App() {
               studioOpen={studioOpen}
               isMobile={isMobile}
               spatialHudHidden={spatialHudHidden}
+              leftHudHidden={isTablet && drawerOpen}
               drawerOpen={drawerOpen}
+              topLeftMaxHeightCss={desktopHudClearance.topLeftMaxHeightCss}
               selectedCountryName={selectedIso3 ? countriesByIso3[selectedIso3]?.name ?? null : null}
               bookmarks={bookmarks}
               activeBookmarkId={activeBookmarkId}
@@ -2536,18 +2627,19 @@ export default function App() {
         {!focusMode && (
           <MapTypeGallery
             isOpen={mapGalleryOpen}
-            onClose={() => setMapGalleryOpen(false)}
+            onClose={handleCloseMapGallery}
             activeMapType={activeMapType}
             onSelectMapType={handleSelectMapType}
             subOptions={mapSubOptions}
             onChangeSubOptions={handleChangeMapSubOptions}
             visualTheme={visualTheme}
             isMobile={isMobile}
+            desktopMaxHeightCss={desktopHudClearance.mapGalleryMaxHeightCss}
           />
         )}
 
         {/* Collapsible Liquid-Glass Map Legend (Desktop) / Legend Bottom Sheet (Mobile) */}
-        {!focusMode && legendVisible && (
+        {!focusMode && legendVisible && !(isTablet && drawerOpen) && (
           <MapLegend
             key="atlas-map-legend"
             activeMetric={activeMetric}
@@ -2563,6 +2655,9 @@ export default function App() {
             bottomDockVisible={viewVisibility.bottomDock}
             liveFeedVisible={viewVisibility.countryLiveFeed}
             radioTunerVisible={radio.tunerVisible}
+            bottomOffsetPx={desktopHudClearance.legendBottomPx}
+            maxHeightCss={desktopHudClearance.bottomPanelMaxHeightCss}
+            hiddenByRadioExpanded={radioExpanded}
             expanded={legendExpanded}
             isMobile={isMobile}
             freshnessLabel={metricFreshnessLabel}
@@ -2578,6 +2673,8 @@ export default function App() {
             <WeatherDisruptionsPanel
               open={!focusMode && weatherPanelOpen && !drawerOpen && !flowPopup.open}
               isMobile={isMobile}
+              desktopBottomPx={desktopHudClearance.railBottomPx}
+              desktopMaxHeightCss={desktopHudClearance.bottomPanelMaxHeightCss}
               payload={weatherDisruptionsPayload}
               oceanTurmoil={oceanTurmoilPayload}
               loading={loadingWeatherDisruptions}
@@ -2615,6 +2712,9 @@ export default function App() {
             isMobile={isMobile}
             mobileSheetOpen={overlayState.mobileSheet === 'trade'}
             liveFeedVisible={viewVisibility.countryLiveFeed}
+            desktopBottomPx={desktopHudClearance.railBottomPx}
+            desktopMaxHeightCss={desktopHudClearance.bottomPanelMaxHeightCss}
+            mobileBottomPx={mobileFloatingOffsets.tradePillBottomPx}
             hiddenByDrawer={
               focusMode ||
               drawerOpen ||
@@ -2708,13 +2808,22 @@ export default function App() {
 
         {/* Persistent Live World Radio Tuner (Desktop bottom-left / Mobile mini-bar + sheet) */}
         <AnimatePresence>
-          {!focusMode && !industriesOpen && !compareOpen && (
+          {!focusMode && !industriesOpen && !compareOpen && !(isTablet && drawerOpen) && (
             <GlobalRadioTuner
               radio={radio}
               selectedCountry={selectedCountry}
               isOnline={isOnline}
               isMobile={isMobile}
               liveFeedVisible={viewVisibility.countryLiveFeed}
+              desktopBottomPx={desktopHudClearance.railBottomPx}
+              mobileBottomPx={mobileFloatingOffsets.radioBarBottomPx}
+              hideMobileBar={
+                drawerOpen ||
+                flowPopup.open ||
+                (isMobile && overlayState.mobileSheet !== 'none' && overlayState.mobileSheet !== 'radio')
+              }
+              desktopExpanded={radioExpanded}
+              onToggleDesktopExpanded={handleToggleRadioExpanded}
               mobileSheetOpen={overlayState.mobileSheet === 'radio'}
               onOpenMobileSheet={() => handleSelectMobileSheet('radio')}
               onCloseMobileSheet={handleCloseMobileSheet}
@@ -2736,6 +2845,10 @@ export default function App() {
               topRanked={rankedCountries}
               isLoading={isInitialLoading}
               liveFeedVisible={viewVisibility.countryLiveFeed}
+              drawerOpen={drawerOpen}
+              leadersOpen={summaryLeadersOpen}
+              onToggleLeaders={handleToggleSummaryLeaders}
+              onCloseLeaders={handleCloseSummaryLeaders}
               onToggleLiveFeed={() => handleToggleViewVisibility('countryLiveFeed')}
               radioActive={radio.status === 'playing' || (drawerOpen && activeDrawerTab === 'radio')}
               onToggleRadio={handleOpenLiveRadio}
@@ -2989,6 +3102,8 @@ export default function App() {
             open={researchWindow.open}
             country={researchWindow.country}
             initialSource={researchWindow.source}
+            isMobile={isMobile}
+            minimizedBottomPx={mobileFloatingOffsets.researchPillBottomPx}
             onClose={() => setResearchWindow((prev) => ({ ...prev, open: false }))}
           />
         </Suspense>
@@ -3048,6 +3163,7 @@ export default function App() {
         onChangeSlot={handleChangeCompareSlot}
         onSelectPreset={handleSelectComparePreset}
         onSwapSlots={handleSwapCompareSlots}
+        onResetCompare={handleResetCompare}
         onEnsureIndicators={(iso3) => void ensureCountryIndicators(iso3)}
         onEnsureSectorWorkforce={(c, sectorId, force) =>
           void ensureSectorWorkforce(c, sectorId, force)

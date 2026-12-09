@@ -202,6 +202,7 @@ interface CountryDrawerProps {
 
 const TABS: Array<{ id: DrawerTab; label: string }> = [
   { id: 'overview', label: 'Overview' },
+  { id: 'dossier', label: 'Knowledge Base' },
   { id: 'radio', label: 'Live Radio' },
   { id: 'simulator', label: '10–20Y Simulator' },
   { id: 'ai-trends', label: 'AI & Trends' },
@@ -210,7 +211,6 @@ const TABS: Array<{ id: DrawerTab; label: string }> = [
   { id: 'demographics', label: 'Demographics' },
   { id: 'macro', label: 'Macro & Society' },
   { id: 'labor', label: 'Labor' },
-  { id: 'dossier', label: 'Dossier & Links' },
 ];
 
 function DrawerSkeleton() {
@@ -620,8 +620,8 @@ export function CountryDrawer({
           </div>
         </div>
 
-        {/* Row 2: Contextual Action Bar */}
-        <div className="flex flex-wrap items-center gap-1.5">
+        {/* Row 2: Contextual Action Bar — clean single-row strip */}
+        <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5 atlas-scroll">
           <button
             type="button"
             data-testid="drawer-open-flow-btn"
@@ -1021,13 +1021,15 @@ export function CountryDrawer({
                     Multi-Source Research (In-App)
                   </h3>
                 </div>
-                <span className="text-[10.5px] text-slate-500 dark:text-slate-400">
-                  {isLoadingIndicators || isLoadingDossier
-                    ? 'Pulling fresh live sources…'
-                    : syncedTimeLabel
-                      ? `6 independent sources · ${syncedTimeLabel}`
-                      : 'OpenAlex · World Bank · Wikivoyage · Wikidata'}
-                </span>
+                <button
+                  type="button"
+                  data-testid="overview-open-knowledge-base-btn"
+                  onClick={() => onChangeTab('dossier')}
+                  className="glass-interactive inline-flex items-center gap-1 rounded-md border border-cyan-600/30 dark:border-cyan-400/30 bg-cyan-50/75 dark:bg-cyan-500/12 px-2 py-1 text-[11px] font-semibold text-cyan-900 dark:text-cyan-200 hover:bg-cyan-100/80 dark:hover:bg-cyan-500/20 whitespace-nowrap"
+                >
+                  <span>42+ Platforms · Kaggle, Arts &amp; Sites</span>
+                  <ArrowRight className="h-3 w-3" aria-hidden="true" />
+                </button>
               </div>
 
               <div className="mt-2.5 grid grid-cols-2 gap-1.5">

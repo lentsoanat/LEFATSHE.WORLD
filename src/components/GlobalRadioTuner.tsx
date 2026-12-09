@@ -29,6 +29,11 @@ interface GlobalRadioTunerProps {
   isOnline: boolean;
   isMobile: boolean;
   liveFeedVisible: boolean;
+  desktopBottomPx?: number;
+  mobileBottomPx?: number;
+  hideMobileBar?: boolean;
+  desktopExpanded?: boolean;
+  onToggleDesktopExpanded?: () => void;
   mobileSheetOpen: boolean;
   onOpenMobileSheet: () => void;
   onCloseMobileSheet: () => void;
@@ -59,6 +64,11 @@ export function GlobalRadioTuner({
   isOnline,
   isMobile,
   liveFeedVisible,
+  desktopBottomPx,
+  mobileBottomPx,
+  hideMobileBar = false,
+  desktopExpanded,
+  onToggleDesktopExpanded,
   mobileSheetOpen,
   onOpenMobileSheet,
   onCloseMobileSheet,
@@ -74,7 +84,7 @@ export function GlobalRadioTuner({
     volume,
     muted,
     tunerVisible,
-    tunerExpanded,
+    tunerExpanded: hookTunerExpanded,
     playStation,
     tuneCountry,
     togglePlayPause,
@@ -85,6 +95,15 @@ export function GlobalRadioTuner({
     setVolume,
     toggleMute,
   } = radio;
+
+  const tunerExpanded = desktopExpanded !== undefined ? desktopExpanded : hookTunerExpanded;
+  const handleToggleExpanded = () => {
+    if (onToggleDesktopExpanded) {
+      onToggleDesktopExpanded();
+    } else {
+      setTunerExpanded(!hookTunerExpanded);
+    }
+  };
 
   const filteredActiveStations = useMemo(
     () => filterRadioStations(activeStations, 'all', stationSearch),
@@ -114,7 +133,7 @@ export function GlobalRadioTuner({
     return (
       <>
         <AnimatePresence>
-          {!mobileSheetOpen && (
+          {!mobileSheetOpen && !hideMobileBar && (
             <motion.div
               key="mobile-radio-bar"
               variants={dockSlideUpVariants}
@@ -122,11 +141,15 @@ export function GlobalRadioTuner({
               animate="visible"
               exit="exit"
               data-testid="global-radio-tuner-mobile"
-              className={`fixed inset-x-3 z-30 md:hidden ${
-                liveFeedVisible
-                  ? 'bottom-[calc(6.75rem+env(safe-area-inset-bottom,0px))]'
-                  : 'bottom-[calc(4.6rem+env(safe-area-inset-bottom,0px))]'
-              }`}
+              style={{
+                bottom:
+                  mobileBottomPx !== undefined
+                    ? `calc(${mobileBottomPx}px + env(safe-area-inset-bottom, 0px))`
+                    : liveFeedVisible
+                      ? 'calc(6.75rem + env(safe-area-inset-bottom, 0px))'
+                      : 'calc(4.6rem + env(safe-area-inset-bottom, 0px))',
+              }}
+              className="fixed inset-x-3 z-30 md:hidden transition-[bottom] duration-200"
             >
               <div className="mx-auto flex h-12 max-w-md items-center gap-2 rounded-2xl liquid-glass modal-luminous-shell px-2.5">
                 <button
@@ -273,9 +296,8 @@ export function GlobalRadioTuner({
       exit="exit"
       aria-label="Live world radio tuner"
       data-testid="global-radio-tuner"
-      className={`fixed left-4 z-30 hidden w-[364px] flex-col gap-2 md:flex transition-[bottom] duration-200 ${
-        liveFeedVisible ? 'bottom-[7.5rem]' : 'bottom-[5.5rem]'
-      }`}
+      style={{ bottom: `${desktopBottomPx ?? (liveFeedVisible ? 120 : 88)}px` }}
+      className="fixed left-4 z-30 hidden w-[336px] max-w-[calc(100vw-2rem)] flex-col gap-2 md:flex transition-[bottom] duration-200"
     >
       {/* Expandable Station Switcher Popover with Quick Search */}
       <AnimatePresence>
@@ -477,7 +499,7 @@ export function GlobalRadioTuner({
             <button
               type="button"
               data-testid="tuner-expand-btn"
-              onClick={() => setTunerExpanded(!tunerExpanded)}
+              onClick={handleToggleExpanded}
               aria-expanded={tunerExpanded}
               aria-label={tunerExpanded ? 'Collapse station list' : 'Show all stations'}
               title={tunerExpanded ? 'Hide station list' : `Browse ${activeStations.length} stations`}
