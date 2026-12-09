@@ -6,6 +6,7 @@ import {
   Contrast,
   EyeOff,
   Factory,
+  Gamepad2,
   GitCompareArrows,
   Globe2,
   HardDriveDownload,
@@ -17,6 +18,7 @@ import {
   Satellite,
   Search,
   SlidersHorizontal,
+  Smile,
   Sparkles,
   Sun,
   WifiOff,
@@ -88,6 +90,10 @@ interface TopBarProps {
   industriesOpen?: boolean;
   onOpenIndustries?: () => void;
   onOpenCompare: () => void;
+  kidMode?: boolean;
+  gamesOpen?: boolean;
+  onToggleKidMode?: () => void;
+  onOpenGames?: (game: 'sprint' | 'trivia') => void;
   onRefreshLive: () => void;
   onOpenSources: () => void;
   onCopyShareLink: () => Promise<boolean>;
@@ -144,6 +150,10 @@ export function TopBar({
   industriesOpen = false,
   onOpenIndustries,
   onOpenCompare,
+  kidMode = false,
+  gamesOpen = false,
+  onToggleKidMode,
+  onOpenGames,
   onRefreshLive,
   onOpenSources,
   onCopyShareLink,
@@ -658,7 +668,9 @@ export function TopBar({
               if (!searchOpen) onTogglePopover('search');
             }}
             onKeyDown={handleSearchKeyDown}
-            placeholder="Search country, radio, sector, or AI…"
+            placeholder={
+              kidMode ? 'Search any country or capital city…' : 'Search country, radio, sector, or AI…'
+            }
             className="w-full rounded-xl border border-slate-900/10 dark:border-white/10 bg-white/75 dark:bg-slate-950/55 py-1.5 pl-8 pr-8 text-xs text-slate-900 dark:text-slate-100 placeholder:text-slate-500 focus:border-cyan-500/60 focus:bg-white dark:focus:bg-slate-950/85 focus:outline-none transition-colors"
           />
           {query ? (
@@ -708,8 +720,8 @@ export function TopBar({
             )}
           </button>
 
-          {/* Desktop / Tablet Studio & Utility Buttons */}
-          {onOpenIndustries && (
+          {/* Desktop / Tablet Studio & Utility Buttons (decluttered in Kid Mode) */}
+          {!kidMode && onOpenIndustries && (
             <button
               type="button"
               onClick={onOpenIndustries}
@@ -730,61 +742,112 @@ export function TopBar({
             </button>
           )}
 
-          <button
-            type="button"
-            onClick={onOpenCompare}
-            data-testid="open-compare-btn"
-            title="Compare countries side-by-side"
-            aria-label={compareCount > 0 ? `Compare (${compareCount} selected)` : 'Compare countries'}
-            className={`glass-interactive hidden md:flex h-8 items-center gap-1.5 rounded-xl border px-2 lg:px-2.5 text-xs font-medium whitespace-nowrap shrink-0 ${
-              compareCount > 0
-                ? 'border-amber-500/45 bg-amber-500/15 text-amber-900 dark:text-amber-100 glow-amber'
-                : 'border-slate-900/10 dark:border-white/10 bg-slate-900/[0.04] dark:bg-white/[0.05] text-slate-800 dark:text-slate-200 hover:bg-slate-900/[0.08] dark:hover:bg-white/[0.09]'
-            }`}
-          >
-            <GitCompareArrows
-              className="h-3.5 w-3.5 text-amber-600 dark:text-amber-400 shrink-0"
-              aria-hidden="true"
-            />
-            <span className="hidden lg:inline">Compare</span>
-            {compareCount > 0 && (
-              <span className="font-mono text-[10.5px] text-amber-800 dark:text-amber-200 tabular-nums">
-                {compareCount}
-              </span>
-            )}
-          </button>
+          {!kidMode && (
+            <button
+              type="button"
+              onClick={onOpenCompare}
+              data-testid="open-compare-btn"
+              title="Compare countries side-by-side"
+              aria-label={compareCount > 0 ? `Compare (${compareCount} selected)` : 'Compare countries'}
+              className={`glass-interactive hidden md:flex h-8 items-center gap-1.5 rounded-xl border px-2 lg:px-2.5 text-xs font-medium whitespace-nowrap shrink-0 ${
+                compareCount > 0
+                  ? 'border-amber-500/45 bg-amber-500/15 text-amber-900 dark:text-amber-100 glow-amber'
+                  : 'border-slate-900/10 dark:border-white/10 bg-slate-900/[0.04] dark:bg-white/[0.05] text-slate-800 dark:text-slate-200 hover:bg-slate-900/[0.08] dark:hover:bg-white/[0.09]'
+              }`}
+            >
+              <GitCompareArrows
+                className="h-3.5 w-3.5 text-amber-600 dark:text-amber-400 shrink-0"
+                aria-hidden="true"
+              />
+              <span className="hidden lg:inline">Compare</span>
+              {compareCount > 0 && (
+                <span className="font-mono text-[10.5px] text-amber-800 dark:text-amber-200 tabular-nums">
+                  {compareCount}
+                </span>
+              )}
+            </button>
+          )}
 
-          <button
-            type="button"
-            data-testid="copy-share-link"
-            onClick={() => {
-              void onCopyShareLink().then((ok) => {
-                if (!ok) return;
-                setLinkCopied(true);
-                window.setTimeout(() => setLinkCopied(false), 1600);
-              });
-            }}
-            aria-label={linkCopied ? 'Link copied' : 'Copy shareable link to this view'}
-            title={linkCopied ? 'Link copied' : 'Copy link to this country, tab, metric, and projection'}
-            className="glass-interactive hidden md:flex h-8 items-center gap-1.5 rounded-xl border border-slate-900/10 dark:border-white/10 bg-slate-900/[0.04] dark:bg-white/[0.05] px-2 xl:px-2.5 text-xs font-medium text-slate-800 dark:text-slate-200 hover:bg-slate-900/[0.08] dark:hover:bg-white/[0.09] whitespace-nowrap shrink-0"
-          >
-            <Link2 className="h-3.5 w-3.5 text-cyan-600 dark:text-cyan-400 shrink-0" aria-hidden="true" />
-            <span className="hidden xl:inline">{linkCopied ? 'Copied' : 'Share'}</span>
-          </button>
+          {onOpenGames && (
+            <button
+              type="button"
+              onClick={() => onOpenGames('sprint')}
+              data-testid="open-games-btn"
+              title="Play Flag & Capital Sprint and World Trivia"
+              aria-label="Open Flag & Capital Sprint and World Trivia games"
+              className={`glass-interactive hidden md:flex h-8 items-center gap-1.5 rounded-xl border px-2 lg:px-2.5 text-xs font-semibold whitespace-nowrap shrink-0 ${
+                gamesOpen || kidMode
+                  ? 'border-orange-500/50 bg-gradient-to-r from-orange-500/18 to-violet-500/18 text-orange-950 dark:text-amber-100'
+                  : 'border-violet-500/30 dark:border-violet-400/25 bg-violet-500/[0.09] text-violet-950 dark:text-violet-100 hover:bg-violet-500/[0.16]'
+              }`}
+            >
+              <Gamepad2
+                className="h-3.5 w-3.5 text-orange-600 dark:text-amber-400 shrink-0"
+                aria-hidden="true"
+              />
+              <span className="hidden lg:inline">Play</span>
+            </button>
+          )}
 
-          <button
-            type="button"
-            onClick={onToggleFocusMode}
-            data-testid="toggle-focus-mode"
-            aria-pressed={focusMode}
-            title="Hide all menus for unobstructed map exploration (Press H)"
-            className="glass-interactive hidden md:flex h-8 items-center gap-1.5 rounded-xl border border-slate-900/10 dark:border-white/10 bg-slate-900/[0.04] dark:bg-white/[0.05] px-2 xl:px-2.5 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-900/[0.08] dark:hover:bg-white/[0.09] hover:text-slate-950 dark:hover:text-white whitespace-nowrap shrink-0"
-          >
-            <EyeOff className="h-3.5 w-3.5 text-slate-500 dark:text-slate-400 shrink-0" aria-hidden="true" />
-            <span className="hidden xl:inline">Hide UI</span>
-          </button>
+          {onToggleKidMode && (
+            <button
+              type="button"
+              onClick={onToggleKidMode}
+              data-testid="toggle-kid-mode-btn"
+              aria-pressed={kidMode}
+              title={kidMode ? 'Exit Kid Explorer Mode' : 'Switch to colourful Kid Explorer Mode'}
+              aria-label={kidMode ? 'Exit Kid Mode' : 'Enable Kid Mode'}
+              className={`glass-interactive flex h-9 sm:h-8 items-center gap-1.5 rounded-xl border px-2.5 text-xs font-bold whitespace-nowrap shrink-0 transition-all ${
+                kidMode
+                  ? 'border-amber-400 bg-gradient-to-r from-amber-400 via-orange-500 to-pink-500 text-white shadow-md shadow-orange-500/25'
+                  : 'border-emerald-500/30 bg-emerald-500/[0.1] text-emerald-950 dark:text-emerald-100 hover:bg-emerald-500/[0.18]'
+              }`}
+            >
+              <Smile
+                className={`h-3.5 w-3.5 shrink-0 ${
+                  kidMode ? 'text-white' : 'text-emerald-600 dark:text-emerald-300'
+                }`}
+                aria-hidden="true"
+              />
+              <span className="hidden sm:inline">{kidMode ? 'Kid Mode: ON' : 'Kid Mode'}</span>
+            </button>
+          )}
 
-          <PWAInstallButton variant="compact" className="hidden lg:flex" />
+          {!kidMode && (
+            <button
+              type="button"
+              data-testid="copy-share-link"
+              onClick={() => {
+                void onCopyShareLink().then((ok) => {
+                  if (!ok) return;
+                  setLinkCopied(true);
+                  window.setTimeout(() => setLinkCopied(false), 1600);
+                });
+              }}
+              aria-label={linkCopied ? 'Link copied' : 'Copy shareable link to this view'}
+              title={linkCopied ? 'Link copied' : 'Copy link to this country, tab, metric, and projection'}
+              className="glass-interactive hidden xl:flex h-8 items-center gap-1.5 rounded-xl border border-slate-900/10 dark:border-white/10 bg-slate-900/[0.04] dark:bg-white/[0.05] px-2.5 text-xs font-medium text-slate-800 dark:text-slate-200 hover:bg-slate-900/[0.08] dark:hover:bg-white/[0.09] whitespace-nowrap shrink-0"
+            >
+              <Link2 className="h-3.5 w-3.5 text-cyan-600 dark:text-cyan-400 shrink-0" aria-hidden="true" />
+              <span>{linkCopied ? 'Copied' : 'Share'}</span>
+            </button>
+          )}
+
+          {!kidMode && (
+            <button
+              type="button"
+              onClick={onToggleFocusMode}
+              data-testid="toggle-focus-mode"
+              aria-pressed={focusMode}
+              title="Hide all menus for unobstructed map exploration (Press H)"
+              className="glass-interactive hidden xl:flex h-8 items-center gap-1.5 rounded-xl border border-slate-900/10 dark:border-white/10 bg-slate-900/[0.04] dark:bg-white/[0.05] px-2.5 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-900/[0.08] dark:hover:bg-white/[0.09] hover:text-slate-950 dark:hover:text-white whitespace-nowrap shrink-0"
+            >
+              <EyeOff className="h-3.5 w-3.5 text-slate-500 dark:text-slate-400 shrink-0" aria-hidden="true" />
+              <span>Hide UI</span>
+            </button>
+          )}
+
+          {!kidMode && <PWAInstallButton variant="compact" className="hidden 2xl:flex" />}
 
           {/* Consolidated Display & Workspace Settings Popover */}
           <div ref={displayMenuRef} className="relative">
@@ -921,6 +984,41 @@ export function TopBar({
                             />
                           </span>
                         </button>
+                        {onToggleKidMode && (
+                          <button
+                            type="button"
+                            role="switch"
+                            aria-checked={kidMode}
+                            data-testid="display-toggle-kid-mode"
+                            onClick={() => {
+                              onToggleKidMode();
+                              onClosePopovers();
+                            }}
+                            className="flex min-h-[40px] w-full items-center justify-between gap-2 rounded-xl border border-amber-400/35 bg-gradient-to-r from-amber-500/10 via-emerald-500/10 to-sky-500/10 px-2.5 py-1.5 text-left text-xs text-slate-800 dark:text-slate-100 hover:brightness-105 transition-all"
+                          >
+                            <span className="flex items-center gap-2 min-w-0">
+                              <Smile className="h-3.5 w-3.5 shrink-0 text-amber-500" aria-hidden="true" />
+                              <span className="min-w-0">
+                                <span className="block font-bold leading-tight">Kid Explorer Mode</span>
+                                <span className="block text-[10px] text-slate-600 dark:text-slate-300">
+                                  Colourful storybook cards, passport stamps &amp; games
+                                </span>
+                              </span>
+                            </span>
+                            <span
+                              aria-hidden="true"
+                              className={`relative inline-flex h-4 w-7 shrink-0 items-center rounded-full transition-colors ${
+                                kidMode ? 'bg-amber-500' : 'bg-slate-300 dark:bg-slate-700'
+                              }`}
+                            >
+                              <span
+                                className={`inline-block h-3 w-3 transform rounded-full bg-white shadow transition-transform ${
+                                  kidMode ? 'translate-x-3.5' : 'translate-x-0.5'
+                                }`}
+                              />
+                            </span>
+                          </button>
+                        )}
                       </div>
                     </div>
 
@@ -1207,7 +1305,9 @@ export function TopBar({
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
                 onKeyDown={handleSearchKeyDown}
-                placeholder="Search country, radio, sector, or AI…"
+                placeholder={
+                  kidMode ? 'Search any country or capital city…' : 'Search country, radio, sector, or AI…'
+                }
                 className="w-full rounded-xl border border-slate-900/10 dark:border-white/10 bg-white/85 dark:bg-slate-950/70 py-2.5 pl-9 pr-9 text-base text-slate-900 dark:text-slate-100 placeholder:text-slate-500 focus:border-cyan-500/60 focus:outline-none"
               />
               {query && (

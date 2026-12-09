@@ -1,9 +1,11 @@
 import {
   BarChart3,
+  Brain,
   CloudLightning,
   Compass,
   EyeOff,
   Factory,
+  Flag,
   GitCompareArrows,
   Info,
   Layers,
@@ -13,6 +15,7 @@ import {
   RefreshCw,
   Shuffle,
   SlidersHorizontal,
+  Smile,
   TrendingUp,
   Tv,
   Wrench,
@@ -74,6 +77,9 @@ interface MobileCommandDockProps {
   onToggleFocusMode: () => void;
   onOpenSources: () => void;
   onRefreshLive: () => void;
+  kidMode?: boolean;
+  onToggleKidMode?: () => void;
+  onOpenGames?: (game: 'sprint' | 'trivia') => void;
 }
 
 /**
@@ -115,6 +121,9 @@ export function MobileCommandDock({
   onToggleFocusMode,
   onOpenSources,
   onRefreshLive,
+  kidMode = false,
+  onToggleKidMode,
+  onOpenGames,
 }: MobileCommandDockProps) {
   const scopeLabel =
     regionFocus !== 'global' && subregion !== 'All'
@@ -410,8 +419,75 @@ export function MobileCommandDock({
         onClose={onCloseSheet}
       >
         <div className="space-y-3">
-          {/* Primary Analytical Studios */}
+          {/* Primary Analytical & Arcade Studios */}
           <div className="grid grid-cols-1 gap-2">
+            {onOpenGames && (
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  data-testid="mobile-tool-sprint"
+                  onClick={() => {
+                    onCloseSheet();
+                    onOpenGames('sprint');
+                  }}
+                  className="flex min-h-[56px] items-center gap-2.5 rounded-2xl border border-orange-500/35 bg-gradient-to-br from-orange-500/14 to-rose-500/12 px-3 py-2.5 text-left"
+                >
+                  <Flag className="h-5 w-5 shrink-0 text-orange-500" aria-hidden="true" />
+                  <div className="min-w-0">
+                    <div className="text-xs font-extrabold text-slate-950 dark:text-white leading-tight">
+                      Flag Sprint
+                    </div>
+                    <div className="truncate text-[10.5px] text-slate-600 dark:text-slate-300">
+                      Flags &amp; capitals
+                    </div>
+                  </div>
+                </button>
+                <button
+                  type="button"
+                  data-testid="mobile-tool-trivia"
+                  onClick={() => {
+                    onCloseSheet();
+                    onOpenGames('trivia');
+                  }}
+                  className="flex min-h-[56px] items-center gap-2.5 rounded-2xl border border-violet-500/35 bg-gradient-to-br from-violet-500/14 to-fuchsia-500/12 px-3 py-2.5 text-left"
+                >
+                  <Brain className="h-5 w-5 shrink-0 text-violet-500" aria-hidden="true" />
+                  <div className="min-w-0">
+                    <div className="text-xs font-extrabold text-slate-950 dark:text-white leading-tight">
+                      World Trivia
+                    </div>
+                    <div className="truncate text-[10.5px] text-slate-600 dark:text-slate-300">
+                      Wonders &amp; facts
+                    </div>
+                  </div>
+                </button>
+              </div>
+            )}
+
+            {onToggleKidMode && (
+              <button
+                type="button"
+                data-testid="mobile-tool-kid-mode"
+                onClick={() => {
+                  onCloseSheet();
+                  onToggleKidMode();
+                }}
+                className="flex min-h-[54px] items-center justify-between gap-3 rounded-2xl border border-emerald-500/35 bg-gradient-to-r from-amber-500/12 via-emerald-500/12 to-sky-500/12 px-4 py-3 text-left"
+              >
+                <div className="flex items-center gap-3 min-w-0">
+                  <Smile className="h-5 w-5 shrink-0 text-emerald-600 dark:text-emerald-300" aria-hidden="true" />
+                  <div className="min-w-0">
+                    <div className="text-sm font-bold text-slate-950 dark:text-white">
+                      {kidMode ? 'Exit Kid Explorer Mode' : 'Kid Explorer Mode'}
+                    </div>
+                    <div className="truncate text-xs text-slate-600 dark:text-slate-300">
+                      Colourful storybook cards, stamps &amp; fun facts
+                    </div>
+                  </div>
+                </div>
+              </button>
+            )}
+
             <button
               type="button"
               data-testid="mobile-tool-radio"

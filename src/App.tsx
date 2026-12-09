@@ -164,6 +164,22 @@ const YouTubeMiniPlayer = lazyWithRetry(() =>
     default: module.YouTubeMiniPlayer,
   }))
 );
+const AtlasGamesModal = lazyWithRetry(() =>
+  import('./components/AtlasGamesModal').then((module) => ({
+    default: module.AtlasGamesModal,
+  }))
+);
+const KidExplorerBar = lazyWithRetry(() =>
+  import('./components/KidExplorerBar').then((module) => ({
+    default: module.KidExplorerBar,
+  }))
+);
+const KidCountryCard = lazyWithRetry(() =>
+  import('./components/KidCountryCard').then((module) => ({
+    default: module.KidCountryCard,
+  }))
+);
+import type { AtlasGameTab } from './components/AtlasGamesModal';
 import type { YouTubePlayerDisplayMode } from './components/YouTubeMiniPlayer';
 import type { SubIndustryDefinition } from './data/industryIntelligence';
 import { getRegionLabel } from './data/continents';
@@ -172,6 +188,13 @@ import { buildMergedCountryLiveFeed } from './utils/officialSources';
 import { findNearbyDisruptions } from './utils/weatherDisruptions';
 import { popoverZoomVariants } from './utils/motionPresets';
 import { resolveCountrySelectionPresentation } from './utils/drawerMetricLayout';
+import {
+  loadKidModePreference,
+  loadKidPassportStamps,
+  saveKidModePreference,
+  saveKidPassportStamps,
+} from './utils/kidMode';
+import { playStampChime } from './utils/arcadeAudio';
 
 const THEME_STORAGE_KEY = 'terrapulse_visual_theme_v1';
 const REDUCED_TRANSPARENCY_KEY = 'terrapulse_reduced_transparency_v1';
@@ -475,6 +498,14 @@ export default function App() {
   >({});
   const [loadingIndustrySnapshots, setLoadingIndustrySnapshots] = useState(false);
   const [sourcesOpen, setSourcesOpen] = useState(initialDeepLink.panel === 'sources');
+  const [kidMode, setKidMode] = useState<boolean>(() => loadKidModePreference());
+  const [kidStamps, setKidStamps] = useState<string[]>(() => loadKidPassportStamps());
+  const [latestNewStampIso3, setLatestNewStampIso3] = useState<string | null>(null);
+  const preKidThemeRef = useRef<VisualTheme | null>(null);
+  const [gamesModal, setGamesModal] = useState<{ open: boolean; initialGame: AtlasGameTab }>({
+    open: false,
+    initialGame: 'sprint',
+  });
 
   // Draggable, minimizable, fullscreenable YouTube area news & local channels mini player
   const [youtubeOpen, setYoutubeOpen] = useState(initialDeepLink.panel === 'tv');
@@ -524,6 +555,64 @@ export default function App() {
       // Ignore storage write errors
     }
   }, [viewVisibility]);
+
+  useEffect(() => {
+    if (typeof document !== 'undefined') {
+      document.documentElement.setAttribute('data-kid-mode', kidMode ? 'true' : 'false');
+    }
+    saveKidModePreference(kidMode);
+  }, [kidMode]);
+
+  useEffect(() => {
+    saveKidPassportStamps(kidStamps);
+  }, [kidStamps]);
+
+  // Automatically collect a World Explorer Passport stamp whenever a country is visited in Kid Mode
+  useEffect(() => {
+    if (!kidMode || !drawerOpen || !selectedIso3) return;
+    setKidStamps((prev) => {
+      if (prev.includes(selectedIso3)) {
+        setLatestNewStampIso3(null);
+        return prev;
+      }
+      setLatestNewStampIso3(selectedIso3);
+      playStampChime(true);
+      return [selectedIso3, ...prev];
+    });
+  }, [kidMode, drawerOpen, selectedIso3]);
+
+  const handleToggleKidMode = useCallback(() => {
+    setKidMode((prev) => {
+      const next = !prev;
+      if (next) {
+        if (visualTheme !== 'light') {
+          preKidThemeRef.current = visualTheme;
+          setVisualTheme('light');
+        }
+        setOverlayState((o) => dismissTransientOverlays(o, isMobile));
+        setIndustriesOpen(false);
+        setCompareOpen(false);
+        setFlowPopup((f) => ({ ...f, open: false }));
+        setYoutubeOpen(false);
+      } else if (preKidThemeRef.current) {
+        setVisualTheme(preKidThemeRef.current);
+        preKidThemeRef.current = null;
+      }
+      return next;
+    });
+  }, [visualTheme, isMobile]);
+
+  const handleOpenGames = useCallback(
+    (game: AtlasGameTab) => {
+      setOverlayState((prev) => dismissTransientOverlays(prev, isMobile));
+      setIndustriesOpen(false);
+      setCompareOpen(false);
+      setSourcesOpen(false);
+      setFlowPopup((f) => ({ ...f, open: false }));
+      setGamesModal({ open: true, initialGame: game });
+    },
+    [isMobile]
+  );
 
   useEffect(() => {
     if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
@@ -2421,6 +2510,10 @@ export default function App() {
                 setOverlayState((prev) => dismissTransientOverlays(prev, isMobile));
                 setCompareOpen(true);
               }}
+              kidMode={kidMode}
+              gamesOpen={gamesModal.open}
+              onToggleKidMode={handleToggleKidMode}
+              onOpenGames={handleOpenGames}
               onRefreshLive={() => void handleRefreshLive()}
               onOpenSources={() => {
                 setOverlayState((prev) => dismissTransientOverlays(prev, isMobile));
@@ -2554,7 +2647,7 @@ export default function App() {
         </main>
 
         {/* Left Tuckable 3-Tab Map Studio (Desktop) / Layers Bottom Sheet (Mobile) & Right Spatial Navigation Stack */}
-        {!focusMode && (
+        {!focusMode && !kidMode && (
           <MapControlsHud
             key="atlas-controls-hud"
               regionFocus={regionFocus}
@@ -2624,7 +2717,7 @@ export default function App() {
         )}
 
         {/* Searchable 27-Map-Type Cartographic Gallery Popover / Mobile Sheet */}
-        {!focusMode && (
+        {!focusMode && !kidMode && (
           <MapTypeGallery
             isOpen={mapGalleryOpen}
             onClose={handleCloseMapGallery}
@@ -2639,7 +2732,7 @@ export default function App() {
         )}
 
         {/* Collapsible Liquid-Glass Map Legend (Desktop) / Legend Bottom Sheet (Mobile) */}
-        {!focusMode && legendVisible && !(isTablet && drawerOpen) && (
+        {!focusMode && !kidMode && legendVisible && !(isTablet && drawerOpen) && (
           <MapLegend
             key="atlas-map-legend"
             activeMetric={activeMetric}
@@ -2668,7 +2761,7 @@ export default function App() {
         )}
 
         {/* Live 24-48h Ocean Turmoil & Global Weather Hazards Watch */}
-        {!focusMode && weatherPanelOpen && !drawerOpen && !flowPopup.open && (
+        {!focusMode && !kidMode && weatherPanelOpen && !drawerOpen && !flowPopup.open && (
           <Suspense fallback={null}>
             <WeatherDisruptionsPanel
               open={!focusMode && weatherPanelOpen && !drawerOpen && !flowPopup.open}
@@ -2705,7 +2798,7 @@ export default function App() {
         )}
 
         {/* Interactive Trade Channel Commodity & Annual Value Inspector */}
-        {viewVisibility.tradeInspector && (
+        {!kidMode && viewVisibility.tradeInspector && (
           <TradeChannelInspector
             particleLayers={particleLayers}
             selectedCorridorId={selectedCorridorId}
@@ -2733,7 +2826,7 @@ export default function App() {
         )}
 
         {/* Thumb-Zone Mobile Command Dock & Stats/Tools Bottom Sheets (< 768px) */}
-        {isMobile && !focusMode && !drawerOpen && !flowPopup.open && (
+        {!kidMode && isMobile && !focusMode && !drawerOpen && !flowPopup.open && (
           <MobileCommandDock
             activeSheet={overlayState.mobileSheet}
             activeMetricShortLabel={activeMetricMeta.shortLabel}
@@ -2803,12 +2896,20 @@ export default function App() {
             onToggleFocusMode={() => setFocusMode((v) => !v)}
             onOpenSources={() => setSourcesOpen(true)}
             onRefreshLive={() => void handleRefreshLive()}
+            kidMode={kidMode}
+            onToggleKidMode={handleToggleKidMode}
+            onOpenGames={handleOpenGames}
           />
         )}
 
         {/* Persistent Live World Radio Tuner (Desktop bottom-left / Mobile mini-bar + sheet) */}
         <AnimatePresence>
-          {!focusMode && !industriesOpen && !compareOpen && !(isTablet && drawerOpen) && (
+          {!focusMode &&
+            !kidMode &&
+            !industriesOpen &&
+            !compareOpen &&
+            !gamesModal.open &&
+            !(isTablet && drawerOpen) && (
             <GlobalRadioTuner
               radio={radio}
               selectedCountry={selectedCountry}
@@ -2832,9 +2933,28 @@ export default function App() {
           )}
         </AnimatePresence>
 
+        {/* Colourful Kid Explorer Floating Bar (replaces dense bottom chrome when Kid Mode is ON) */}
+        {kidMode && !focusMode && !gamesModal.open && (!isMobile || !drawerOpen) && (
+          <Suspense fallback={null}>
+            <KidExplorerBar
+              stamps={kidStamps}
+              countriesByIso3={countriesByIso3}
+              drawerOpen={drawerOpen}
+              onSpinGlobe={handleExploreRandom}
+              onOpenSprint={() => handleOpenGames('sprint')}
+              onOpenTrivia={() => handleOpenGames('trivia')}
+              onSelectStampedCountry={handleSelectCountry}
+              onClearStamps={() => {
+                setKidStamps([]);
+                setLatestNewStampIso3(null);
+              }}
+            />
+          </Suspense>
+        )}
+
         {/* Tuckable Bottom Floating Regional Summary & Discovery Dock (Desktop >= 768px) */}
         <AnimatePresence>
-          {!focusMode && viewVisibility.bottomDock && (
+          {!focusMode && !kidMode && viewVisibility.bottomDock && (
             <ContinentalSummaryBar
               key="atlas-summary-dock"
               summary={regionalSummary}
@@ -2886,7 +3006,7 @@ export default function App() {
 
         {/* Toggleable Bottom Country Live Feed Ticker */}
         <AnimatePresence>
-          {!focusMode && viewVisibility.countryLiveFeed && (
+          {!focusMode && !kidMode && viewVisibility.countryLiveFeed && (
             <Suspense fallback={null}>
               <CountryLiveFeedBar
                 key="atlas-live-feed"
@@ -2914,8 +3034,33 @@ export default function App() {
           )}
         </AnimatePresence>
 
+      {/* Colourful Storybook Country Card in Kid Mode */}
+      <AnimatePresence>
+        {kidMode && drawerOpen && selectedCountry && (
+          <Suspense fallback={null}>
+            <KidCountryCard
+              key={selectedCountry.cca3}
+              country={selectedCountry}
+              overview={selectedIso3 ? overviewByIso3[selectedIso3] : undefined}
+              dossier={selectedIso3 ? dossiersByIso3[selectedIso3] ?? null : null}
+              countriesByIso3={countriesByIso3}
+              isNewStamp={latestNewStampIso3 === selectedCountry.cca3}
+              totalStamps={kidStamps.length}
+              onSelectNeighbor={handleSelectCountryInDrawer}
+              onSpinAnother={handleExploreRandom}
+              onOpenSprint={() => handleOpenGames('sprint')}
+              onOpenTrivia={() => handleOpenGames('trivia')}
+              onClose={() => {
+                setDrawerOpen(false);
+                setSelectedIso3(null);
+              }}
+            />
+          </Suspense>
+        )}
+      </AnimatePresence>
+
       {/* Responsive Slide-Over Country Deep-Dive Drawer (charts load with the drawer) */}
-      {drawerOpen && (
+      {!kidMode && drawerOpen && (
       <Suspense
         fallback={
           <div
@@ -2982,6 +3127,7 @@ export default function App() {
         hasTopModalOpen={
           industriesOpen ||
           compareOpen ||
+          gamesModal.open ||
           sourcesOpen ||
           flowPopup.open ||
           researchWindow.open ||
@@ -3172,6 +3318,23 @@ export default function App() {
       />
       </Suspense>
       )}
+
+        {/* Flag & Capital Sprint + World Trivia Arcade Modal */}
+        {gamesModal.open && (
+          <Suspense fallback={null}>
+            <AtlasGamesModal
+              isOpen={gamesModal.open}
+              initialGame={gamesModal.initialGame}
+              kidMode={kidMode}
+              defaultRegion={regionFocus}
+              countries={countries}
+              countriesByIso3={countriesByIso3}
+              overviewByIso3={overviewByIso3}
+              onExploreCountry={handleSelectCountry}
+              onClose={() => setGamesModal((prev) => ({ ...prev, open: false }))}
+            />
+          </Suspense>
+        )}
 
         {/* Data Sources & Methodology Modal */}
         {sourcesOpen && (
