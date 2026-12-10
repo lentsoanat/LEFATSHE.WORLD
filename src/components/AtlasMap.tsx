@@ -187,6 +187,7 @@ interface AtlasMapProps {
   onSelectDisruption?: (event: WeatherDisruptionEvent) => void;
   onSelectCountry: (country: CountryMetadata) => void;
   solarIntroActive?: boolean;
+  skipInitialAssembly?: boolean;
   onSolarIntroHandoff?: () => void;
   onSolarIntroComplete?: () => void;
   onSolarIntroSkip?: () => void;
@@ -292,6 +293,7 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
     onSelectDisruption,
     onSelectCountry,
     solarIntroActive = false,
+    skipInitialAssembly = false,
     onSolarIntroHandoff,
     onSolarIntroComplete,
     onSolarIntroSkip,
@@ -528,8 +530,8 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
     if (prefersReduced) return;
 
     const isSoftwareGl = detectWebGLCapability().isSoftwareGl;
-    const minStepMs = isSoftwareGl ? 600 : 0;
-    const maxDtMs = isSoftwareGl ? 650 : 80;
+    const minStepMs = isSoftwareGl ? 1400 : 0;
+    const maxDtMs = isSoftwareGl ? 700 : 80;
     let rafId = 0;
     let timerId = 0;
     let lastTime = performance.now();
@@ -867,12 +869,13 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
       const originCoords: [number, number] = [-startLambda, -startPhi];
       const destCoords: [number, number] = [-targetLambda, -targetPhi];
 
-      if (prefersReduced || alreadyAtTarget) {
+      if (prefersReduced || alreadyAtTarget || detectWebGLCapability().isSoftwareGl) {
         rotation3dRef.current = [targetLambda, targetPhi, 0];
         zoom3dRef.current = targetZoom;
         setRotation3d([targetLambda, targetPhi, 0]);
         setZoom3d(targetZoom);
         lastFocalCoordsRef.current = destCoords;
+        onCameraSettledRef.current?.();
         return;
       }
 
@@ -2310,9 +2313,15 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
     const prefersReduced =
       typeof window !== 'undefined' &&
       window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
-    if (prefersReduced || initialAutostartSkipRef.current || Boolean(selectedIso3)) return;
+    if (
+      prefersReduced ||
+      skipInitialAssembly ||
+      initialAutostartSkipRef.current ||
+      Boolean(selectedIso3)
+    )
+      return;
     setAssemblyActive(true);
-  }, [solarIntroActive, simplifiedMorphFeatures.length, selectedIso3]);
+  }, [solarIntroActive, skipInitialAssembly, simplifiedMorphFeatures.length, selectedIso3]);
 
   const handleSolarBeginHandoff = useCallback(() => {
     assemblyPlayedRef.current = true;
@@ -3884,7 +3893,7 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
 
       {/* Loading overlay while 50m TopoJSON loads */}
       {!features && !solarIntroActive && (
-        <div className="absolute inset-0 z-20 flex items-center justify-center bg-slate-100/75 dark:bg-[#090D16]/75 backdrop-blur-sm">
+        <div className="absolute inset-0 z-20 flex items-center justify-center bg-slate-100/92 dark:bg-[#090D16]/90">
           <div className="liquid-glass rounded-xl px-6 py-4 text-center">
             <div className="mx-auto mb-2.5 h-5 w-5 animate-spin rounded-full border-2 border-cyan-600 dark:border-cyan-400 border-t-transparent" />
             <p className="text-sm font-medium text-slate-800 dark:text-slate-200">

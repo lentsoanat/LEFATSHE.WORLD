@@ -1063,6 +1063,30 @@ export function LandingAtlasBackdrop({ theme }: { theme: VisualTheme }) {
     let swTimerId: ReturnType<typeof setTimeout> | null = null;
     let isPageHidden = document.hidden;
 
+    const afterDraw = (cb: () => void) => {
+      const gl = renderer?.getContext() as WebGL2RenderingContext | undefined;
+      if (!gl || typeof gl.fenceSync !== 'function') {
+        swTimerId = setTimeout(cb, 80);
+        return;
+      }
+      const sync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+      gl.flush();
+      const poll = () => {
+        if (disposed || isPageHidden) {
+          if (sync) gl.deleteSync(sync);
+          return;
+        }
+        const status = sync && gl.getSyncParameter(sync, gl.SYNC_STATUS);
+        if (status === gl.UNSIGNALED) {
+          swTimerId = setTimeout(poll, 5);
+        } else {
+          if (sync) gl.deleteSync(sync);
+          swTimerId = setTimeout(cb, 80);
+        }
+      };
+      swTimerId = setTimeout(poll, 5);
+    };
+
     const scheduleNextFrame = () => {
       if (disposed || isPageHidden) return;
       if (rafId) {
@@ -1074,12 +1098,12 @@ export function LandingAtlasBackdrop({ theme }: { theme: VisualTheme }) {
         swTimerId = null;
       }
       if (isSoftwareGl) {
-        swTimerId = setTimeout(() => {
+        afterDraw(() => {
           swTimerId = null;
           if (!disposed && !isPageHidden) {
-            rafId = requestAnimationFrame(tick);
+            tick();
           }
-        }, 72);
+        });
       } else {
         rafId = requestAnimationFrame(tick);
       }

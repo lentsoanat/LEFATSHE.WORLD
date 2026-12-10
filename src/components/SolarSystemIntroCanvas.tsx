@@ -570,8 +570,8 @@ function createAnamorphicFlareTexture(isLight: boolean): THREE.CanvasTexture {
  * Generates high-detail swirling trade-wind clouds & cyclone wisps around primordial blue Earth.
  */
 function createPrimordialMistTexture(isLight: boolean, maxAnisotropy: number): THREE.CanvasTexture {
-  const w = 1024;
-  const h = 512;
+  const w = 512;
+  const h = 256;
   const canvas = document.createElement('canvas');
   canvas.width = w;
   canvas.height = h;
@@ -581,11 +581,11 @@ function createPrimordialMistTexture(isLight: boolean, maxAnisotropy: number): T
     ctx.clearRect(0, 0, w, h);
     const rgb = isLight ? '255, 255, 255' : '224, 242, 254';
     // Equatorial trade-wind bands & atmospheric cyclone swirls
-    for (let i = 0; i < 230; i++) {
+    for (let i = 0; i < 140; i++) {
       const cx = rand() * w;
-      const cy = 32 + rand() * (h - 64);
-      const rx = 30 + rand() * 104;
-      const ry = 5 + rand() * 18;
+      const cy = 18 + rand() * (h - 36);
+      const rx = 18 + rand() * 54;
+      const ry = 3 + rand() * 9.5;
       const alpha = (isLight ? 0.14 : 0.11) + rand() * 0.15;
       const tilt = (rand() - 0.5) * 0.34;
       const draw = (ox: number) => {
@@ -1980,12 +1980,17 @@ export function SolarSystemIntroCanvas({
       renderer.render(scene, camera);
     }
 
+    let smoothDtMs = 16.67;
+
     function tick() {
       if (disposed) return;
       const now = performance.now();
-      const maxDtMs = isSoftwareGl ? 220 : 80;
-      const dtMs = Math.min(maxDtMs, Math.max(8, now - lastNow));
+      const maxDtMs = isSoftwareGl ? 220 : 50;
+      const rawDtMs = Math.min(maxDtMs, Math.max(4, now - lastNow));
       lastNow = now;
+      // Exponentially smooth frame delta on GPUs so isolated GC or timer blips never cause camera jumps
+      smoothDtMs = isSoftwareGl ? rawDtMs : smoothDtMs + (rawDtMs - smoothDtMs) * 0.28;
+      const dtMs = isSoftwareGl ? rawDtMs : Math.min(40, Math.max(4, smoothDtMs));
 
       const candidateProgress = Math.min(1, (elapsedMs + dtMs) / SOLAR_INTRO_DURATION_MS);
 
@@ -2015,6 +2020,10 @@ export function SolarSystemIntroCanvas({
       }
     }
 
+    // Pre-compile shaders once on hardware GPUs so mid-flight approach & fades never hitch
+    if (!isSoftwareGl) {
+      renderer.compile(scene, camera);
+    }
     renderFrame(0, 0.016, 0);
     if (isSoftwareGl) afterDraw(tick);
     else frameId = window.requestAnimationFrame(tick);

@@ -273,7 +273,6 @@ export function GlobeAssemblyCanvas({
       prepared;
 
     const isSoftwareGl = detectWebGLCapability().isSoftwareGl;
-    const minRotSyncMs = isSoftwareGl ? 260 : 0;
     const prefersReducedMotion =
       typeof window.matchMedia === 'function' &&
       window.matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -367,12 +366,17 @@ export function GlobeAssemblyCanvas({
       callbacksRef.current.onThreeReveal?.(effectiveThreeReveal);
       callbacksRef.current.onEvolutionFrame?.(effectiveThreeReveal, stage.svgHandoffAlpha);
 
-      // Keep ThreeEarthCanvas & SVG underneath in pixel-exact rotational lockstep once visible!
+      // Keep ThreeEarthCanvas & SVG underneath in lockstep without thrashing React SVG 60Hz while hidden
+      const rotSyncIntervalMs = isSoftwareGl
+        ? 260
+        : stage.svgHandoffAlpha > 0.005
+          ? 28
+          : 95;
       if (
         projectionMode === '3d' &&
         spinRate > 0 &&
-        (effectiveThreeReveal > 0.004 || stage.svgHandoffAlpha > 0.004 || progress >= 0.40) &&
-        (minRotSyncMs === 0 || nowTs - lastRotSyncTs >= minRotSyncMs)
+        (effectiveThreeReveal > 0.004 || stage.svgHandoffAlpha > 0.004 || progress >= 0.44) &&
+        nowTs - lastRotSyncTs >= rotSyncIntervalMs
       ) {
         lastRotSyncTs = nowTs;
         callbacksRef.current.onRotationFrame?.(latestLiveRotation);
@@ -721,11 +725,17 @@ export function GlobeAssemblyCanvas({
       ctx.restore(); // End sphere clip
 
       // 3. Draw DESCENDING countries plugging smoothly into their live rotating coastal sockets (unclipped)
+      const cullPad = Math.max(240, curRadius * 0.85);
       for (let i = 0; i < flyingQueue.length; i++) {
         const { piece, centroidScreen, frame } = flyingQueue[i];
         const [px, py] = centroidScreen;
         const fx = px + frame.offsetX;
         const fy = py + frame.offsetY;
+
+        // Cull far off-viewport pieces so Canvas2D never wastes gradients or path draws outside camera frustum
+        if (fx < -cullPad || fx > width + cullPad || fy < -cullPad || fy > height + cullPad) {
+          continue;
+        }
 
         // Luminous orbital tether guiding the landmass straight into its moving socket on Earth
         const dist = Math.hypot(frame.offsetX, frame.offsetY);
@@ -807,11 +817,15 @@ export function GlobeAssemblyCanvas({
       }
     };
 
+    let smoothDtMs = 16.67;
+
     const tick = (now: number) => {
       if (cancelled) return;
-      const maxDt = isSoftwareGl ? 180 : 120;
-      const dtMs = Math.min(maxDt, Math.max(4, now - lastTs));
+      const maxDt = isSoftwareGl ? 180 : 48;
+      const rawDtMs = Math.min(maxDt, Math.max(4, now - lastTs));
       lastTs = now;
+      smoothDtMs = isSoftwareGl ? rawDtMs : smoothDtMs + (rawDtMs - smoothDtMs) * 0.30;
+      const dtMs = isSoftwareGl ? rawDtMs : Math.min(38, Math.max(4, smoothDtMs));
       elapsedMsRef.current += dtMs;
 
       const progress = Math.max(0, Math.min(1, elapsedMsRef.current / PLANET_ASSEMBLY_DURATION_MS));

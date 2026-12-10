@@ -14,6 +14,7 @@ import {
   Leaf,
   MapPin,
   MessageCircleHeart,
+  Moon,
   RotateCcw,
   Ruler,
   Shirt,
@@ -40,6 +41,10 @@ import {
   buildKidCountryProfile,
   type KidPackingItem,
 } from '../utils/kidMode';
+import {
+  computeLocalSolarClock,
+  evaluateClimateZoneByLatitude,
+} from '../utils/kidPlanetLab';
 import { openInAppLink } from '../utils/inAppWindowBus';
 import { drawerSlideVariants } from '../utils/motionPresets';
 import { selectPreferredFemaleVoice } from '../utils/speechVoice';
@@ -56,6 +61,7 @@ interface KidCountryCardProps {
   totalStamps: number;
   hasQuizStar?: boolean;
   onEarnQuizStar?: (iso3: string) => void;
+  onOpenPlanetLab?: () => void;
   onSelectNeighbor: (country: CountryMetadata) => void;
   onSpinAnother: () => void;
   onOpenSprint: () => void;
@@ -95,6 +101,7 @@ export function KidCountryCard({
   totalStamps,
   hasQuizStar = false,
   onEarnQuizStar,
+  onOpenPlanetLab,
   onSelectNeighbor,
   onSpinAnother,
   onOpenSprint,
@@ -114,6 +121,20 @@ export function KidCountryCard({
     () => buildKidCountryProfile(country, overview, weatherTemp, weatherCode),
     [country, overview, weatherTemp, weatherCode]
   );
+
+  const planetPlace = useMemo(() => {
+    const lat = country.latlng?.[0] ?? 0;
+    const lon = country.latlng?.[1] ?? 0;
+    const climate = evaluateClimateZoneByLatitude(lat);
+    const localClock = computeLocalSolarClock(lon);
+    const geographyType =
+      !country.landlocked && country.borders.length === 0
+        ? 'Ocean Island'
+        : country.landlocked
+          ? 'Inland Nation'
+          : 'Ocean Coast';
+    return { climate, localClock, geographyType };
+  }, [country.latlng, country.landlocked, country.borders.length]);
 
   const miniQuiz = useMemo(
     () => buildKidCountryMiniQuiz(country, countriesByIso3),
@@ -361,12 +382,51 @@ export function KidCountryCard({
           <>
             {/* Super Fun Fact Editorial Spotlight */}
             <section className="rounded-2xl border border-amber-200/90 dark:border-amber-400/25 bg-amber-50/75 dark:bg-amber-500/10 p-4">
-              <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-amber-800 dark:text-amber-300">
+              <div className="flex items-center gap-2 text-xs font-bold text-amber-800 dark:text-amber-300">
                 <BookOpen className="h-4 w-4 shrink-0" aria-hidden="true" />
                 <span>Did You Know?</span>
               </div>
               <p className="mt-2 text-[14.5px] font-medium leading-relaxed text-slate-900 dark:text-amber-50">
                 {profile.funFact}
+              </p>
+            </section>
+
+            {/* Where on Planet Earth? (Hemisphere, Climate Zone, Live Day/Night Local Clock, Equator Distance) */}
+            <section
+              data-testid="kid-planet-context"
+              className="rounded-2xl border border-slate-200/90 dark:border-white/10 bg-white dark:bg-white/[0.04] p-4"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5 text-xs font-bold text-sky-700 dark:text-sky-300">
+                  <Globe2 className="h-4 w-4 shrink-0" aria-hidden="true" />
+                  <span>Where on Planet Earth?</span>
+                </div>
+                <span className="inline-flex items-center gap-1 font-mono text-xs font-bold text-slate-700 dark:text-slate-200 tabular-nums">
+                  {planetPlace.localClock.isDaytime ? (
+                    <Sun className="h-3.5 w-3.5 text-amber-500" aria-hidden="true" />
+                  ) : (
+                    <Moon className="h-3.5 w-3.5 text-indigo-400" aria-hidden="true" />
+                  )}
+                  {planetPlace.localClock.formattedTime} · {planetPlace.localClock.phaseLabel}
+                </span>
+              </div>
+
+              <div className="mt-3 grid grid-cols-2 gap-3 border-t border-slate-100 dark:border-white/10 pt-3 text-xs">
+                <div>
+                  <div className="font-medium text-slate-500 dark:text-slate-400">Hemisphere</div>
+                  <div className="mt-0.5 font-bold text-slate-900 dark:text-white">
+                    {planetPlace.climate.hemisphere}
+                  </div>
+                </div>
+                <div>
+                  <div className="font-medium text-slate-500 dark:text-slate-400">Climate Zone</div>
+                  <div className="mt-0.5 font-bold text-slate-900 dark:text-white">
+                    {planetPlace.climate.shortLabel} · {planetPlace.geographyType}
+                  </div>
+                </div>
+              </div>
+              <p className="mt-2.5 text-xs font-medium text-slate-600 dark:text-slate-300">
+                {planetPlace.climate.equatorRelationText}
               </p>
             </section>
 
@@ -404,7 +464,7 @@ export function KidCountryCard({
               className="rounded-2xl border border-sky-200/90 dark:border-sky-400/25 bg-sky-50/60 dark:bg-sky-500/10 p-4"
             >
               <div className="flex items-center justify-between gap-2">
-                <div className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-sky-800 dark:text-sky-300">
+                <div className="flex items-center gap-1.5 text-xs font-bold text-sky-800 dark:text-sky-300">
                   <Star className="h-4 w-4 text-amber-500 shrink-0" aria-hidden="true" />
                   <span>Quick Explorer Check</span>
                 </div>
@@ -539,7 +599,7 @@ export function KidCountryCard({
             {/* Interactive Explorer Backpack (Live Weather Packing Checklist) */}
             <section className="rounded-2xl border border-slate-200/90 dark:border-white/10 bg-white dark:bg-white/[0.04] p-4">
               <div className="flex items-center justify-between gap-2">
-                <span className="text-xs font-bold uppercase tracking-wider text-sky-700 dark:text-sky-300">
+                <span className="text-xs font-bold text-sky-700 dark:text-sky-300">
                   Pack Your Explorer Backpack
                 </span>
                 <span className="font-mono text-xs font-bold text-emerald-700 dark:text-emerald-300">
@@ -586,7 +646,7 @@ export function KidCountryCard({
 
             {/* Culture & Traditions Note */}
             <section className="rounded-2xl border border-slate-200/90 dark:border-white/10 bg-white dark:bg-white/[0.04] p-4">
-              <div className="text-xs font-bold uppercase tracking-wider text-amber-700 dark:text-amber-300">
+              <div className="text-xs font-bold text-amber-700 dark:text-amber-300">
                 Culture &amp; Daily Life
               </div>
               <p className="mt-1.5 text-sm font-medium leading-relaxed text-slate-700 dark:text-slate-200">
@@ -600,7 +660,7 @@ export function KidCountryCard({
           <>
             {/* Neighboring Countries: Hop Across the Border */}
             <section className="rounded-2xl border border-slate-200/90 dark:border-white/10 bg-white dark:bg-white/[0.04] p-4">
-              <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-sky-700 dark:text-sky-300">
+              <div className="flex items-center gap-2 text-xs font-bold text-sky-700 dark:text-sky-300">
                 <Compass className="h-4 w-4 shrink-0" aria-hidden="true" />
                 <span>Hop Across the Border</span>
               </div>
@@ -632,10 +692,34 @@ export function KidCountryCard({
               )}
             </section>
 
+            {/* Planet Lab Direct Launcher */}
+            {onOpenPlanetLab && (
+              <section className="rounded-2xl border border-sky-200/90 dark:border-sky-400/25 bg-sky-50/65 dark:bg-sky-500/10 p-4">
+                <div className="flex items-center justify-between gap-3">
+                  <div>
+                    <div className="text-xs font-bold text-sky-800 dark:text-sky-300">
+                      Planet Lab: How Earth Works
+                    </div>
+                    <p className="mt-0.5 text-xs font-medium text-slate-700 dark:text-slate-300">
+                      Explore inside Earth’s core, day &amp; night spin, climate zones, and the 5 oceans!
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={onOpenPlanetLab}
+                    className="flex h-10 shrink-0 items-center gap-1.5 rounded-xl bg-sky-600 px-3.5 text-xs font-bold text-white shadow-sm hover:bg-sky-700 transition-colors whitespace-nowrap"
+                  >
+                    <Globe2 className="h-4 w-4" aria-hidden="true" />
+                    <span>Open Lab</span>
+                  </button>
+                </div>
+              </section>
+            )}
+
             {/* Kid-Safe Culture, Heritage & Encyclopedia Portals (Opens INSIDE the App!) */}
             {profile.kidSafeLinks.length > 0 && (
               <section className="rounded-2xl border border-slate-200/90 dark:border-white/10 bg-white dark:bg-white/[0.04] p-4">
-                <div className="text-xs font-bold uppercase tracking-wider text-emerald-700 dark:text-emerald-300">
+                <div className="text-xs font-bold text-emerald-700 dark:text-emerald-300">
                   Safe Discovery Reading (Opens Inside App)
                 </div>
                 <div className="mt-3 grid grid-cols-1 gap-2">

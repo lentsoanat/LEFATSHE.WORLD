@@ -803,11 +803,11 @@ export function TopBar({
               onClick={onToggleKidMode}
               data-testid="toggle-kid-mode-btn"
               aria-pressed={kidMode}
-              title={kidMode ? 'Exit Kid Explorer Mode' : 'Switch to colourful Kid Explorer Mode'}
+              title={kidMode ? 'Switch back to Standard Atlas' : 'Switch to colourful Kid Explorer Mode'}
               aria-label={kidMode ? 'Exit Kid Mode' : 'Enable Kid Mode'}
               className={`glass-interactive flex h-9 sm:h-8 items-center gap-1.5 rounded-xl border px-2.5 text-xs font-bold whitespace-nowrap shrink-0 transition-all ${
                 kidMode
-                  ? 'border-amber-400 bg-gradient-to-r from-amber-400 via-orange-500 to-pink-500 text-white shadow-md shadow-orange-500/25'
+                  ? 'border-amber-500/80 bg-gradient-to-r from-amber-500 to-orange-500 text-white shadow-sm shadow-amber-500/25'
                   : 'border-emerald-500/30 bg-emerald-500/[0.1] text-emerald-950 dark:text-emerald-100 hover:bg-emerald-500/[0.18]'
               }`}
             >
@@ -817,7 +817,7 @@ export function TopBar({
                 }`}
                 aria-hidden="true"
               />
-              <span className="hidden sm:inline">{kidMode ? 'Kid Mode: ON' : 'Kid Mode'}</span>
+              <span className="hidden sm:inline">{kidMode ? 'Kid Mode' : 'Kid Mode'}</span>
             </button>
           )}
 

@@ -31,6 +31,7 @@ interface KidExplorerBarProps {
   countriesByIso3: Record<string, CountryMetadata>;
   drawerOpen?: boolean;
   onSpinGlobe: () => void;
+  onOpenPlanetLab?: () => void;
   onExploreContinent?: (region: string) => void;
   onOpenSprint: () => void;
   onOpenTrivia: () => void;
@@ -41,7 +42,8 @@ interface KidExplorerBarProps {
 /**
  * Clean, joyful floating Explorer Bar for Kid Mode.
  * Replaces adult telemetry chrome with an interactive Explorer Passport & Quests Book,
- * Continent Discovery Tracker, Surprise Me! globe spin, Flag Sprint, and World Trivia.
+ * Planet Lab ("How Earth Works"), Continent Discovery Tracker, Surprise Me! globe spin,
+ * Flag Sprint, and World Trivia.
  */
 export function KidExplorerBar({
   stamps,
@@ -49,6 +51,7 @@ export function KidExplorerBar({
   countriesByIso3,
   drawerOpen = false,
   onSpinGlobe,
+  onOpenPlanetLab,
   onExploreContinent,
   onOpenSprint,
   onOpenTrivia,
@@ -57,6 +60,7 @@ export function KidExplorerBar({
 }: KidExplorerBarProps) {
   const [bookOpen, setBookOpen] = useState(false);
   const [bookTab, setBookTab] = useState<FieldBookTab>('quests');
+  const [hintDismissed, setHintDismissed] = useState(false);
 
   const rank = getKidExplorerRank(stamps.length);
   const progressPct = Math.min(100, Math.round((stamps.length / rank.nextMilestone) * 100));
@@ -182,12 +186,12 @@ export function KidExplorerBar({
                   <>
                     {/* 5-Continent Discovery Tracker (Click any continent to fly to an unvisited nation!) */}
                     <div>
-                      <div className="flex items-center justify-between text-xs font-bold uppercase tracking-wider text-slate-600 dark:text-slate-300">
+                      <div className="flex items-center justify-between text-xs font-bold text-slate-700 dark:text-slate-200">
                         <span className="flex items-center gap-1.5">
                           <Globe2 className="h-3.5 w-3.5 text-sky-500" aria-hidden="true" />
                           <span>Continents Explored</span>
                         </span>
-                        <span className="text-[11px] font-medium normal-case text-slate-500 dark:text-slate-400">
+                        <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
                           Tap a continent to fly there
                         </span>
                       </div>
@@ -222,7 +226,7 @@ export function KidExplorerBar({
 
                     {/* Interactive Explorer Quests */}
                     <div>
-                      <div className="flex items-center justify-between text-xs font-bold uppercase tracking-wider text-slate-600 dark:text-slate-300">
+                      <div className="flex items-center justify-between text-xs font-bold text-slate-700 dark:text-slate-200">
                         <span className="flex items-center gap-1.5">
                           <Target className="h-3.5 w-3.5 text-amber-500" aria-hidden="true" />
                           <span>Explorer Quests</span>
@@ -344,13 +348,34 @@ export function KidExplorerBar({
           )}
         </AnimatePresence>
 
+        {/* Gentle first-visit explorer welcome tip (auto-hides once a child taps a country or opens a book) */}
+        {!bookOpen && !drawerOpen && !hintDismissed && stamps.length === 0 && (
+          <div
+            data-testid="kid-welcome-hint"
+            className="pointer-events-auto flex items-center gap-3 rounded-xl border border-sky-200/90 dark:border-sky-400/25 bg-[#FFFDF8]/96 dark:bg-[#0D1628]/96 px-4 py-2 text-xs font-semibold text-slate-800 dark:text-slate-100 shadow-lg"
+          >
+            <Globe2 className="h-4 w-4 shrink-0 text-sky-600 dark:text-sky-400" aria-hidden="true" />
+            <span>
+              Spin Earth, tap any country to earn a flag stamp, or open <strong className="text-sky-700 dark:text-sky-300">Planet Lab</strong> to see how our world works!
+            </span>
+            <button
+              type="button"
+              onClick={() => setHintDismissed(true)}
+              aria-label="Dismiss explorer tip"
+              className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-slate-500 hover:bg-slate-100 dark:hover:bg-white/10"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        )}
+
         {/* Main Clean Explorer Command Bar */}
-        <div className="pointer-events-auto relative w-full overflow-hidden rounded-2xl border border-slate-200/90 dark:border-white/15 bg-white/95 dark:bg-[#0D1628]/95 shadow-2xl">
+        <div className="pointer-events-auto relative w-full overflow-hidden rounded-2xl border border-slate-200/90 dark:border-white/15 bg-white/96 dark:bg-[#0D1628]/96 shadow-2xl">
           <div
             className="h-1 w-full bg-gradient-to-r from-amber-400 via-sky-500 to-emerald-500"
             aria-hidden="true"
           />
-          <div className="flex flex-wrap items-center justify-between gap-2.5 px-3 py-2.5 sm:flex-nowrap sm:gap-3 sm:px-4">
+          <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2.5 sm:flex-nowrap sm:gap-2.5 sm:px-4">
             {/* Passport Rank & Progress Button */}
             <button
               type="button"
@@ -381,23 +406,38 @@ export function KidExplorerBar({
             </button>
 
             {/* Primary + Secondary Explorer Actions */}
-            <div className="flex items-center gap-2 shrink-0 w-full sm:w-auto justify-between sm:justify-end">
+            <div className="flex items-center gap-1.5 sm:gap-2 shrink-0 w-full sm:w-auto justify-between sm:justify-end">
               <button
                 type="button"
                 data-testid="kid-spin-globe-btn"
                 onClick={onSpinGlobe}
-                className="flex h-11 flex-1 sm:flex-initial items-center justify-center gap-1.5 rounded-xl bg-emerald-600 px-4 text-xs sm:text-sm font-bold text-white shadow-sm hover:bg-emerald-700 active:scale-[0.98] transition-all whitespace-nowrap"
+                className="flex h-11 flex-1 sm:flex-initial items-center justify-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 sm:px-4 text-xs sm:text-sm font-bold text-white shadow-sm hover:bg-emerald-700 active:scale-[0.98] transition-all whitespace-nowrap"
               >
                 <Shuffle className="h-4 w-4 shrink-0" aria-hidden="true" />
                 <span>Surprise Me!</span>
               </button>
+
+              {onOpenPlanetLab && (
+                <button
+                  type="button"
+                  data-testid="kid-planet-lab-btn"
+                  onClick={() => {
+                    setBookOpen(false);
+                    onOpenPlanetLab();
+                  }}
+                  className="flex h-11 flex-1 sm:flex-initial items-center justify-center gap-1.5 rounded-xl border border-sky-300/90 dark:border-sky-400/35 bg-sky-50/90 dark:bg-sky-500/15 px-3 text-xs sm:text-sm font-bold text-sky-900 dark:text-sky-100 hover:border-sky-500 hover:bg-sky-100/90 dark:hover:bg-sky-500/25 active:scale-[0.98] transition-all whitespace-nowrap"
+                >
+                  <Globe2 className="h-4 w-4 text-sky-600 dark:text-sky-300 shrink-0" aria-hidden="true" />
+                  <span>Planet Lab</span>
+                </button>
+              )}
 
               <button
                 type="button"
                 data-testid="kid-quests-btn"
                 aria-expanded={bookOpen && bookTab === 'quests'}
                 onClick={() => openBookTo('quests')}
-                className={`flex h-11 flex-1 sm:flex-initial items-center justify-center gap-1.5 rounded-xl border px-3.5 text-xs sm:text-sm font-bold transition-all active:scale-[0.98] whitespace-nowrap ${
+                className={`flex h-11 flex-1 sm:flex-initial items-center justify-center gap-1.5 rounded-xl border px-3 text-xs sm:text-sm font-bold transition-all active:scale-[0.98] whitespace-nowrap ${
                   bookOpen && bookTab === 'quests'
                     ? 'border-sky-500 bg-sky-50 dark:bg-sky-500/20 text-sky-900 dark:text-white'
                     : 'border-slate-200 dark:border-white/15 bg-slate-50 dark:bg-white/[0.06] text-slate-800 dark:text-slate-100 hover:border-sky-400'
@@ -414,20 +454,20 @@ export function KidExplorerBar({
                 type="button"
                 data-testid="kid-play-sprint-btn"
                 onClick={onOpenSprint}
-                className="flex h-11 flex-1 sm:flex-initial items-center justify-center gap-1.5 rounded-xl border border-slate-200 dark:border-white/15 bg-slate-50 dark:bg-white/[0.06] px-3.5 text-xs sm:text-sm font-bold text-slate-800 dark:text-slate-100 hover:border-orange-400 active:scale-[0.98] transition-all whitespace-nowrap"
+                className="flex h-11 flex-1 sm:flex-initial items-center justify-center gap-1.5 rounded-xl border border-slate-200 dark:border-white/15 bg-slate-50 dark:bg-white/[0.06] px-3 text-xs sm:text-sm font-bold text-slate-800 dark:text-slate-100 hover:border-orange-400 active:scale-[0.98] transition-all whitespace-nowrap"
               >
                 <Flag className="h-4 w-4 text-orange-500 shrink-0" aria-hidden="true" />
-                <span className="hidden xs:inline sm:inline">Flag Sprint</span>
+                <span className="hidden sm:inline">Flags</span>
               </button>
 
               <button
                 type="button"
                 data-testid="kid-play-trivia-btn"
                 onClick={onOpenTrivia}
-                className="flex h-11 flex-1 sm:flex-initial items-center justify-center gap-1.5 rounded-xl border border-slate-200 dark:border-white/15 bg-slate-50 dark:bg-white/[0.06] px-3.5 text-xs sm:text-sm font-bold text-slate-800 dark:text-slate-100 hover:border-violet-400 active:scale-[0.98] transition-all whitespace-nowrap"
+                className="flex h-11 flex-1 sm:flex-initial items-center justify-center gap-1.5 rounded-xl border border-slate-200 dark:border-white/15 bg-slate-50 dark:bg-white/[0.06] px-3 text-xs sm:text-sm font-bold text-slate-800 dark:text-slate-100 hover:border-violet-400 active:scale-[0.98] transition-all whitespace-nowrap"
               >
                 <Brain className="h-4 w-4 text-violet-500 shrink-0" aria-hidden="true" />
-                <span>Trivia</span>
+                <span className="hidden sm:inline">Trivia</span>
               </button>
             </div>
           </div>

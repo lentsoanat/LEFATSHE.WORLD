@@ -179,6 +179,16 @@ const KidCountryCard = lazyWithRetry(() =>
     default: module.KidCountryCard,
   }))
 );
+const KidPlanetLabModal = lazyWithRetry(() =>
+  import('./components/KidPlanetLabModal').then((module) => ({
+    default: module.KidPlanetLabModal,
+  }))
+);
+import {
+  loadKidEarthPledges,
+  saveKidEarthPledges,
+  type EarthFeatureDestination,
+} from './utils/kidPlanetLab';
 import type { AtlasGameTab } from './components/AtlasGamesModal';
 import type { YouTubePlayerDisplayMode } from './components/YouTubeMiniPlayer';
 import type { SubIndustryDefinition } from './data/industryIntelligence';
@@ -393,12 +403,16 @@ export default function App() {
     readInitialViewVisibility
   );
   const [focusMode, setFocusMode] = useState(false);
+  const initialAutostartSkipRef = useRef<boolean>(
+    typeof window !== 'undefined' &&
+      new URLSearchParams(window.location.search).get('autostart') === '1'
+  );
   const [solarIntroActive, setSolarIntroActive] = useState<boolean>(() => {
     if (typeof window === 'undefined') return false;
     const initProj = initialDeepLink.projection ?? '3d';
     if (initProj !== '3d') return false;
     if (initialDeepLink.country || initialDeepLink.panel) return false;
-    if (new URLSearchParams(window.location.search).get('autostart') === '1') return false;
+    if (initialAutostartSkipRef.current) return false;
     if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return false;
     return true;
   });
@@ -535,6 +549,8 @@ export default function App() {
   const kidStampsRef = useRef<string[]>(kidStamps);
   kidStampsRef.current = kidStamps;
   const [kidQuizStars, setKidQuizStars] = useState<string[]>(() => loadKidQuizStars());
+  const [kidEarthPledges, setKidEarthPledges] = useState<string[]>(() => loadKidEarthPledges());
+  const [kidPlanetLabOpen, setKidPlanetLabOpen] = useState<boolean>(false);
   const [latestNewStampIso3, setLatestNewStampIso3] = useState<string | null>(null);
   const preKidThemeRef = useRef<VisualTheme | null>(null);
   const [gamesModal, setGamesModal] = useState<{ open: boolean; initialGame: AtlasGameTab }>({
@@ -606,12 +622,44 @@ export default function App() {
     saveKidQuizStars(kidQuizStars);
   }, [kidQuizStars]);
 
+  useEffect(() => {
+    saveKidEarthPledges(kidEarthPledges);
+  }, [kidEarthPledges]);
+
   const handleEarnKidQuizStar = useCallback((iso3: string) => {
     setKidQuizStars((prev) => {
       if (prev.includes(iso3)) return prev;
       playStampChime(true);
       return [iso3, ...prev];
     });
+  }, []);
+
+  const handleToggleKidEarthPledge = useCallback((pledgeId: string) => {
+    setKidEarthPledges((prev) =>
+      prev.includes(pledgeId) ? prev.filter((id) => id !== pledgeId) : [...prev, pledgeId]
+    );
+  }, []);
+
+  const handleFlyToPlanetDestination = useCallback((dest: EarthFeatureDestination) => {
+    setDrawerOpen(false);
+    setSelectedIso3(null);
+    setGlobeAutoSpin(false);
+    setProjectionMode('3d');
+    window.setTimeout(() => {
+      atlasMapRef.current?.applyCameraState(
+        {
+          projectionMode: '3d',
+          regionFocus: 'global',
+          subregion: 'All',
+          globeAutoSpin: false,
+          rotation3d: [-dest.lonLat[0], -dest.lonLat[1], 0],
+          zoom3d: dest.kind === 'ocean' ? 1.12 : 1.38,
+          zoom2d: 1.5,
+          pan2dNorm: { x: 0, y: 0 },
+        },
+        dest.name
+      );
+    }, 60);
   }, []);
 
   // Automatically collect a World Explorer Passport stamp whenever a country is visited in Kid Mode
@@ -2696,7 +2744,14 @@ export default function App() {
             projectionMode={projectionMode}
             visualTheme={visualTheme}
             photorealOverlayOpacity={photorealOverlayOpacity}
-            globeAutoSpin={globeAutoSpin}
+            globeAutoSpin={
+              globeAutoSpin &&
+              !kidPlanetLabOpen &&
+              !gamesModal.open &&
+              !compareOpen &&
+              !industriesOpen &&
+              !sourcesOpen
+            }
             cinematicFlyover={cinematicFlyover}
             drawerOpen={drawerOpen && Boolean(selectedCountry)}
             youtubeFloatingOpen={youtubeOpen && youtubeMode === 'floating'}
@@ -2730,6 +2785,7 @@ export default function App() {
               handleOpenWeatherPanel();
             }}
             solarIntroActive={solarIntroActive}
+            skipInitialAssembly={initialAutostartSkipRef.current}
             onSolarIntroHandoff={() => setHudRevealReady(true)}
             onSolarIntroComplete={() => {
               setSolarIntroActive(false);
@@ -3031,7 +3087,7 @@ export default function App() {
         </AnimatePresence>
 
         {/* Colourful Kid Explorer Floating Bar (replaces dense bottom chrome when Kid Mode is ON) */}
-        {kidMode && !hudSuppressed && !gamesModal.open && (!isMobile || !drawerOpen) && (
+        {kidMode && !hudSuppressed && !gamesModal.open && !kidPlanetLabOpen && (!isMobile || !drawerOpen) && (
           <Suspense fallback={null}>
             <KidExplorerBar
               stamps={kidStamps}
@@ -3039,6 +3095,7 @@ export default function App() {
               countriesByIso3={countriesByIso3}
               drawerOpen={drawerOpen}
               onSpinGlobe={handleExploreRandom}
+              onOpenPlanetLab={() => setKidPlanetLabOpen(true)}
               onExploreContinent={handleExploreKidContinent}
               onOpenSprint={() => handleOpenGames('sprint')}
               onOpenTrivia={() => handleOpenGames('trivia')}
@@ -3148,6 +3205,7 @@ export default function App() {
               totalStamps={kidStamps.length}
               hasQuizStar={kidQuizStars.includes(selectedCountry.cca3)}
               onEarnQuizStar={handleEarnKidQuizStar}
+              onOpenPlanetLab={() => setKidPlanetLabOpen(true)}
               onSelectNeighbor={handleSelectCountryInDrawer}
               onSpinAnother={handleExploreRandom}
               onOpenSprint={() => handleOpenGames('sprint')}
@@ -3160,6 +3218,19 @@ export default function App() {
           </Suspense>
         )}
       </AnimatePresence>
+
+      {/* Interactive Planet Lab ("How Earth Works") Modal in Kid Mode */}
+      {kidMode && kidPlanetLabOpen && (
+        <Suspense fallback={null}>
+          <KidPlanetLabModal
+            open={kidPlanetLabOpen}
+            pledges={kidEarthPledges}
+            onTogglePledge={handleToggleKidEarthPledge}
+            onFlyToDestination={handleFlyToPlanetDestination}
+            onClose={() => setKidPlanetLabOpen(false)}
+          />
+        </Suspense>
+      )}
 
       {/* Responsive Slide-Over Country Deep-Dive Drawer (charts load with the drawer) */}
       {!kidMode && drawerOpen && (
