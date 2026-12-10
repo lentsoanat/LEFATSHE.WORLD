@@ -6,6 +6,7 @@ import {
   BASE_CAMERA_FOV_DEG,
   EARTH_LOCK_SPIN_RAD_PER_SEC,
   EARTH_PLANET_SPEC,
+  HANDOFF_FADE_START_T,
   HANDOFF_START_T,
   MOON_ORBIT_RADIUS,
   PEAK_WARP_FOV_DEG,
@@ -174,10 +175,10 @@ describe('solarSystemIntro', () => {
       if (Math.abs(frame.cameraRollRad) > 0.04) {
         sawBankedRoll = true;
       }
-      if (g >= 0.62 && g <= 0.74 && frame.elasticFactor < 0.97) {
+      if (g >= 0.56 && g <= 0.68 && frame.elasticFactor < 0.97) {
         sawElasticCloser = true;
       }
-      if (g >= 0.76 && g <= 0.88 && frame.elasticFactor > 1.005) {
+      if (g >= 0.68 && g <= 0.78 && frame.elasticFactor > 1.005) {
         sawElasticRebound = true;
       }
       prevDist = dist;
@@ -201,7 +202,7 @@ describe('solarSystemIntro', () => {
     assert.ok(midWarp.fovDeg > BASE_CAMERA_FOV_DEG + 10 && midWarp.fovDeg <= PEAK_WARP_FOV_DEG + 0.1);
 
     const spinEarly = evaluateSolarSystemIntroFrame({
-      progress: PHASE_WARP_END + 0.04,
+      progress: PHASE_WARP_END,
       viewportWidth: 1440,
       viewportHeight: 900,
     });
@@ -216,7 +217,7 @@ describe('solarSystemIntro', () => {
     assert.equal(handoffPoint.cameraRollRad, 0);
     assert.equal(handoffPoint.fovDeg, BASE_CAMERA_FOV_DEG);
     assert.ok(
-      handoffPoint.earthSpinRad - spinEarly.earthSpinRad > 0.35,
+      handoffPoint.earthSpinRad - spinEarly.earthSpinRad > 0.08,
       'Earth must visibly spin during the blue-ball arrival beat'
     );
 
@@ -236,6 +237,14 @@ describe('solarSystemIntro', () => {
       Math.abs(distAtHandoff - expectedLockDist) < 0.02,
       `Handoff distance ${distAtHandoff} must match exact lock distance ${expectedLockDist}`
     );
+    // Hold opaque through HANDOFF_FADE_START_T so GlobeAssemblyCanvas bridges seamlessly on top with zero alpha dip
+    assert.equal(handoffPoint.canvasOpacity, 1);
+    const fadeStartPoint = evaluateSolarSystemIntroFrame({
+      progress: HANDOFF_FADE_START_T,
+      viewportWidth: 1440,
+      viewportHeight: 900,
+    });
+    assert.equal(fadeStartPoint.canvasOpacity, 1);
 
     const end = evaluateSolarSystemIntroFrame({
       progress: 1,

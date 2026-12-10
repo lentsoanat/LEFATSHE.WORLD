@@ -2601,6 +2601,9 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
       rotation3dRef.current = finalRot;
       setRotation3d(finalRot);
     }
+    if (projectionModeRef.current === '3d' && !webglFallback) {
+      setThreeMountedOnce(true);
+    }
     if (threeRevealWrapRef.current) {
       threeRevealWrapRef.current.style.opacity = projectionModeRef.current === '3d' ? '1' : '0';
     }
@@ -2609,7 +2612,9 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
       svgRef.current.style.visibility = '';
     }
     setAssemblyActive(false);
-  }, []);
+    // Safety guard: ensure SolarSystemIntroCanvas can never linger underneath once assembly finishes
+    onSolarIntroComplete?.();
+  }, [onSolarIntroComplete, webglFallback]);
 
   // Precomputed styles for the 60fps Canvas2D folding/flattening morph & magnetic entrance
   const morphStyledFeatures = useMemo<MorphFeatureStyle[]>(() => {
@@ -3180,6 +3185,7 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
           visualTheme={visualTheme}
           showGraticule={viewVisibility.graticule}
           useThreeUnderlay={!webglFallback && threeMountedOnce && threeReady}
+          expectThreeUnderlay={!webglFallback && projectionMode === '3d'}
           fromSolarIntro={assemblyFromSolar}
           naturalSpinEnabled={globeAutoSpin}
           onEvolutionFrame={handleAssemblyEvolutionFrame}
@@ -3253,21 +3259,38 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
         }}
       >
         <defs>
-          <radialGradient id="globeOceanGradDark" cx="42%" cy="38%" r="62%">
-            <stop offset="0%" stopColor="#132038" />
-            <stop offset="68%" stopColor="#0B1324" />
-            <stop offset="100%" stopColor="#070B14" />
+          <radialGradient id="globeOceanGradDark" cx="36%" cy="34%" r="68%">
+            <stop offset="0%" stopColor="#205C9E" />
+            <stop offset="42%" stopColor="#113870" />
+            <stop offset="78%" stopColor="#091E42" />
+            <stop offset="100%" stopColor="#040C1E" />
           </radialGradient>
-          <radialGradient id="globeOceanGradLight" cx="40%" cy="35%" r="65%">
-            <stop offset="0%" stopColor="#E0EEFC" />
-            <stop offset="65%" stopColor="#BCD6F0" />
-            <stop offset="100%" stopColor="#94B8DC" />
+          <radialGradient id="globeOceanGradLight" cx="36%" cy="34%" r="68%">
+            <stop offset="0%" stopColor="#A0DBFC" />
+            <stop offset="48%" stopColor="#5BB0F0" />
+            <stop offset="100%" stopColor="#2673C0" />
           </radialGradient>
           <radialGradient id="globeRimGlow" cx="50%" cy="50%" r="50%">
             <stop offset="88%" stopColor="rgba(56,189,248,0)" />
             <stop
               offset="100%"
               stopColor={isLight ? 'rgba(2,132,199,0.2)' : 'rgba(56,189,248,0.18)'}
+            />
+          </radialGradient>
+          {/* Continuous liquid-glass spherical clearcoat sheen unifying final 3D globe oceans & countries */}
+          <radialGradient id="globeGlossSheen" cx="35%" cy="37%" r="64%" fx="32%" fy="34%">
+            <stop
+              offset="0%"
+              stopColor={isLight ? 'rgba(255,255,255,0.24)' : 'rgba(224,242,254,0.20)'}
+            />
+            <stop
+              offset="34%"
+              stopColor={isLight ? 'rgba(224,242,254,0.08)' : 'rgba(125,211,252,0.06)'}
+            />
+            <stop offset="68%" stopColor="rgba(0,0,0,0)" />
+            <stop
+              offset="100%"
+              stopColor={isLight ? 'rgba(15,23,42,0.12)' : 'rgba(2,6,23,0.22)'}
             />
           </radialGradient>
           {/* Luminous geographic contour glow for selected country (replaces ugly focus box) */}
@@ -3355,6 +3378,11 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
 
           {/* Country Polygons (memoized for 60fps zoom, pan, hover & aircraft flyovers) */}
           {countryPolygonsLayer}
+
+          {/* Subtle continuous curved clearcoat gloss pass over the 3D globe so oceans & countries stay seamlessly glossy */}
+          {projectionMode === '3d' && (
+            <path d={spherePath} fill="url(#globeGlossSheen)" pointerEvents="none" />
+          )}
 
           {/* Specialized Cartographic Vector Overlays for all 27 Map Types */}
           {activeMapType !== 'choropleth' && (

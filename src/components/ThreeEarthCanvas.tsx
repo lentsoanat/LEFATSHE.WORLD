@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type MutableRefObject } from 'react';
 import * as THREE from 'three';
-import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import type { Feature, FeatureCollection, Geometry } from 'geojson';
+import { createSmoothStudioEnvTexture } from '../utils/studioEnv';
 import type {
   MapParticleLayers,
   OceanTurmoilEvent,
@@ -70,15 +70,15 @@ function createCartographicGlobeTexture(mode: 'dark' | 'light'): THREE.CanvasTex
   if (ctx) {
     const grad = ctx.createLinearGradient(0, 0, 0, canvas.height);
     if (mode === 'dark') {
-      grad.addColorStop(0, '#071222');
-      grad.addColorStop(0.28, '#0A1A32');
-      grad.addColorStop(0.5, '#0D213D');
-      grad.addColorStop(0.72, '#0A1A32');
-      grad.addColorStop(1, '#06101E');
+      grad.addColorStop(0, '#071A3C');
+      grad.addColorStop(0.28, '#0E3168');
+      grad.addColorStop(0.5, '#16488E');
+      grad.addColorStop(0.72, '#0E3168');
+      grad.addColorStop(1, '#061532');
     } else {
-      grad.addColorStop(0, '#BDD6EE');
-      grad.addColorStop(0.5, '#D4E6F6');
-      grad.addColorStop(1, '#B8D2EC');
+      grad.addColorStop(0, '#6AB4F0');
+      grad.addColorStop(0.5, '#8ECAF8');
+      grad.addColorStop(1, '#5FA8E8');
     }
     ctx.fillStyle = grad;
     ctx.fillRect(0, 0, canvas.width, canvas.height);
@@ -400,14 +400,13 @@ export function ThreeEarthCanvas({
 
     const scene = new THREE.Scene();
 
-    // Procedural studio environment map on hardware GPUs (skip PMREM pass on software WebGL)
-    let envRT: THREE.WebGLRenderTarget | null = null;
-    if (!isSoftwareGl) {
-      const pmrem = new THREE.PMREMGenerator(renderer);
-      envRT = pmrem.fromScene(new RoomEnvironment(), 0.04);
-      scene.environment = envRT.texture;
-      pmrem.dispose();
-    }
+    // Smooth single-softbox studio environment map (zero RoomEnvironment box polka-dots)
+    const envRT: THREE.WebGLRenderTarget | null = createSmoothStudioEnvTexture(
+      renderer,
+      stateRef.current.visualTheme === 'light'
+    );
+    scene.environment = envRT.texture;
+    scene.environmentIntensity = stateRef.current.visualTheme === 'light' ? 0.64 : 0.56;
 
     const { width: initW, height: initH } = stateRef.current;
     const camera = new THREE.OrthographicCamera(
@@ -518,12 +517,16 @@ export function ThreeEarthCanvas({
     const earthSegW = isSoftwareGl ? 44 : 96;
     const earthSegH = isSoftwareGl ? 28 : 64;
     const earthGeo = new THREE.SphereGeometry(1, earthSegW, earthSegH);
-    const earthMat = new THREE.MeshStandardMaterial({
+    const earthMat = new THREE.MeshPhysicalMaterial({
       color: 0xffffff,
       map: darkTex,
-      roughness: 0.84,
-      metalness: 0.02,
-      bumpScale: isSoftwareGl ? 0.012 : 0.028,
+      roughness: 0.26,
+      metalness: 0.04,
+      clearcoat: 0.82,
+      clearcoatRoughness: 0.19,
+      reflectivity: 0.92,
+      envMapIntensity: 0.60,
+      bumpScale: isSoftwareGl ? 0.012 : 0.026,
     });
 
     // Inject shore-converging topographical contour wave lines into BOTH hardware GPU and software WebGL
@@ -756,8 +759,8 @@ export function ThreeEarthCanvas({
         float rOceanMask = uCoastSdfReady > 0.5
           ? smoothstep(0.38, 0.72, texture2D(uCoastSdfMap, vEarthUv).g)
           : (uWaterReady > 0.5 ? smoothstep(0.32, 0.68, texture2D(uWaterMap, vEarthUv).r) : 1.0);
-        // Matte-satin cartographic finish eliminates harsh rotating disco-ball specular hotspots
-        roughnessFactor = mix(0.92, 0.74, rOceanMask);
+        // Continuous lustrous glossy ocean finish with satin-lacquered landmasses matching the intro sphere
+        roughnessFactor = mix(0.54, 0.24, rOceanMask);
         `
       );
     };
@@ -1244,8 +1247,12 @@ export function ThreeEarthCanvas({
       atmoMesh.visible = showClouds;
       if (theme === 'photoreal') {
         earthMat.map = blueMarbleTex ?? darkTex;
-        earthMat.bumpScale = 0.032;
+        earthMat.bumpScale = 0.030;
+        earthMat.clearcoat = 0.80;
+        earthMat.clearcoatRoughness = 0.20;
+        earthMat.envMapIntensity = 0.52;
         earthMat.needsUpdate = true;
+        scene.environmentIntensity = 0.50;
         earthUniforms.uThemeMode.value = 2;
         earthUniforms.uTopoScale.value = 0.022;
         cloudMesh.visible = showClouds;
@@ -1254,42 +1261,50 @@ export function ThreeEarthCanvas({
         atmoMat.uniforms.uIntensity.value = 0.62;
         atmoMat.uniforms.uPower.value = 2.4;
         atmoMat.blending = THREE.AdditiveBlending;
-        sunKey.intensity = 1.55;
-        hemiFill.intensity = 0.96;
+        sunKey.intensity = 1.48;
+        hemiFill.intensity = 0.94;
         stars.visible = showClouds;
         starMat.opacity = 0.64;
         setStatus(blueMarbleLoaded ? 'ready' : 'loading');
       } else if (theme === 'light') {
         earthMat.map = lightTex;
-        earthMat.bumpScale = 0.018;
+        earthMat.bumpScale = 0.016;
+        earthMat.clearcoat = 0.80;
+        earthMat.clearcoatRoughness = 0.20;
+        earthMat.envMapIntensity = 0.66;
         earthMat.needsUpdate = true;
+        scene.environmentIntensity = 0.64;
         earthUniforms.uThemeMode.value = 1;
         earthUniforms.uTopoScale.value = 0.014;
         cloudMesh.visible = false;
         atmoMat.uniforms.uColor.value.set('#0284C7');
-        atmoMat.uniforms.uIntensity.value = 0.24;
-        atmoMat.uniforms.uPower.value = 2.95;
+        atmoMat.uniforms.uIntensity.value = 0.26;
+        atmoMat.uniforms.uPower.value = 2.9;
         atmoMat.blending = THREE.NormalBlending;
-        sunKey.intensity = 1.18;
-        hemiFill.intensity = 1.24;
+        sunKey.intensity = 1.24;
+        hemiFill.intensity = 1.20;
         stars.visible = false;
         setStatus('ready');
       } else {
         earthMat.map = darkTex;
-        earthMat.bumpScale = 0.022;
+        earthMat.bumpScale = 0.020;
+        earthMat.clearcoat = 0.82;
+        earthMat.clearcoatRoughness = 0.19;
+        earthMat.envMapIntensity = 0.60;
         earthMat.needsUpdate = true;
+        scene.environmentIntensity = 0.56;
         earthUniforms.uThemeMode.value = 0;
         earthUniforms.uTopoScale.value = 0.016;
         cloudMesh.visible = showClouds;
-        cloudMat.opacity = 0.08;
-        atmoMat.uniforms.uColor.value.set('#22D3EE');
-        atmoMat.uniforms.uIntensity.value = 0.42;
-        atmoMat.uniforms.uPower.value = 2.7;
+        cloudMat.opacity = 0.09;
+        atmoMat.uniforms.uColor.value.set('#38BDF8');
+        atmoMat.uniforms.uIntensity.value = 0.46;
+        atmoMat.uniforms.uPower.value = 2.65;
         atmoMat.blending = THREE.AdditiveBlending;
-        sunKey.intensity = 1.26;
-        hemiFill.intensity = 0.84;
+        sunKey.intensity = 1.32;
+        hemiFill.intensity = 0.88;
         stars.visible = showClouds;
-        starMat.opacity = 0.44;
+        starMat.opacity = 0.46;
         setStatus('ready');
       }
     };

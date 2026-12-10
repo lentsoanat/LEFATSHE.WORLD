@@ -3,6 +3,7 @@ import { describe, it } from 'node:test';
 import type { Feature, Polygon } from 'geojson';
 import {
   PLANET_ASSEMBLY_DURATION_MS,
+  SOLAR_HANDOFF_ASSEMBLY_PREROLL,
   buildPlanetAssemblyPlan,
   computeAssemblyThreeRevealAlpha,
   computeOffViewportLaunchDistance,
@@ -267,10 +268,12 @@ describe('planetAssembly', () => {
     assert.equal(easeMagneticSnap(1), 1);
     assert.ok(easeMagneticSnap(0.5) > 0.5 && easeMagneticSnap(0.5) < 0.85);
 
+    assert.ok(SOLAR_HANDOFF_ASSEMBLY_PREROLL > 0.05 && SOLAR_HANDOFF_ASSEMBLY_PREROLL < 0.15);
     assert.equal(computeAssemblyThreeRevealAlpha(0), 0);
-    assert.equal(computeAssemblyThreeRevealAlpha(0.4), 0);
-    const midReveal = computeAssemblyThreeRevealAlpha(0.68);
+    assert.equal(computeAssemblyThreeRevealAlpha(0.32), 0);
+    const midReveal = computeAssemblyThreeRevealAlpha(0.46);
     assert.ok(midReveal > 0.3 && midReveal < 0.7, `Expected gradual mid-evolution reveal, got ${midReveal}`);
+    assert.equal(computeAssemblyThreeRevealAlpha(0.58), 1);
     assert.equal(computeAssemblyThreeRevealAlpha(1), 1);
 
     const startStage = evaluatePlanetEvolutionStage(0, true);
@@ -280,14 +283,21 @@ describe('planetAssembly', () => {
     assert.equal(startStage.svgHandoffAlpha, 0);
     assert.equal(startStage.canvasAlpha, 1);
 
+    // Lossless alpha guarantee: while ThreeEarthCanvas is still revealing, glossy ocean sphere stays 1.0
+    const bridgeStage = evaluatePlanetEvolutionStage(0.46, true);
+    assert.ok(bridgeStage.threeRevealAlpha > 0.3 && bridgeStage.threeRevealAlpha < 0.75);
+    assert.equal(bridgeStage.oceanSphereAlpha, 1);
+
+    // Once ThreeEarthCanvas is fully opaque (1.0), glossy ocean sphere smoothly dissolves onto it
     const evolveStage = evaluatePlanetEvolutionStage(0.68, true);
     assert.equal(evolveStage.sphereScale, 1);
-    assert.ok(evolveStage.threeRevealAlpha > 0.3 && evolveStage.threeRevealAlpha < 0.75);
-    assert.ok(evolveStage.oceanSphereAlpha > 0.2 && evolveStage.oceanSphereAlpha < 0.8);
+    assert.equal(evolveStage.threeRevealAlpha, 1);
+    assert.ok(evolveStage.oceanSphereAlpha > 0.2 && evolveStage.oceanSphereAlpha < 0.85);
     assert.ok(evolveStage.atmosphereBloom > 0.5);
 
     const handoffStage = evaluatePlanetEvolutionStage(0.92, true);
     assert.equal(handoffStage.threeRevealAlpha, 1);
+    assert.equal(handoffStage.oceanSphereAlpha, 0);
     assert.ok(handoffStage.svgHandoffAlpha > 0.4 && handoffStage.svgHandoffAlpha < 1);
     assert.ok(handoffStage.canvasAlpha > 0 && handoffStage.canvasAlpha < 0.8);
 

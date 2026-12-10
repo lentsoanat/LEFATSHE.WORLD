@@ -1,7 +1,7 @@
 import { useEffect, useRef } from 'react';
 import * as THREE from 'three';
-import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import type { VisualTheme } from '../types/atlas';
+import { createSmoothStudioEnvTexture } from '../utils/studioEnv';
 import {
   BASE_CAMERA_FOV_DEG,
   EARTH_PLANET_SPEC,
@@ -1051,11 +1051,9 @@ export function SolarSystemIntroCanvas({
     const scratchBgColor = new THREE.Color();
     scene.background = bgStartColor.clone();
 
-    const pmremGenerator = new THREE.PMREMGenerator(renderer);
-    const envRT = pmremGenerator.fromScene(new RoomEnvironment(), 0.04);
+    const envRT = createSmoothStudioEnvTexture(renderer, palette.isLight);
     scene.environment = envRT.texture;
-    scene.environmentIntensity = palette.isLight ? 0.16 : 0.07;
-    pmremGenerator.dispose();
+    scene.environmentIntensity = palette.isLight ? 0.64 : 0.56;
 
     const camera = new THREE.PerspectiveCamera(BASE_CAMERA_FOV_DEG, initW / initH, 0.15, 2200);
     scene.add(camera);
@@ -1162,6 +1160,21 @@ export function SolarSystemIntroCanvas({
     const keyFillLight = new THREE.DirectionalLight(0xeef6ff, palette.keyLightIntensity);
     keyFillLight.position.set(-42, 34, 32);
     scene.add(keyFillLight);
+
+    // Camera-aligned upper-left studio gloss key & lower-right rim light matching ThreeEarthCanvas
+    // sunKey (-540, 340, 580) & rimBack (520, -240, -240) so Earth's curved liquid-gloss highlight
+    // locks onto the exact same screen quadrant from zoom arrival straight through handoff.
+    const earthGlossLight = new THREE.DirectionalLight(0xfff8ee, 0);
+    earthGlossLight.target.position.set(0, 0, -1);
+    earthGlossLight.position.set(-0.627, 0.395, -0.326);
+    camera.add(earthGlossLight);
+    camera.add(earthGlossLight.target);
+
+    const earthRimLight = new THREE.DirectionalLight(0x38bdf8, 0);
+    earthRimLight.target.position.set(0, 0, -1);
+    earthRimLight.position.set(0.62, -0.29, -1.72);
+    camera.add(earthRimLight);
+    camera.add(earthRimLight.target);
 
     const cosmicHemi = new THREE.HemisphereLight(
       palette.ambientSkyHex,
@@ -1617,15 +1630,16 @@ export function SolarSystemIntroCanvas({
           new THREE.MeshPhysicalMaterial({
             map: tex,
             bumpMap: oceanBumpTex,
-            bumpScale: 0.018,
+            bumpScale: 0.015,
             color: new THREE.Color(palette.earthTintStartHex),
-            roughness: palette.isLight ? 0.46 : 0.50,
+            roughness: palette.isLight ? 0.25 : 0.26,
             metalness: 0.04,
-            clearcoat: 0.44,
-            clearcoatRoughness: 0.34,
-            envMapIntensity: palette.isLight ? 0.16 : 0.08,
+            clearcoat: 0.80,
+            clearcoatRoughness: 0.20,
+            reflectivity: 0.92,
+            envMapIntensity: palette.isLight ? 0.66 : 0.60,
             emissive: new THREE.Color(palette.earthEmissiveStartHex),
-            emissiveIntensity: palette.isLight ? 0.32 : 0.40,
+            emissiveIntensity: palette.isLight ? 0.24 : 0.26,
           })
         );
         earthOceanMat = oceanMat;
@@ -1938,10 +1952,11 @@ export function SolarSystemIntroCanvas({
     const _earthEmissiveStart = new THREE.Color(palette.earthEmissiveStartHex);
     const _earthEmissiveEnd = new THREE.Color(palette.earthEmissiveEndHex);
 
+    const _invCamQuat = new THREE.Quaternion();
     let lastW = initW;
     let lastH = initH;
 
-    function afterDraw(cb: () => void) {
+    function afterDraw(cb: () => void, delayMs = 80) {
       const gl = renderer.getContext() as WebGL2RenderingContext;
       const sync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
       gl.flush();
@@ -1955,7 +1970,7 @@ export function SolarSystemIntroCanvas({
           frameId = window.setTimeout(poll, 5);
         } else {
           if (sync) gl.deleteSync(sync);
-          frameId = window.setTimeout(cb, 80);
+          frameId = window.setTimeout(cb, delayMs);
         }
       };
       frameId = window.setTimeout(poll, 5);
@@ -2002,27 +2017,27 @@ export function SolarSystemIntroCanvas({
         let eyebrow = '';
         let title = '';
         let capAlpha = 0;
-        if (progress >= 0.03 && progress < 0.30) {
+        if (progress >= 0.03 && progress < 0.28) {
           capKey = 'solar';
           eyebrow = 'SOLAR SYSTEM';
           title = 'Eight Worlds in Orbit';
           capAlpha =
             smootherStep(Math.min(1, (progress - 0.03) / 0.07)) *
-            (1 - smootherStep(Math.max(0, (progress - 0.24) / 0.06)));
-        } else if (progress >= 0.32 && progress < 0.72) {
+            (1 - smootherStep(Math.max(0, (progress - 0.22) / 0.06)));
+        } else if (progress >= 0.30 && progress < 0.65) {
           capKey = 'flight';
           eyebrow = 'APPROACHING';
           title = 'Third Planet · Earth';
           capAlpha =
-            smootherStep(Math.min(1, (progress - 0.32) / 0.08)) *
-            (1 - smootherStep(Math.max(0, (progress - 0.65) / 0.07)));
-        } else if (progress >= 0.73 && progress < 0.88) {
+            smootherStep(Math.min(1, (progress - 0.30) / 0.08)) *
+            (1 - smootherStep(Math.max(0, (progress - 0.58) / 0.07)));
+        } else if (progress >= 0.64 && progress < 0.80) {
           capKey = 'earth';
           eyebrow = 'PLANET EARTH';
           title = 'Assembling the World';
           capAlpha =
-            smootherStep(Math.min(1, (progress - 0.73) / 0.05)) *
-            (1 - smootherStep(Math.max(0, (progress - 0.83) / 0.05)));
+            smootherStep(Math.min(1, (progress - 0.64) / 0.05)) *
+            (1 - smootherStep(Math.max(0, (progress - 0.75) / 0.05)));
         }
         if (capKey && capKey !== lastCaptionKey) {
           lastCaptionKey = capKey;
@@ -2167,6 +2182,10 @@ export function SolarSystemIntroCanvas({
         camera.clearViewOffset();
       }
       camera.updateProjectionMatrix();
+      camera.updateMatrixWorld();
+      // Keep the smooth single-softbox studio environment locked to camera screen space
+      _invCamQuat.copy(camera.quaternion).invert();
+      scene.environmentRotation.setFromQuaternion(_invCamQuat);
 
       // Update camera-space 3D flight-stream ribbons
       if (state.warpIntensity > 0.006) {
@@ -2199,49 +2218,66 @@ export function SolarSystemIntroCanvas({
         warpMat.opacity = 0;
       }
 
-      // Smoothly harmonize sky dome, backdrop & blue ocean luminance with GlobeAssemblyCanvas for invisible handoff
+      // Smoothly harmonize sky dome & backdrop with Atlas canvas while keeping Earth continuously glossy!
       scratchBgColor.copy(bgStartColor).lerp(bgEndColor, state.themeBackdropBlend);
       scene.background = scratchBgColor;
       skyDomeMat.uniforms.uBlendToBg.value = state.themeBackdropBlend;
 
-      const approachOceanGlint =
-        Math.sin(Math.max(0, Math.min(1, (progress - 0.28) / 0.54)) * Math.PI) *
-        (1 - state.themeBackdropBlend);
+      // Smoothly transition from solar-system sunlight to studio globe gloss matching ThreeEarthCanvas
+      // so the blue sphere stays continuously glossy with zero over-exposure or matte dip.
+      const arrivalGloss = smootherStep(Math.max(0, Math.min(1, (progress - 0.36) / 0.36)));
+      sunPointLight.intensity = palette.sunPointIntensity * sunFade;
+      keyFillLight.intensity = palette.keyLightIntensity * (1 - arrivalGloss);
+      earthGlossLight.intensity = (palette.isLight ? 1.24 : 1.32) * arrivalGloss;
+      earthRimLight.intensity = 0.34 * arrivalGloss;
+      cosmicHemi.intensity = THREE.MathUtils.lerp(
+        palette.ambientIntensity,
+        palette.isLight ? 1.20 : 0.88,
+        arrivalGloss
+      );
+      renderer.toneMappingExposure = THREE.MathUtils.lerp(
+        palette.isLight ? 1.08 : 1.14,
+        1.04,
+        arrivalGloss
+      );
 
       if (palette.isLight) {
-        starMat.uniforms.uOpacity.value = palette.starOpacity * (1 - state.themeBackdropBlend * 0.85);
+        starMat.uniforms.uOpacity.value = palette.starOpacity * (1 - state.themeBackdropBlend * 0.88);
         if (earthOceanMat) {
-          earthOceanMat.color.copy(_earthTintStart).lerp(_earthTintEnd, state.themeBackdropBlend);
+          earthOceanMat.color.copy(_earthTintStart).lerp(_earthTintEnd, state.themeBackdropBlend * 0.50);
           earthOceanMat.emissive
             .copy(_earthEmissiveStart)
             .lerp(_earthEmissiveEnd, state.themeBackdropBlend);
-          earthOceanMat.emissiveIntensity = 0.32 + state.themeBackdropBlend * 0.36;
-          earthOceanMat.clearcoat = 0.44 + approachOceanGlint * 0.24;
+          earthOceanMat.emissiveIntensity = 0.24 - arrivalGloss * 0.06;
+          earthOceanMat.clearcoat = 0.72 + arrivalGloss * 0.08;
+          earthOceanMat.clearcoatRoughness = 0.22 - arrivalGloss * 0.02;
         }
         if (earthMistMat) {
-          earthMistMat.opacity = 0.54 * (1 - state.themeBackdropBlend * 0.82);
+          earthMistMat.opacity = 0.42 * (1 - state.themeBackdropBlend * 0.85);
         }
         if (earthAtmoMat) {
           earthAtmoMat.uniforms.uIntensity.value =
-            palette.earthAtmoIntensity * (1 - state.themeBackdropBlend * 0.42);
+            palette.earthAtmoIntensity * (1 - state.themeBackdropBlend * 0.20);
         }
         if (earthHaloMat) {
           earthHaloMat.uniforms.uIntensity.value =
-            palette.earthHaloIntensity * (1 - state.themeBackdropBlend * 0.35);
+            palette.earthHaloIntensity * (1 - state.themeBackdropBlend * 0.16);
         }
       } else {
         starMat.uniforms.uOpacity.value = palette.starOpacity;
         if (earthOceanMat) {
           earthOceanMat.color
             .copy(_earthTintStart)
-            .lerp(_earthTintEnd, state.themeBackdropBlend * 0.62);
+            .lerp(_earthTintEnd, state.themeBackdropBlend * 0.30);
           earthOceanMat.emissive
             .copy(_earthEmissiveStart)
             .lerp(_earthEmissiveEnd, state.themeBackdropBlend);
-          earthOceanMat.clearcoat = 0.44 + approachOceanGlint * 0.28;
+          earthOceanMat.emissiveIntensity = 0.26 - arrivalGloss * 0.08;
+          earthOceanMat.clearcoat = 0.72 + arrivalGloss * 0.10;
+          earthOceanMat.clearcoatRoughness = 0.22 - arrivalGloss * 0.03;
         }
         if (earthMistMat) {
-          earthMistMat.opacity = 0.50 * (1 - state.themeBackdropBlend * 0.74);
+          earthMistMat.opacity = 0.36 * (1 - state.themeBackdropBlend * 0.78);
         }
       }
 
@@ -2253,7 +2289,8 @@ export function SolarSystemIntroCanvas({
     function tick() {
       if (disposed) return;
       const now = performance.now();
-      const maxDtMs = isSoftwareGl ? 220 : 50;
+      const inHandoff = elapsedMs / SOLAR_INTRO_DURATION_MS >= HANDOFF_START_T;
+      const maxDtMs = isSoftwareGl ? (inHandoff ? 280 : 220) : 50;
       const rawDtMs = Math.min(maxDtMs, Math.max(4, now - lastNow));
       lastNow = now;
       // Exponentially smooth frame delta on GPUs so isolated GC or timer blips never cause camera jumps
@@ -2265,7 +2302,7 @@ export function SolarSystemIntroCanvas({
       if (candidateProgress >= HANDOFF_START_T && !propsRef.current.featuresReady) {
         extraSpinSec += dtMs / 1000;
         renderFrame(HANDOFF_START_T - 0.005, dtMs / 1000, extraSpinSec);
-        if (isSoftwareGl) afterDraw(tick);
+        if (isSoftwareGl) afterDraw(tick, 40);
         else frameId = window.requestAnimationFrame(tick);
         return;
       }
@@ -2281,7 +2318,9 @@ export function SolarSystemIntroCanvas({
       renderFrame(progress, dtMs / 1000, extraSpinSec);
 
       if (progress < 1) {
-        if (isSoftwareGl) afterDraw(tick);
+        // Once handoff begins, all distant solar bodies are hidden; pace software WebGL briskly
+        // so SolarSystemIntroCanvas finishes fading & unmounts well before GlobeAssemblyCanvas ends.
+        if (isSoftwareGl) afterDraw(tick, progress >= HANDOFF_START_T ? 12 : 80);
         else frameId = window.requestAnimationFrame(tick);
       } else {
         propsRef.current.onComplete();
@@ -2321,7 +2360,7 @@ export function SolarSystemIntroCanvas({
       data-solar-phase="orbiting"
       data-solar-progress="0.000"
       data-planet-count={String(SOLAR_SYSTEM_PLANETS.length)}
-      className="absolute inset-0 z-[28] overflow-hidden will-change-[opacity]"
+      className="absolute inset-0 z-[14] overflow-hidden will-change-[opacity]"
       style={{
         width: `${width}px`,
         height: `${height}px`,

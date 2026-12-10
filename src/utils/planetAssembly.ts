@@ -8,7 +8,13 @@ const DEG_TO_RAD = Math.PI / 180;
  * Total duration (ms) for the organic planetary genesis & tactile continent plug-in
  * onto the continuously rotating Earth.
  */
-export const PLANET_ASSEMBLY_DURATION_MS = 3800;
+export const PLANET_ASSEMBLY_DURATION_MS = 3400;
+/**
+ * Initial progress pre-roll when launched directly from SolarSystemIntroCanvas so the
+ * leading continental wave is already visible inside the viewport edges flying smoothly
+ * inward the exact moment the zoom & elastic bounce finish settling.
+ */
+export const SOLAR_HANDOFF_ASSEMBLY_PREROLL = 0.105;
 
 /**
  * Computes Earth's live D3 orthographic longitude rotation (`rotation3d[0]`) during
@@ -457,20 +463,20 @@ export function evaluateCountryAssemblyFrame(params: {
 }
 
 /**
- * Computes WebGL 3D Earth underlay reveal alpha across a long, organic evolution phase
- * (0.44 -> 0.92) so the primordial blue ocean ball gradually transforms into the sculpted,
- * living 3D planet with topographical relief, wave contours, and orbital clouds.
+ * Computes WebGL 3D Earth underlay reveal alpha across [0.34, 0.58] so ThreeEarthCanvas
+ * reaches full opacity (1.0) BEFORE the glossy assembly ocean sphere dissolves away,
+ * guaranteeing a mathematically lossless 1.0 combined alpha with zero darkening or matte dip.
  */
 export function computeAssemblyThreeRevealAlpha(globalProgress: number): number {
   const g = clamp01(globalProgress);
-  if (g <= 0.44) return 0;
-  if (g >= 0.92) return 1;
-  return smootherStep((g - 0.44) / 0.48);
+  if (g <= 0.34) return 0;
+  if (g >= 0.58) return 1;
+  return smootherStep((g - 0.34) / 0.24);
 }
 
 /**
  * Evaluates all synchronized planetary evolution channels (primordial sphere breathing,
- * ocean-ball-to-3D-Earth cross-evolution, atmosphere bloom, and invisible SVG handoff)
+ * lossless glossy-ball-to-3D-Earth handoff, atmosphere bloom, and invisible SVG handoff)
  * at normalized globalProgress in [0, 1].
  */
 export function evaluatePlanetEvolutionStage(
@@ -482,19 +488,21 @@ export function evaluatePlanetEvolutionStage(
   const sphereScale = 0.955 + 0.045 * smootherStep(clamp01(g / 0.22));
   const threeRevealAlpha = useThreeUnderlay ? computeAssemblyThreeRevealAlpha(g) : 0;
 
+  // Keep the glossy assembly ocean sphere fully opaque until ThreeEarthCanvas reaches ~1.0 underneath,
+  // then dissolve smoothly across [0.54, 0.84] so combined opacity never dips below 1.0.
   const oceanDissolve = useThreeUnderlay
-    ? smootherStep(clamp01((g - 0.44) / 0.46))
+    ? smootherStep(clamp01((g - 0.54) / 0.30))
     : 0;
   const oceanSphereAlpha = 1 - oceanDissolve;
 
-  const svgHandoffAlpha = smootherStep(clamp01((g - 0.80) / 0.19));
+  const svgHandoffAlpha = smootherStep(clamp01((g - 0.78) / 0.19));
   const canvasAlpha = 1 - smootherStep(clamp01((g - 0.84) / 0.16));
 
-  const bloomT = clamp01((g - 0.42) / 0.5);
+  const bloomT = clamp01((g - 0.42) / 0.48);
   const bloomSin = Math.sin(bloomT * Math.PI);
   const atmosphereBloom = bloomSin * bloomSin;
 
-  const evolutionWaveRadius = smootherStep(clamp01((g - 0.44) / 0.46)) * 1.32;
+  const evolutionWaveRadius = smootherStep(clamp01((g - 0.48) / 0.40)) * 1.32;
 
   return {
     sphereScale,

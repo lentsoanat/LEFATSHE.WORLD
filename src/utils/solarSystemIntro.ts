@@ -143,12 +143,15 @@ export interface SolarSystemFrameState {
 }
 
 /** Total duration of the Solar System -> Smooth Banked Fly-In -> Naturally Rotating Earth sequence (ms). */
-export const SOLAR_INTRO_DURATION_MS = 6200;
+export const SOLAR_INTRO_DURATION_MS = 5800;
 
 /** Normalized phase boundary constants. */
-export const PHASE_ORBIT_END = 0.25;
-export const PHASE_WARP_END = 0.72;
-export const HANDOFF_START_T = 0.91;
+export const PHASE_ORBIT_END = 0.24;
+export const PHASE_WARP_END = 0.68;
+/** Handoff triggers the exact moment the zoom & elastic bounce settle so countries are already flying in seamlessly. */
+export const HANDOFF_START_T = 0.80;
+/** SolarSystemIntroCanvas holds opaque while GlobeAssemblyCanvas's matching glossy sphere blends in on top, then fades cleanly. */
+export const HANDOFF_FADE_START_T = 0.87;
 
 /** Base camera vertical FOV in degrees when at rest/locked. */
 export const BASE_CAMERA_FOV_DEG = 42;
@@ -189,22 +192,22 @@ export function getSolarIntroThemePalette(visualTheme: VisualTheme): SolarIntroT
       asteroidColorHex: '#8E99A8',
       asteroidAccentHex: '#B0BAC7',
       earthOceanStops: [
-        '#1758A6',
-        '#206EC2',
-        '#308AD9',
-        '#43A0EE',
-        '#308AD9',
-        '#206EC2',
-        '#154E94',
+        '#2A79CA',
+        '#3D92E2',
+        '#57AAF2',
+        '#75C1F9',
+        '#57AAF2',
+        '#3D92E2',
+        '#246BB8',
       ],
-      earthCurrentBrightRgb: '186, 230, 253',
-      earthCurrentDarkRgb: '15, 76, 140',
-      earthGraticuleRgba: 'rgba(224, 242, 254, 0.26)',
-      earthMistRgba: 'rgba(255, 255, 255, 0.62)',
-      earthEmissiveStartHex: '#1D62AD',
-      earthEmissiveEndHex: '#6FA9DF',
+      earthCurrentBrightRgb: '224, 242, 254',
+      earthCurrentDarkRgb: '21, 94, 168',
+      earthGraticuleRgba: 'rgba(224, 242, 254, 0.22)',
+      earthMistRgba: 'rgba(255, 255, 255, 0.56)',
+      earthEmissiveStartHex: '#236FC0',
+      earthEmissiveEndHex: '#3585D4',
       earthTintStartHex: '#FFFFFF',
-      earthTintEndHex: '#D8EAFA',
+      earthTintEndHex: '#F4FAFF',
       earthAtmoHex: '#38BDF8',
       earthTwilightHex: '#F59E0B',
       earthAtmoIntensity: 0.44,
@@ -248,22 +251,22 @@ export function getSolarIntroThemePalette(visualTheme: VisualTheme): SolarIntroT
     asteroidColorHex: '#7A7269',
     asteroidAccentHex: '#A89F94',
     earthOceanStops: [
-      '#061733',
-      '#0B2B58',
-      '#114380',
-      '#165399',
-      '#114380',
-      '#0B2B58',
-      '#05142C',
+      '#071A3C',
+      '#0C3166',
+      '#134A8E',
+      '#1A60B0',
+      '#134A8E',
+      '#0C3166',
+      '#061634',
     ],
     earthCurrentBrightRgb: '56, 189, 248',
-    earthCurrentDarkRgb: '4, 18, 42',
-    earthGraticuleRgba: 'rgba(125, 211, 252, 0.15)',
-    earthMistRgba: 'rgba(224, 242, 254, 0.56)',
-    earthEmissiveStartHex: '#06152B',
-    earthEmissiveEndHex: '#081326',
+    earthCurrentDarkRgb: '5, 22, 52',
+    earthGraticuleRgba: 'rgba(125, 211, 252, 0.14)',
+    earthMistRgba: 'rgba(224, 242, 254, 0.48)',
+    earthEmissiveStartHex: '#081E42',
+    earthEmissiveEndHex: '#0A254E',
     earthTintStartHex: '#FFFFFF',
-    earthTintEndHex: '#7FA0C6',
+    earthTintEndHex: '#E8F4FF',
     earthAtmoHex: '#38BDF8',
     earthTwilightHex: '#FB923C',
     earthAtmoIntensity: 0.56,
@@ -468,13 +471,14 @@ export function smoothStep(u: number): number {
 
 /**
  * Smooth, C²-windowed damped elastic arrival factor around 1.0.
- * As the camera finishes flying in toward Earth (g ∈ [0.60, HANDOFF_START_T]), inertial
- * momentum glides gently ~4.8% closer (Earth smoothly swells with a cushioned elastic feel),
- * then rebounds softly ~1.7% and settles to exact 1.000 at HANDOFF_START_T with zero discontinuity.
+ * As the camera finishes flying in toward Earth (g ∈ [0.56, HANDOFF_START_T]), inertial
+ * momentum glides gently ~4.6% closer (Earth smoothly swells with a cushioned elastic feel),
+ * then rebounds softly ~1.6% and settles to exact 1.000 right at HANDOFF_START_T so
+ * countries immediately stream in with zero pause or separate step.
  */
 export function computeElasticArrivalFactor(progress: number): number {
   const g = clamp01(progress);
-  const start = 0.60;
+  const start = 0.54;
   const end = HANDOFF_START_T;
   if (g <= start || g >= end) return 1;
   const u = (g - start) / (end - start);
@@ -549,11 +553,11 @@ export function computeEarthContinuousSpin(progress: number, extraSec = 0): {
   const durSec = SOLAR_INTRO_DURATION_MS / 1000;
   const extra = Math.max(0, extraSec);
 
-  // Smooth C¹ ramp-down of the extra approach spin across g ∈ [0.64, 0.90]
-  // ω(g) = EARTH_LOCK_SPIN_RAD_PER_SEC + EARTH_APPROACH_EXTRA_RAD_PER_SEC * (1 - smoothStep((g - 0.64) / 0.26))
+  // Smooth C¹ ramp-down of the extra approach spin across g ∈ [0.56, 0.80]
+  // ω(g) = EARTH_LOCK_SPIN_RAD_PER_SEC + EARTH_APPROACH_EXTRA_RAD_PER_SEC * (1 - smoothStep((g - 0.56) / 0.24))
   // Analytic antiderivative of (1 - smoothStep(u)) = 1 - u^3 + 0.5*u^4 over [0, u]
-  const rampStart = 0.64;
-  const rampSpan = 0.26;
+  const rampStart = 0.56;
+  const rampSpan = 0.24;
 
   let extraIntegralNorm = 0;
   if (g <= rampStart) {
@@ -700,20 +704,20 @@ export function evaluateSolarSystemIntroFrame(params: {
   const approachDy = 0.16 / approachDirLen;
   const approachDz = 0.934 / approachDirLen;
 
-  // Single C²-continuous logarithmic flight zoom progression from far distance to exact lockDist (g: 0 -> 0.78)
-  const flightU = clamp01(g / 0.78);
+  // Single C²-continuous logarithmic flight zoom progression from far distance to exact lockDist (g: 0 -> 0.74)
+  const flightU = clamp01(g / 0.74);
   const zoomCurve = 0.14 * smoothStep(flightU) + 0.86 * smootherStep(flightU);
   const baseLogDist = Math.exp(
     Math.log(Math.max(0.1, startDist)) * (1 - zoomCurve) +
       Math.log(Math.max(0.1, lockDist)) * zoomCurve
   );
 
-  // Smooth elastic arrival multiplier (breathes slightly closer then cushions to exact 1.000)
+  // Smooth elastic arrival multiplier (breathes slightly closer then cushions to exact 1.000 at HANDOFF_START_T)
   const elasticFactor = computeElasticArrivalFactor(g);
   const cameraDist = baseLogDist * elasticFactor;
 
   // Sweeping S-banked flight trajectory curving gracefully across the inner solar system
-  const dirBlend = smootherStep(clamp01(g / 0.77));
+  const dirBlend = smootherStep(clamp01(g / 0.73));
   const arcSwing = Math.sin(dirBlend * Math.PI) * 0.145;
   const diveDip = Math.sin(dirBlend * Math.PI) * 0.055;
   let dx = startDx + (approachDx - startDx) * dirBlend - arcSwing;
@@ -736,14 +740,14 @@ export function evaluateSolarSystemIntroFrame(params: {
     y: -1.1,
     z: earthPos.z * 0.56,
   };
-  const targetBlend = smootherStep(clamp01(g / 0.44));
+  const targetBlend = smootherStep(clamp01(g / 0.42));
   const cameraTarget: Vec3Tuple = {
     x: establishTarget.x + (earthPos.x - establishTarget.x) * targetBlend,
     y: establishTarget.y + (earthPos.y - establishTarget.y) * targetBlend,
     z: establishTarget.z + (earthPos.z - establishTarget.z) * targetBlend,
   };
 
-  // Silky forward-flight FOV breath, banked camera roll, & starlight streaming during approach (0.14 -> 0.72)
+  // Silky forward-flight FOV breath, banked camera roll, & starlight streaming during approach (0.14 -> PHASE_WARP_END)
   const speedWindow = clamp01((g - 0.14) / (PHASE_WARP_END - 0.14));
   const speedBell = g > 0.14 && g < PHASE_WARP_END ? Math.sin(Math.pow(speedWindow, 0.92) * Math.PI) : 0;
   const warpIntensity = clamp01(speedBell * speedBell);
@@ -753,29 +757,31 @@ export function evaluateSolarSystemIntroFrame(params: {
   const cameraRollRad = warpIntensity > 0 ? -0.095 * warpIntensity : 0;
 
   // Orbit lines & comet trails stay crisp during far-distance vista, then dissolve gently as we approach Earth
-  const orbitLinesOpacity = 1 - smootherStep(clamp01((g - 0.20) / 0.36));
+  const orbitLinesOpacity = 1 - smootherStep(clamp01((g - 0.18) / 0.34));
 
   // Staggered C² velvet fade-out for surrounding solar bodies so nothing ever snaps off:
   // Asteroid Belt & outer/inner planets dissolve softly as we sweep past them toward Earth,
-  // the Sun dims gracefully as Earth fills our view, and Earth's Moon lingers gently then melts away.
-  const asteroidBeltOpacity = 1 - smootherStep(clamp01((g - 0.28) / 0.38));
-  const distantPlanetsOpacity = 1 - smootherStep(clamp01((g - 0.34) / 0.40));
-  const sunOpacity = 1 - smootherStep(clamp01((g - 0.44) / 0.38));
-  const moonFadeU = smootherStep(clamp01((g - 0.56) / 0.32));
-  const moonOpacity = 1 - smootherStep(moonFadeU * 0.35 + clamp01((g - 0.56) / 0.32) * 0.65);
+  // the Sun dims gracefully as Earth fills our view, and Earth's Moon lingers gently then melts away before handoff.
+  const asteroidBeltOpacity = 1 - smootherStep(clamp01((g - 0.24) / 0.34));
+  const distantPlanetsOpacity = 1 - smootherStep(clamp01((g - 0.30) / 0.36));
+  const sunOpacity = 1 - smootherStep(clamp01((g - 0.36) / 0.36));
+  const moonFadeU = clamp01((g - 0.46) / 0.32);
+  const moonOpacity = 1 - smootherStep(moonFadeU);
 
   // Subtle locator halo around tiny distant Earth so the eye immediately spots our destination
   const earthBeaconOpacity =
-    (1 - smootherStep(clamp01((g - 0.26) / 0.20))) * smootherStep(clamp01(g / 0.09));
+    (1 - smootherStep(clamp01((g - 0.24) / 0.20))) * smootherStep(clamp01(g / 0.09));
 
   // Continuous, strictly monotonic eastward Earth spin (never stalls or reverses)
   const spin = computeEarthContinuousSpin(g, extraSec);
 
-  // Seamless handoff window (HANDOFF_START_T -> 1.00) when GlobeAssemblyCanvas starts right underneath
+  // Seamless handoff window: countries begin streaming in right at HANDOFF_START_T (exact bounce settle),
+  // while SolarSystemIntroCanvas holds opaque until HANDOFF_FADE_START_T so GlobeAssemblyCanvas's matching
+  // glossy sphere reaches 100% alpha on top with zero opacity dip before SolarSystemIntroCanvas fades out.
   const handoffStarted = g >= HANDOFF_START_T;
-  const handoffU = clamp01((g - HANDOFF_START_T) / (1 - HANDOFF_START_T));
-  const canvasOpacity = extraSec > 0 ? 1 : 1 - smootherStep(handoffU);
-  const themeBackdropBlend = smootherStep(clamp01((g - 0.64) / 0.30));
+  const handoffFadeU = clamp01((g - HANDOFF_FADE_START_T) / (1 - HANDOFF_FADE_START_T));
+  const canvasOpacity = extraSec > 0 ? 1 : 1 - smootherStep(handoffFadeU);
+  const themeBackdropBlend = smootherStep(clamp01((g - 0.54) / 0.26));
 
   return {
     progress: g,

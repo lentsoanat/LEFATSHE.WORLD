@@ -5,12 +5,15 @@ import type { ProjectionMode, VisualTheme } from '../types/atlas';
 import type { WorldFeatureProperties } from '../services/dataService';
 import {
   PLANET_ASSEMBLY_DURATION_MS,
+  SOLAR_HANDOFF_ASSEMBLY_PREROLL,
   buildPlanetAssemblyPlan,
+  clamp01,
   computeRotatingAssemblyLambda,
   evaluateCountryAssemblyFrame,
   evaluateGlobeThudImpulse,
   evaluatePlanetEvolutionStage,
   isCoordOnVisibleHemisphere,
+  smootherStep,
   type GlobeThudImpact,
 } from '../utils/planetAssembly';
 import { ATLAS_NATURAL_SPIN_DEG_PER_SEC } from '../utils/solarSystemIntro';
@@ -30,6 +33,7 @@ interface GlobeAssemblyCanvasProps {
   visualTheme: VisualTheme;
   showGraticule: boolean;
   useThreeUnderlay: boolean;
+  expectThreeUnderlay?: boolean;
   fromSolarIntro?: boolean;
   naturalSpinEnabled?: boolean;
   onThreeReveal?: (alpha: number) => void;
@@ -81,6 +85,7 @@ export function GlobeAssemblyCanvas({
   visualTheme,
   showGraticule,
   useThreeUnderlay,
+  expectThreeUnderlay = false,
   fromSolarIntro = false,
   naturalSpinEnabled = true,
   onThreeReveal,
@@ -106,11 +111,15 @@ export function GlobeAssemblyCanvas({
   // smoothly blends in-place without EVER restarting the planetary evolution from 0.
   const useThreeRef = useRef(useThreeUnderlay);
   useThreeRef.current = useThreeUnderlay;
+  const expectThreeRef = useRef(expectThreeUnderlay);
+  expectThreeRef.current = expectThreeUnderlay;
   const themeRef = useRef(visualTheme);
   themeRef.current = visualTheme;
   const naturalSpinRef = useRef(naturalSpinEnabled);
   naturalSpinRef.current = naturalSpinEnabled;
-  const elapsedMsRef = useRef(0);
+  const elapsedMsRef = useRef(
+    fromSolarIntro ? PLANET_ASSEMBLY_DURATION_MS * SOLAR_HANDOFF_ASSEMBLY_PREROLL : 0
+  );
   const dampedThreeAlphaRef = useRef(0);
 
   // Snapshot initial projection & camera framing once so external state updates never restart mid-flight.
@@ -214,13 +223,15 @@ export function GlobeAssemblyCanvas({
         : pieces;
     const visCount = visiblePieces.length;
     if (visCount > 1) {
-      const startBase = fromSolarIntro ? 0.06 : 0.03;
-      const startSpan = 0.49;
+      // When coming from the solar zoom-in, launch the leading continental wave immediately (startBase = 0)
+      // so countries are already streaming in the exact instant the elastic bounce settles.
+      const startBase = fromSolarIntro ? 0.0 : 0.025;
+      const startSpan = 0.47;
       for (let i = 0; i < visCount; i++) {
         const frac = i / (visCount - 1);
-        const startT = startBase + Math.pow(frac, 0.93) * startSpan;
+        const startT = startBase + Math.pow(frac, 0.92) * startSpan;
         visiblePieces[i].startT = startT;
-        visiblePieces[i].endT = Math.min(0.84, startT + 0.29);
+        visiblePieces[i].endT = Math.min(0.80, startT + 0.28);
       }
     }
 
@@ -388,7 +399,18 @@ export function GlobeAssemblyCanvas({
       const theme = themeRef.current;
       const isLight = theme === 'light';
       const isPhotoreal = theme === 'photoreal';
-      const oceanAlpha = hasThree ? 1 - effectiveThreeReveal : 1;
+      // Lossless two-way sphere compositing (combined alpha === 1.000 at every frame):
+      // 1) From SolarSystemIntroCanvas (z-[14], opaque while g in [0.80, 0.87]):
+      //    blend our matching glossy ocean sphere 0 -> 1 smoothly across progress [0.105, 0.215].
+      // 2) Into ThreeEarthCanvas (z-[2]): hold our glossy ocean opaque until ThreeEarthCanvas
+      //    is nearly 1.0 underneath, then dissolve smoothly into the live glossy 3D Earth.
+      const solarBridgeAlpha = fromSolarIntro
+        ? smootherStep(clamp01((progress - SOLAR_HANDOFF_ASSEMBLY_PREROLL) / 0.11))
+        : 1;
+      const threeReadyGate = hasThree
+        ? smootherStep(clamp01((effectiveThreeReveal - 0.80) / 0.20))
+        : 0;
+      const oceanAlpha = solarBridgeAlpha * (1 - (1 - stage.oceanSphereAlpha) * threeReadyGate);
       const effectiveSphereScale = fromSolarIntro ? 1 : stage.sphereScale;
       const curRadius = projectionMode === '3d' ? radius * effectiveSphereScale : radius;
 
@@ -419,22 +441,23 @@ export function GlobeAssemblyCanvas({
         ctx.translate(-cx, -cy);
       }
 
-      // 1. Primordial Rotating Ocean Sphere & Evolving Atmospheric Halo (3D mode)
+      // 1. Continuously Glossy Rotating Ocean Sphere & Evolving Atmospheric Halo (3D mode)
       if (projectionMode === '3d') {
         const haloAlpha =
-          Math.max(0, 1 - effectiveThreeReveal * 0.72) +
-          stage.atmosphereBloom * 0.24 +
-          thud.shockIntensity * 0.14;
+          solarBridgeAlpha *
+          (Math.max(0, 1 - effectiveThreeReveal * 0.72) +
+            stage.atmosphereBloom * 0.22 +
+            thud.shockIntensity * 0.12);
         if (haloAlpha > 0.01) {
-          const outerR = curRadius * (1.17 + stage.atmosphereBloom * 0.055 + thud.shockIntensity * 0.014);
+          const outerR = curRadius * (1.17 + stage.atmosphereBloom * 0.05 + thud.shockIntensity * 0.014);
           const atmoGrad = ctx.createRadialGradient(cx, cy, curRadius * 0.80, cx, cy, outerR);
           if (isLight) {
             atmoGrad.addColorStop(0, `rgba(14, 165, 233, ${(0.22 * haloAlpha).toFixed(3)})`);
             atmoGrad.addColorStop(0.55, `rgba(56, 189, 248, ${(0.09 * haloAlpha).toFixed(3)})`);
             atmoGrad.addColorStop(1, 'rgba(56, 189, 248, 0)');
           } else {
-            atmoGrad.addColorStop(0, `rgba(56, 189, 248, ${(0.30 * haloAlpha).toFixed(3)})`);
-            atmoGrad.addColorStop(0.52, `rgba(14, 165, 233, ${(0.12 * haloAlpha).toFixed(3)})`);
+            atmoGrad.addColorStop(0, `rgba(56, 189, 248, ${(0.32 * haloAlpha).toFixed(3)})`);
+            atmoGrad.addColorStop(0.52, `rgba(14, 165, 233, ${(0.13 * haloAlpha).toFixed(3)})`);
             atmoGrad.addColorStop(1, 'rgba(14, 165, 233, 0)');
           }
           ctx.fillStyle = atmoGrad;
@@ -443,47 +466,101 @@ export function GlobeAssemblyCanvas({
           ctx.fill();
         }
 
-        // Bare primordial blue ocean ball smoothly dissolving into the living Three.js 3D Earth
+        // Lustrous glossy sapphire ocean sphere matching SolarSystemIntroCanvas & ThreeEarthCanvas
         if (oceanAlpha > 0.008) {
           ctx.save();
           ctx.beginPath();
           ctx.arc(cx, cy, curRadius, 0, Math.PI * 2);
+          ctx.clip();
+
+          // 1a. Rich sapphire spherical ocean shading lit from upper-left (-0.30R, -0.26R)
           const oceanGrad = ctx.createRadialGradient(
-            cx - curRadius * 0.28,
-            cy - curRadius * 0.28,
-            curRadius * 0.06,
+            cx - curRadius * 0.30,
+            cy - curRadius * 0.26,
+            curRadius * 0.05,
             cx,
             cy,
-            curRadius * 1.06
+            curRadius * 1.05
           );
           if (isLight) {
-            oceanGrad.addColorStop(0, '#DCEEFD');
-            oceanGrad.addColorStop(0.58, '#B8D5F0');
-            oceanGrad.addColorStop(1, '#85AFDA');
+            oceanGrad.addColorStop(0, '#A2DCFD');
+            oceanGrad.addColorStop(0.34, '#60B4F3');
+            oceanGrad.addColorStop(0.72, '#3488D8');
+            oceanGrad.addColorStop(1, '#1E5FA8');
           } else if (isPhotoreal) {
-            oceanGrad.addColorStop(0, '#123564');
-            oceanGrad.addColorStop(0.56, '#081B36');
-            oceanGrad.addColorStop(1, '#020814');
+            oceanGrad.addColorStop(0, '#2363AA');
+            oceanGrad.addColorStop(0.36, '#133E7A');
+            oceanGrad.addColorStop(0.72, '#0A224A');
+            oceanGrad.addColorStop(1, '#040D20');
           } else {
-            oceanGrad.addColorStop(0, '#163156');
-            oceanGrad.addColorStop(0.58, '#0A1931');
-            oceanGrad.addColorStop(1, '#050A15');
+            oceanGrad.addColorStop(0, '#2260A6');
+            oceanGrad.addColorStop(0.38, '#133D78');
+            oceanGrad.addColorStop(0.74, '#0A224A');
+            oceanGrad.addColorStop(1, '#040D20');
           }
           ctx.globalAlpha = oceanAlpha;
           ctx.fillStyle = oceanGrad;
-          ctx.fill();
+          ctx.fillRect(cx - curRadius - 1, cy - curRadius - 1, curRadius * 2 + 2, curRadius * 2 + 2);
 
-          // Live rotating latitude/longitude meridian web so Earth's natural rotation is unmistakably alive!
+          // 1b. Live rotating latitude/longitude meridian web so Earth's natural rotation is unmistakably alive
           if (showGrat) {
-            ctx.clip();
             ctx.strokeStyle = isLight
-              ? 'rgba(15, 23, 42, 0.095)'
-              : 'rgba(125, 211, 252, 0.13)';
+              ? 'rgba(224, 242, 254, 0.22)'
+              : 'rgba(125, 211, 252, 0.14)';
             ctx.lineWidth = 0.7;
             ctx.beginPath();
             livePath3d(GRATICULE_GEO);
             ctx.stroke();
           }
+
+          // 1c. Broad studio clearcoat reflection bloom aligned with ThreeEarthCanvas upper-left sunKey
+          const specX = cx - curRadius * 0.31;
+          const specY = cy - curRadius * 0.24;
+          const broadGloss = ctx.createRadialGradient(
+            specX,
+            specY,
+            curRadius * 0.02,
+            specX,
+            specY,
+            curRadius * 0.56
+          );
+          broadGloss.addColorStop(0, isLight ? 'rgba(255, 255, 255, 0.56)' : 'rgba(224, 242, 254, 0.44)');
+          broadGloss.addColorStop(0.38, isLight ? 'rgba(224, 242, 254, 0.24)' : 'rgba(125, 211, 252, 0.16)');
+          broadGloss.addColorStop(1, 'rgba(125, 211, 252, 0)');
+          ctx.fillStyle = broadGloss;
+          ctx.fillRect(cx - curRadius - 1, cy - curRadius - 1, curRadius * 2 + 2, curRadius * 2 + 2);
+
+          // 1d. Curved liquid-glass studio softbox core matching WebGL clearcoat reflection 1:1
+          ctx.save();
+          ctx.translate(cx - curRadius * 0.31, cy - curRadius * 0.24);
+          ctx.rotate(-0.55);
+          ctx.scale(1, 0.88);
+          const crispSpec = ctx.createRadialGradient(0, 0, curRadius * 0.01, 0, 0, curRadius * 0.22);
+          crispSpec.addColorStop(0, isLight ? 'rgba(255, 255, 255, 0.88)' : 'rgba(252, 253, 255, 0.82)');
+          crispSpec.addColorStop(0.38, isLight ? 'rgba(255, 255, 255, 0.46)' : 'rgba(224, 242, 254, 0.38)');
+          crispSpec.addColorStop(0.74, isLight ? 'rgba(224, 242, 254, 0.12)' : 'rgba(186, 230, 253, 0.10)');
+          crispSpec.addColorStop(1, 'rgba(255, 255, 255, 0)');
+          ctx.fillStyle = crispSpec;
+          ctx.beginPath();
+          ctx.arc(0, 0, curRadius * 0.22, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.restore();
+
+          // 1e. Inner Rayleigh Fresnel limb gloss ring hugging the curved horizon
+          const innerRim = ctx.createRadialGradient(
+            cx,
+            cy,
+            curRadius * 0.76,
+            cx,
+            cy,
+            curRadius
+          );
+          innerRim.addColorStop(0, 'rgba(56, 189, 248, 0)');
+          innerRim.addColorStop(0.72, isLight ? 'rgba(186, 230, 253, 0.14)' : 'rgba(56, 189, 248, 0.14)');
+          innerRim.addColorStop(1, isLight ? 'rgba(224, 242, 254, 0.36)' : 'rgba(125, 211, 252, 0.34)');
+          ctx.fillStyle = innerRim;
+          ctx.fillRect(cx - curRadius - 1, cy - curRadius - 1, curRadius * 2 + 2, curRadius * 2 + 2);
+
           ctx.restore();
         }
       } else if (graticulePath2d) {
@@ -697,29 +774,53 @@ export function GlobeAssemblyCanvas({
         ctx.fillRect(0, 0, width, height);
       }
 
-      // Spherical depth lighting over locked landmasses (fades gently as Three.js real 3D lighting takes over)
-      if (projectionMode === '3d' && oceanAlpha > 0.02) {
+      // Continuous glossy clearcoat sheen over locked landmasses so the globe stays lustrous
+      // throughout country plug-in and blends invisibly into the final glossy 3D Earth + SVG sheen
+      if (projectionMode === '3d') {
+        const glossVeilAlpha = 0.72 + 0.28 * oceanAlpha;
         const lightGrad = ctx.createRadialGradient(
-          cx - curRadius * 0.3,
-          cy - curRadius * 0.28,
-          curRadius * 0.05,
+          cx - curRadius * 0.30,
+          cy - curRadius * 0.26,
+          curRadius * 0.04,
           cx,
           cy,
           curRadius * 1.04
         );
         if (isLight) {
-          lightGrad.addColorStop(0, `rgba(255, 255, 255, ${(0.20 * oceanAlpha).toFixed(3)})`);
-          lightGrad.addColorStop(0.6, 'rgba(255, 255, 255, 0)');
-          lightGrad.addColorStop(1, `rgba(15, 23, 42, ${(0.20 * oceanAlpha).toFixed(3)})`);
+          lightGrad.addColorStop(0, `rgba(255, 255, 255, ${(0.24 * glossVeilAlpha).toFixed(3)})`);
+          lightGrad.addColorStop(0.45, `rgba(224, 242, 254, ${(0.08 * glossVeilAlpha).toFixed(3)})`);
+          lightGrad.addColorStop(0.75, 'rgba(255, 255, 255, 0)');
+          lightGrad.addColorStop(1, `rgba(15, 23, 42, ${(0.16 * glossVeilAlpha).toFixed(3)})`);
         } else {
-          lightGrad.addColorStop(0, `rgba(186, 230, 253, ${(0.14 * oceanAlpha).toFixed(3)})`);
-          lightGrad.addColorStop(0.55, 'rgba(0, 0, 0, 0)');
-          lightGrad.addColorStop(0.86, `rgba(2, 6, 23, ${(0.22 * oceanAlpha).toFixed(3)})`);
-          lightGrad.addColorStop(1, `rgba(2, 6, 23, ${(0.44 * oceanAlpha).toFixed(3)})`);
+          lightGrad.addColorStop(0, `rgba(224, 242, 254, ${(0.22 * glossVeilAlpha).toFixed(3)})`);
+          lightGrad.addColorStop(0.42, `rgba(125, 211, 252, ${(0.07 * glossVeilAlpha).toFixed(3)})`);
+          lightGrad.addColorStop(0.68, 'rgba(0, 0, 0, 0)');
+          lightGrad.addColorStop(0.88, `rgba(2, 6, 23, ${(0.18 * glossVeilAlpha).toFixed(3)})`);
+          lightGrad.addColorStop(1, `rgba(2, 6, 23, ${(0.34 * glossVeilAlpha).toFixed(3)})`);
         }
         ctx.globalAlpha = 1;
         ctx.fillStyle = lightGrad;
         ctx.fillRect(0, 0, width, height);
+
+        // Subtle curved specular clearcoat arc gliding over settled landmasses
+        ctx.save();
+        ctx.translate(cx - curRadius * 0.33, cy - curRadius * 0.29);
+        ctx.rotate(-0.62);
+        ctx.scale(1, 0.56);
+        const topSpec = ctx.createRadialGradient(0, 0, curRadius * 0.01, 0, 0, curRadius * 0.24);
+        topSpec.addColorStop(
+          0,
+          isLight
+            ? `rgba(255, 255, 255, ${(0.26 * glossVeilAlpha).toFixed(3)})`
+            : `rgba(240, 249, 255, ${(0.20 * glossVeilAlpha).toFixed(3)})`
+        );
+        topSpec.addColorStop(0.55, 'rgba(224, 242, 254, 0.05)');
+        topSpec.addColorStop(1, 'rgba(255, 255, 255, 0)');
+        ctx.fillStyle = topSpec;
+        ctx.beginPath();
+        ctx.arc(0, 0, curRadius * 0.24, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
       }
 
       ctx.restore(); // End sphere clip
@@ -818,6 +919,7 @@ export function GlobeAssemblyCanvas({
     };
 
     let smoothDtMs = 16.67;
+    let threeWaitMs = 0;
 
     const tick = (now: number) => {
       if (cancelled) return;
@@ -826,7 +928,20 @@ export function GlobeAssemblyCanvas({
       lastTs = now;
       smoothDtMs = isSoftwareGl ? rawDtMs : smoothDtMs + (rawDtMs - smoothDtMs) * 0.30;
       const dtMs = isSoftwareGl ? rawDtMs : Math.min(38, Math.max(4, smoothDtMs));
-      elapsedMsRef.current += dtMs;
+
+      const preProgress = Math.max(0, Math.min(1, elapsedMsRef.current / PLANET_ASSEMBLY_DURATION_MS));
+      const waitingForThree =
+        expectThreeRef.current &&
+        !useThreeRef.current &&
+        preProgress >= 0.90 &&
+        threeWaitMs < 1800;
+      if (waitingForThree) {
+        threeWaitMs += dtMs;
+        // Gently pace final dissolve so ThreeEarthCanvas paints its first glossy frame underneath
+        elapsedMsRef.current += dtMs * 0.16;
+      } else {
+        elapsedMsRef.current += dtMs;
+      }
 
       const progress = Math.max(0, Math.min(1, elapsedMsRef.current / PLANET_ASSEMBLY_DURATION_MS));
       drawFrame(progress, dtMs / 1000, now);
@@ -867,7 +982,7 @@ export function GlobeAssemblyCanvas({
       data-testid="globe-assembly-canvas"
       data-assembly-projection={projectionMode}
       style={{ width: `${width}px`, height: `${height}px` }}
-      className="pointer-events-none absolute inset-0 z-[16] block will-change-[opacity]"
+      className="pointer-events-none absolute inset-0 z-[18] block will-change-[opacity]"
     />
   );
 }
