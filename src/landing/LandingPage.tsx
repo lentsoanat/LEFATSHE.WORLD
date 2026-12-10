@@ -363,16 +363,16 @@ export default function LandingPage() {
       {/* Viewport-Fixed 3D Scroll-Rotating Globe Backdrop (never scrolls away with content) */}
       <LandingAtlasBackdrop theme={theme} />
 
-      {/* Clean 3-Zone Stationary Liquid Glass Header */}
+      {/* Clean 3-Zone Stationary Liquid Glass Header (Sticky + Safe-Area Aware for iOS & Android) */}
       <header
         data-testid="landing-header"
-        className="fixed top-0 inset-x-0 z-40 liquid-glass-nav transition-colors"
+        className="sticky top-0 inset-x-0 z-40 liquid-glass-nav pt-[var(--safe-top)] pl-[var(--safe-left)] pr-[var(--safe-right)] transition-colors"
       >
-        <div className="mx-auto flex w-full max-w-6xl items-center justify-between gap-6 px-5 py-3.5">
+        <div className="mx-auto flex w-full max-w-6xl items-center justify-between gap-2.5 px-3.5 py-2.5 sm:gap-6 sm:px-5 sm:py-3.5">
           <a
             href="/"
             onClick={handleSpaClick('/')}
-            className={`inline-flex items-center gap-2.5 font-display text-sm sm:text-base font-bold tracking-wide whitespace-nowrap shrink-0 ${
+            className={`inline-flex items-center gap-2 sm:gap-2.5 font-display text-sm sm:text-base font-bold tracking-wide whitespace-nowrap shrink-0 ${
               light ? 'text-slate-950' : 'text-white'
             }`}
           >
@@ -418,11 +418,11 @@ export default function LandingPage() {
             href={primaryHref}
             onClick={handleSpaClick(primaryHref)}
             data-testid="landing-header-open-atlas"
-            className="glass-interactive group inline-flex min-h-[42px] items-center gap-2 rounded-full bg-gradient-to-r from-cyan-300 via-cyan-400 to-sky-400 px-5 py-2 text-sm font-bold text-slate-950 shadow-[0_8px_24px_-6px_rgba(34,211,238,0.55)] ring-1 ring-white/50 hover:-translate-y-0.5 hover:from-cyan-200 hover:to-sky-300 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cyan-300 whitespace-nowrap shrink-0"
+            className="glass-interactive group inline-flex min-h-[40px] sm:min-h-[42px] items-center gap-1.5 sm:gap-2 rounded-full bg-gradient-to-r from-cyan-300 via-cyan-400 to-sky-400 px-3.5 sm:px-5 py-2 text-xs sm:text-sm font-bold text-slate-950 shadow-[0_8px_24px_-6px_rgba(34,211,238,0.55)] ring-1 ring-white/50 hover:-translate-y-0.5 hover:from-cyan-200 hover:to-sky-300 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cyan-300 whitespace-nowrap shrink-0"
           >
             <span>Open the Atlas</span>
             <ArrowRight
-              className="h-4 w-4 transition-transform duration-200 group-hover:translate-x-0.5"
+              className="h-3.5 w-3.5 sm:h-4 sm:w-4 transition-transform duration-200 group-hover:translate-x-0.5"
               aria-hidden="true"
             />
           </a>
@@ -440,10 +440,10 @@ export default function LandingPage() {
         </div>
       </header>
 
-      <main className="relative z-10 pt-[72px]">
+      <main className="relative z-10 overflow-x-clip">
         {/* Spatial Hero Section over Fixed Rotating 3D Globe */}
         <section className="relative">
-          <div className="mx-auto grid min-h-[calc(100svh-4.5rem)] w-full max-w-6xl items-center gap-10 px-5 py-12 sm:py-16 lg:grid-cols-[1.12fr_0.88fr] lg:gap-12">
+          <div className="mx-auto grid min-h-[calc(100svh-4.5rem)] w-full max-w-6xl items-center gap-10 px-4 py-10 sm:px-5 sm:py-16 lg:grid-cols-[1.12fr_0.88fr] lg:gap-12">
             {/* Left Column: Clear Global Value Proposition & Big Primary CTA */}
             <div>
               <p
@@ -805,7 +805,7 @@ export default function LandingPage() {
         <section
           id="what-is-an-atlas"
           data-testid="atlas-definition-section"
-          className="mx-auto max-w-6xl scroll-mt-24 px-5 pt-16 pb-8 sm:pt-20"
+          className="mx-auto max-w-6xl scroll-mt-[calc(var(--safe-top)+5.25rem)] px-5 pt-16 pb-8 sm:pt-20"
           aria-label="What is an atlas?"
         >
           <div className="liquid-glass-card rounded-3xl p-6 sm:p-10">
@@ -907,7 +907,7 @@ export default function LandingPage() {
         {/* Clear Summary of Everything You Can Get From the App */}
         <section
           id="features"
-          className="mx-auto max-w-6xl scroll-mt-24 px-5 py-14 sm:py-18"
+          className="mx-auto max-w-6xl scroll-mt-[calc(var(--safe-top)+5.25rem)] px-5 py-14 sm:py-18"
           aria-label="What you can explore in LEFATSHE.WORLD"
         >
           <div className="max-w-2xl">
@@ -1002,7 +1002,7 @@ export default function LandingPage() {
         {/* Today's Live Global Snapshot */}
         <section
           id="live-pulse"
-          className="mx-auto max-w-6xl scroll-mt-24 px-5 pb-16 sm:pb-20"
+          className="mx-auto max-w-6xl scroll-mt-[calc(var(--safe-top)+5.25rem)] px-5 pb-16 sm:pb-20"
           aria-label="Live global public snapshot"
         >
           <div className="liquid-glass-card rounded-3xl p-6 sm:p-8">
@@ -1156,7 +1156,7 @@ export default function LandingPage() {
         {/* Plain-Language Data Sources & Freshness */}
         <section
           id="sources"
-          className="mx-auto max-w-6xl scroll-mt-24 px-5 pb-16 sm:pb-20"
+          className="mx-auto max-w-6xl scroll-mt-[calc(var(--safe-top)+5.25rem)] px-5 pb-16 sm:pb-20"
           aria-label="Data sources and freshness"
         >
           <div className="max-w-2xl">

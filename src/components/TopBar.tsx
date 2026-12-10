@@ -172,6 +172,8 @@ export function TopBar({
   const displayMenuOpen = activePopover === 'display';
   const searchOpen = activePopover === 'search';
 
+  const headerOuterRef = useRef<HTMLElement>(null);
+  const headerBarRef = useRef<HTMLDivElement>(null);
   const searchWrapRef = useRef<HTMLDivElement>(null);
   const regionMenuRef = useRef<HTMLDivElement>(null);
   const regionButtonRef = useRef<HTMLButtonElement>(null);
@@ -179,6 +181,40 @@ export function TopBar({
   const desktopSearchInputRef = useRef<HTMLInputElement>(null);
   const mobileSearchInputRef = useRef<HTMLInputElement>(null);
   const mobileSearchPanelRef = useRef<HTMLDivElement>(null);
+
+  // Publish live TopBar pill height (border-box) so --atlas-hud-top automatically adapts
+  // to Dynamic Type / font scaling while --atlas-topbar-top handles iOS/Android safe areas in pure CSS.
+  useEffect(() => {
+    const barEl = headerBarRef.current;
+    if (!barEl) return;
+
+    const rootStyle = document.documentElement.style;
+    const publishTopbarHeight = () => {
+      const barHeight = Math.ceil(barEl.getBoundingClientRect().height || barEl.offsetHeight || 48);
+      if (barHeight > 0) {
+        rootStyle.setProperty('--atlas-topbar-height', `${barHeight}px`);
+      }
+    };
+
+    publishTopbarHeight();
+    const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(publishTopbarHeight) : null;
+    try {
+      ro?.observe(barEl, { box: 'border-box' });
+    } catch {
+      ro?.observe(barEl);
+    }
+    window.addEventListener('resize', publishTopbarHeight, { passive: true });
+    window.addEventListener('orientationchange', publishTopbarHeight, { passive: true });
+    window.visualViewport?.addEventListener('resize', publishTopbarHeight);
+
+    return () => {
+      ro?.disconnect();
+      window.removeEventListener('resize', publishTopbarHeight);
+      window.removeEventListener('orientationchange', publishTopbarHeight);
+      window.visualViewport?.removeEventListener('resize', publishTopbarHeight);
+      rootStyle.removeProperty('--atlas-topbar-height');
+    };
+  }, []);
 
   const continentCounts = useMemo(() => {
     const counts: Record<ContinentId, number> = {
@@ -459,13 +495,18 @@ export function TopBar({
 
   return (
     <motion.header
+      ref={headerOuterRef}
       initial={{ opacity: 0, y: -14 }}
       animate={{ opacity: 1, y: 0 }}
       exit={{ opacity: 0, y: -18 }}
       transition={{ type: 'spring', stiffness: 420, damping: 34 }}
-      className="pointer-events-none fixed inset-x-0 top-0 z-30 px-3 pt-[max(0.65rem,env(safe-area-inset-top))] sm:px-5 sm:pt-3.5"
+      className="pointer-events-none fixed inset-x-0 top-0 z-30 pt-[var(--atlas-topbar-top)] pl-[calc(var(--safe-left)+0.75rem)] pr-[calc(var(--safe-right)+0.75rem)] sm:pl-[calc(var(--safe-left)+1.25rem)] sm:pr-[calc(var(--safe-right)+1.25rem)]"
     >
-      <div className="pointer-events-auto relative mx-auto flex h-12 max-w-[1440px] items-center justify-between gap-2 overflow-visible rounded-2xl liquid-glass px-2.5 sm:gap-3 sm:px-4">
+      <div
+        ref={headerBarRef}
+        data-testid="atlas-topbar"
+        className="pointer-events-auto relative mx-auto flex h-12 max-w-[1440px] items-center justify-between gap-2 overflow-visible rounded-2xl liquid-glass px-2.5 sm:gap-3 sm:px-4"
+      >
         {/* Left: Brand Wordmark + Unified Region Switcher */}
         <div className="flex items-center gap-2 sm:gap-2.5 shrink-0">
           <a

@@ -20,7 +20,7 @@ export function OfflineIndicator({ isOnline, cacheStatus }: OfflineIndicatorProp
           role="status"
           aria-live="polite"
           data-testid="offline-indicator"
-          className="pointer-events-auto fixed left-1/2 top-[4.25rem] z-30 flex max-w-[min(92vw,30rem)] -translate-x-1/2 items-center gap-2.5 rounded-xl border border-amber-500/45 bg-amber-50/95 px-3.5 py-2 text-xs font-medium text-amber-950 shadow-lg backdrop-blur-md dark:bg-slate-950/92 dark:text-amber-100"
+          className="pointer-events-auto fixed left-1/2 top-[var(--atlas-hud-top)] z-30 flex max-w-[min(92vw,30rem)] -translate-x-1/2 items-center gap-2.5 rounded-xl border border-amber-500/45 bg-amber-50/95 px-3.5 py-2 text-xs font-medium text-amber-950 shadow-lg backdrop-blur-md dark:bg-slate-950/92 dark:text-amber-100"
         >
           <WifiOff className="h-3.5 w-3.5 shrink-0 text-amber-600 dark:text-amber-400" aria-hidden="true" />
           <span className="truncate">

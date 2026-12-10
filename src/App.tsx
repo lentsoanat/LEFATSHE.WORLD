@@ -2692,7 +2692,7 @@ export default function App() {
         {deepLinkNotice && (
           <div
             role="status"
-            className="fixed left-1/2 top-[4.5rem] z-30 flex max-w-[min(92vw,28rem)] -translate-x-1/2 items-center gap-3 rounded-xl border border-slate-400/40 bg-slate-50/95 px-4 py-2 text-xs text-slate-900 shadow-lg backdrop-blur-md dark:border-white/15 dark:bg-slate-950/90 dark:text-slate-100"
+            className="fixed left-1/2 top-[var(--atlas-hud-top)] z-30 flex max-w-[min(92vw,28rem)] -translate-x-1/2 items-center gap-3 rounded-xl border border-slate-400/40 bg-slate-50/95 px-4 py-2 text-xs text-slate-900 shadow-lg backdrop-blur-md dark:border-white/15 dark:bg-slate-950/90 dark:text-slate-100"
           >
             <span>{deepLinkNotice}</span>
             <button
@@ -2708,7 +2708,7 @@ export default function App() {
         {loadError && (
           <div
             role="alert"
-            className="fixed left-1/2 top-[4.5rem] z-30 -translate-x-1/2 rounded-xl border border-amber-500/40 bg-amber-50/95 dark:bg-amber-950/90 px-4 py-2 text-xs text-amber-900 dark:text-amber-100 shadow-lg backdrop-blur-md"
+            className="fixed left-1/2 top-[var(--atlas-hud-top)] z-30 -translate-x-1/2 rounded-xl border border-amber-500/40 bg-amber-50/95 dark:bg-amber-950/90 px-4 py-2 text-xs text-amber-900 dark:text-amber-100 shadow-lg backdrop-blur-md"
           >
             <span>{loadError}</span>
             <button

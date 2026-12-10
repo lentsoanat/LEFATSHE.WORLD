@@ -532,13 +532,13 @@ export function CountryDrawer({
           className={`fixed flex flex-col overflow-hidden liquid-glass modal-luminous-shell border-slate-900/12 dark:border-white/15 ${
             expanded
               ? `inset-0 z-50 border-l ${liveFeedVisible ? 'bottom-10' : 'bottom-0'}`
-              : `right-0 top-0 z-40 w-full border-l sm:right-3 sm:top-[4.35rem] sm:w-[520px] sm:rounded-2xl sm:border lg:w-[600px] ${
+              : `right-0 top-0 z-40 w-full border-l sm:right-3 sm:top-[var(--atlas-hud-top)] sm:w-[520px] sm:rounded-2xl sm:border lg:w-[600px] ${
                   liveFeedVisible ? 'bottom-10 sm:bottom-12' : 'bottom-0 sm:bottom-3'
                 }`
           }`}
         >
       {/* Drawer Header — Row 1: Identity + Window Controls, Row 2: Quick Actions */}
-      <div className="shrink-0 flex flex-col gap-2.5 border-b border-slate-900/10 dark:border-white/10 px-3.5 pt-[max(0.85rem,env(safe-area-inset-top))] pb-3 sm:px-5 sm:py-3.5">
+      <div className="shrink-0 flex flex-col gap-2.5 border-b border-slate-900/10 dark:border-white/10 px-3.5 pt-[calc(var(--safe-top)+0.75rem)] pb-3 sm:px-5 sm:py-3.5">
         <div className="flex items-start justify-between gap-3">
           <div className="flex items-center gap-3.5 min-w-0 flex-1">
             <CountryFlag

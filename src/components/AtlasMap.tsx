@@ -68,6 +68,21 @@ import {
 } from '../utils/atlasMath';
 import { getActiveCorridors } from '../utils/corridorAnalytics';
 import {
+  applyPolarResistance,
+  applyZoomRubberBand,
+  clampGlobeZoom,
+  computeGlobeDragSensitivity,
+  computeTouchReleaseVelocity,
+  GLOBE_LAT_SOFT_LIMIT,
+  GLOBE_ZOOM_MAX,
+  GLOBE_ZOOM_MIN,
+  isDoubleTapGesture,
+  isWithinTapSlop,
+  stepGlobeMomentum,
+  type PointerInputKind,
+  type TouchSample,
+} from '../utils/globeTouchPhysics';
+import {
   computeCountryFocusStyle,
   computeSmallPinFocusOpacity,
 } from '../utils/countryFocusStyle';
@@ -443,13 +458,17 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
     active: boolean;
     moved: boolean;
     pointerId: number | null;
+    pointerType: PointerInputKind;
     startX: number;
     startY: number;
+    anchorX: number;
+    anchorY: number;
     lastX: number;
     lastY: number;
     lastTime: number;
     vx: number;
     vy: number;
+    samples: TouchSample[];
     startPanX: number;
     startPanY: number;
     startRot: [number, number, number];
@@ -457,17 +476,89 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
     active: false,
     moved: false,
     pointerId: null,
+    pointerType: 'mouse',
     startX: 0,
     startY: 0,
+    anchorX: 0,
+    anchorY: 0,
     lastX: 0,
     lastY: 0,
     lastTime: 0,
     vx: 0,
     vy: 0,
+    samples: [],
     startPanX: 0,
     startPanY: 0,
     startRot: [-19, -2, 0],
   });
+
+  // Coalesce high-frequency 120Hz mobile touchmove / pinch updates to 1 React commit per vsync frame
+  const dragCommitRafRef = useRef<number | null>(null);
+  const pendingDragCommitRef = useRef<{
+    pan2d?: { x: number; y: number };
+    zoom2d?: number;
+    rotation3d?: [number, number, number];
+    zoom3d?: number;
+  }>({});
+  const lastTouchTapRef = useRef<{ x: number; y: number; t: number } | null>(null);
+  const suppressNextDblClickUntilRef = useRef<number>(0);
+
+  const flushDragCommit = useCallback(() => {
+    if (dragCommitRafRef.current !== null) {
+      cancelAnimationFrame(dragCommitRafRef.current);
+      dragCommitRafRef.current = null;
+    }
+    const pending = pendingDragCommitRef.current;
+    if (pending.zoom2d !== undefined) {
+      setZoom2d(pending.zoom2d);
+      pending.zoom2d = undefined;
+    }
+    if (pending.pan2d !== undefined) {
+      setPan2d(pending.pan2d);
+      pending.pan2d = undefined;
+    }
+    if (pending.zoom3d !== undefined) {
+      setZoom3d(pending.zoom3d);
+      pending.zoom3d = undefined;
+    }
+    if (pending.rotation3d !== undefined) {
+      setRotation3d(pending.rotation3d);
+      pending.rotation3d = undefined;
+    }
+  }, []);
+
+  const scheduleDragCommit = useCallback(() => {
+    if (dragCommitRafRef.current !== null) return;
+    dragCommitRafRef.current = requestAnimationFrame(() => {
+      dragCommitRafRef.current = null;
+      const pending = pendingDragCommitRef.current;
+      if (pending.zoom2d !== undefined) {
+        setZoom2d(pending.zoom2d);
+        pending.zoom2d = undefined;
+      }
+      if (pending.pan2d !== undefined) {
+        setPan2d(pending.pan2d);
+        pending.pan2d = undefined;
+      }
+      if (pending.zoom3d !== undefined) {
+        setZoom3d(pending.zoom3d);
+        pending.zoom3d = undefined;
+      }
+      if (pending.rotation3d !== undefined) {
+        setRotation3d(pending.rotation3d);
+        pending.rotation3d = undefined;
+      }
+    });
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (dragCommitRafRef.current !== null) {
+        cancelAnimationFrame(dragCommitRafRef.current);
+        dragCommitRafRef.current = null;
+      }
+    };
+  }, []);
 
   // Smooth spring-damped cursor-anchored zoom & drag release inertia loop
   const smoothLoopRafRef = useRef<number | null>(null);
@@ -475,6 +566,7 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
   const smoothTargetPan2dRef = useRef<{ x: number; y: number } | null>(null);
   const smoothTargetZoom3dRef = useRef<number | null>(null);
   const inertiaVelRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
+  const inertiaPointerTypeRef = useRef<PointerInputKind>('touch');
   const smoothLastTsRef = useRef<number>(0);
 
   const isLight = visualTheme === 'light';
@@ -574,6 +666,10 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
       cancelAnimationFrame(smoothLoopRafRef.current);
       smoothLoopRafRef.current = null;
     }
+    if (dragCommitRafRef.current !== null) {
+      cancelAnimationFrame(dragCommitRafRef.current);
+      dragCommitRafRef.current = null;
+    }
     smoothTargetZoom2dRef.current = null;
     smoothTargetPan2dRef.current = null;
     smoothTargetZoom3dRef.current = null;
@@ -588,7 +684,6 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
       const dt = Math.min(48, Math.max(4, now - smoothLastTsRef.current));
       smoothLastTsRef.current = now;
       const zoomAlpha = 1 - Math.exp(-dt * 0.0165);
-      const friction = Math.exp(-dt * 0.0062);
       let keepRunning = false;
 
       if (smoothTargetZoom2dRef.current !== null) {
@@ -644,27 +739,45 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
       }
 
       const vel = inertiaVelRef.current;
-      if (!dragRef.current.active && (Math.abs(vel.x) > 0.012 || Math.abs(vel.y) > 0.012)) {
-        if (projectionModeRef.current === '2d') {
-          const nextX = pan2dRef.current.x + vel.x * dt;
-          const nextY = pan2dRef.current.y + vel.y * dt;
+      const is3dMode = projectionModeRef.current === '3d';
+      const needsPolarRebound =
+        is3dMode && Math.abs(rotation3dRef.current[1]) > GLOBE_LAT_SOFT_LIMIT + 0.06;
+      const hasVelocity = Math.hypot(vel.x, vel.y) > 0.011;
+
+      if (!dragRef.current.active && (hasVelocity || needsPolarRebound)) {
+        if (!is3dMode) {
+          const tau2d = inertiaPointerTypeRef.current === 'touch' ? 320 : 210;
+          const decay2d = Math.exp(-dt / tau2d);
+          const effDt2d = tau2d * (1 - decay2d);
+          const nextX = pan2dRef.current.x + vel.x * effDt2d;
+          const nextY = pan2dRef.current.y + vel.y * effDt2d;
           pan2dRef.current = { x: nextX, y: nextY };
           setPan2d({ x: nextX, y: nextY });
+          vel.x *= decay2d;
+          vel.y *= decay2d;
+          if (Math.hypot(vel.x, vel.y) > 0.012) {
+            keepRunning = true;
+          } else {
+            vel.x = 0;
+            vel.y = 0;
+          }
         } else {
-          const sensitivity = 0.28 / Math.max(0.7, zoom3dRef.current);
-          const curRot = rotation3dRef.current;
-          const nextLambda = curRot[0] + vel.x * dt * sensitivity;
-          const nextPhi = Math.max(-72, Math.min(72, curRot[1] - vel.y * dt * sensitivity));
-          rotation3dRef.current = [nextLambda, nextPhi, 0];
-          setRotation3d([nextLambda, nextPhi, 0]);
-        }
-        vel.x *= friction;
-        vel.y *= friction;
-        if (Math.abs(vel.x) > 0.012 || Math.abs(vel.y) > 0.012) {
-          keepRunning = true;
-        } else {
-          vel.x = 0;
-          vel.y = 0;
+          const step = stepGlobeMomentum({
+            rotation: rotation3dRef.current,
+            velocityPxPerMs: vel,
+            dtMs: dt,
+            viewportWidth: sizeRef.current.width,
+            viewportHeight: sizeRef.current.height,
+            zoom3d: zoom3dRef.current,
+            pointerType: inertiaPointerTypeRef.current,
+          });
+          rotation3dRef.current = step.rotation;
+          setRotation3d(step.rotation);
+          vel.x = step.velocityPxPerMs.x;
+          vel.y = step.velocityPxPerMs.y;
+          if (step.active) {
+            keepRunning = true;
+          }
         }
       }
 
@@ -1841,7 +1954,7 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
       .filter((item): item is NonNullable<typeof item> => item !== null);
   }, [projectionMode, particleLayers, projection, size.width]);
 
-  // Pointer drag / rotate + multi-touch 2-finger pinch-to-zoom, release inertia & cursor-anchored wheel zoom
+  // Pointer drag / rotate + multi-touch 2-finger pinch-to-zoom, release momentum & double-tap zoom
   const handlePointerDown = (e: React.PointerEvent<SVGSVGElement>) => {
     if (e.pointerType === 'mouse' && e.button !== 0) return;
     cancelFlyAnimation();
@@ -1851,7 +1964,9 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
     }
     if (globeAutoSpin) onStopAutoSpin?.();
     if (cinematicFlyoverRef.current) onStopCinematicFlyoverRef.current?.();
-    if (e.pointerType === 'touch') {
+    const pointerType: PointerInputKind =
+      e.pointerType === 'touch' ? 'touch' : e.pointerType === 'pen' ? 'pen' : 'mouse';
+    if (pointerType === 'touch') {
       setHovered(null);
       setHoveredCorridor(null);
       setHoveredDisruption(null);
@@ -1875,8 +1990,11 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
       };
       dragRef.current.active = true;
       dragRef.current.moved = true;
+      dragRef.current.pointerType = pointerType;
       dragRef.current.vx = 0;
       dragRef.current.vy = 0;
+      dragRef.current.samples = [];
+      lastTouchTapRef.current = null;
       try {
         e.currentTarget.setPointerCapture(e.pointerId);
       } catch {
@@ -1895,13 +2013,17 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
       active: true,
       moved: false,
       pointerId: e.pointerId,
+      pointerType,
       startX: e.clientX,
       startY: e.clientY,
+      anchorX: e.clientX,
+      anchorY: e.clientY,
       lastX: e.clientX,
       lastY: e.clientY,
       lastTime: now,
       vx: 0,
       vy: 0,
+      samples: [{ x: e.clientX, y: e.clientY, t: now }],
       startPanX: pan2dRef.current.x,
       startPanY: pan2dRef.current.y,
       startRot: [...rotation3dRef.current] as [number, number, number],
@@ -1923,7 +2045,9 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
       const midX = (pts[0].x + pts[1].x) * 0.5 - left;
       const midY = (pts[0].y + pts[1].y) * 0.5 - top;
 
-      const ratio = dist / Math.max(12, pinchRef.current.lastDist);
+      // Clamp single-frame pinch ratio spikes from noisy mobile touch digitizers
+      const rawRatio = dist / Math.max(12, pinchRef.current.lastDist);
+      const ratio = Math.max(0.76, Math.min(1.32, rawRatio));
       const dMidX = midX - pinchRef.current.lastMidX;
       const dMidY = midY - pinchRef.current.lastMidY;
 
@@ -1951,29 +2075,52 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
         };
         zoom2dRef.current = nextZoom;
         pan2dRef.current = nextPan;
-        setZoom2d(nextZoom);
-        setPan2d(nextPan);
+        pendingDragCommitRef.current.zoom2d = nextZoom;
+        pendingDragCommitRef.current.pan2d = nextPan;
+        scheduleDragCommit();
       } else {
         const curZoom = zoom3dRef.current;
-        const nextZoom = Math.max(0.65, Math.min(4.5, curZoom * ratio));
-        const sensitivity = 0.28 / Math.max(0.7, nextZoom);
+        const nextZoom = applyZoomRubberBand(curZoom * ratio);
+        const sensitivity = computeGlobeDragSensitivity(
+          sizeRef.current.width,
+          sizeRef.current.height,
+          Math.max(GLOBE_ZOOM_MIN, nextZoom),
+          'touch'
+        );
         const curRot = rotation3dRef.current;
         const nextLambda = curRot[0] + dMidX * sensitivity;
-        const nextPhi = Math.max(-72, Math.min(72, curRot[1] - dMidY * sensitivity));
+        const nextPhi = applyPolarResistance(curRot[1] - dMidY * sensitivity);
         const nextRot: [number, number, number] = [nextLambda, nextPhi, 0];
         zoom3dRef.current = nextZoom;
         rotation3dRef.current = nextRot;
-        setZoom3d(nextZoom);
-        setRotation3d(nextRot);
+        pendingDragCommitRef.current.zoom3d = nextZoom;
+        pendingDragCommitRef.current.rotation3d = nextRot;
+        scheduleDragCommit();
       }
       return;
     }
 
     if (!dragRef.current.active || dragRef.current.pointerId !== e.pointerId) return;
-    const dx = e.clientX - dragRef.current.startX;
-    const dy = e.clientY - dragRef.current.startY;
-    if (!dragRef.current.moved && (Math.abs(dx) > 4 || Math.abs(dy) > 4)) {
+    const rawDx = e.clientX - dragRef.current.startX;
+    const rawDy = e.clientY - dragRef.current.startY;
+    const now = performance.now();
+
+    if (!dragRef.current.moved) {
+      if (isWithinTapSlop(rawDx, rawDy, dragRef.current.pointerType)) {
+        return;
+      }
+      // Crossed slop threshold: re-anchor cleanly at current fingertip position so zero initial jump occurs
       dragRef.current.moved = true;
+      dragRef.current.anchorX = e.clientX;
+      dragRef.current.anchorY = e.clientY;
+      dragRef.current.lastX = e.clientX;
+      dragRef.current.lastY = e.clientY;
+      dragRef.current.lastTime = now;
+      dragRef.current.startPanX = pan2dRef.current.x;
+      dragRef.current.startPanY = pan2dRef.current.y;
+      dragRef.current.startRot = [...rotation3dRef.current] as [number, number, number];
+      dragRef.current.samples = [{ x: e.clientX, y: e.clientY, t: now }];
+      lastTouchTapRef.current = null;
       setHovered(null);
       setHoveredCorridor(null);
       setHoveredDisruption(null);
@@ -1982,19 +2129,21 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
       } catch {
         // Ignore if pointer capture isn't supported
       }
+      return;
     }
-    if (!dragRef.current.moved) return;
 
-    const now = performance.now();
-    const dt = Math.max(4, now - dragRef.current.lastTime);
-    const stepX = e.clientX - dragRef.current.lastX;
-    const stepY = e.clientY - dragRef.current.lastY;
-    // Exponentially smoothed pointer velocity (px/ms) for silky release glide
-    dragRef.current.vx = dragRef.current.vx * 0.55 + (stepX / dt) * 0.45;
-    dragRef.current.vy = dragRef.current.vy * 0.55 + (stepY / dt) * 0.45;
+    const dx = e.clientX - dragRef.current.anchorX;
+    const dy = e.clientY - dragRef.current.anchorY;
     dragRef.current.lastX = e.clientX;
     dragRef.current.lastY = e.clientY;
     dragRef.current.lastTime = now;
+
+    // Record raw touch sample into bounded sliding window for frame-rate-independent flick physics
+    const samples = dragRef.current.samples;
+    samples.push({ x: e.clientX, y: e.clientY, t: now });
+    if (samples.length > 16) {
+      samples.shift();
+    }
 
     if (projectionMode === '2d') {
       const nextPan = {
@@ -2002,18 +2151,27 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
         y: dragRef.current.startPanY + dy,
       };
       pan2dRef.current = nextPan;
-      setPan2d(nextPan);
+      pendingDragCommitRef.current.pan2d = nextPan;
+      scheduleDragCommit();
     } else {
-      const sensitivity = 0.28 / Math.max(0.7, zoom3dRef.current);
+      const sensitivity = computeGlobeDragSensitivity(
+        sizeRef.current.width,
+        sizeRef.current.height,
+        zoom3dRef.current,
+        dragRef.current.pointerType
+      );
       const nextLambda = dragRef.current.startRot[0] + dx * sensitivity;
-      const nextPhi = Math.max(-72, Math.min(72, dragRef.current.startRot[1] - dy * sensitivity));
+      const nextPhi = applyPolarResistance(dragRef.current.startRot[1] - dy * sensitivity);
       const nextRot: [number, number, number] = [nextLambda, nextPhi, 0];
       rotation3dRef.current = nextRot;
-      setRotation3d(nextRot);
+      pendingDragCommitRef.current.rotation3d = nextRot;
+      scheduleDragCommit();
     }
   };
 
   const handlePointerUp = (e?: React.PointerEvent<SVGSVGElement>) => {
+    flushDragCommit();
+
     if (e) {
       activePointersRef.current.delete(e.pointerId);
       try {
@@ -2032,20 +2190,26 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
       pinchRef.current.active = false;
     }
 
-    // Smoothly transition from 2-finger pinch back to 1-finger pan without jumping
+    const now = performance.now();
+
+    // Smoothly transition from 2-finger pinch back to 1-finger pan/rotate without jumping
     if (activePointersRef.current.size === 1) {
       const [[remId, remPos]] = Array.from(activePointersRef.current.entries());
       dragRef.current = {
         active: true,
         moved: true,
         pointerId: remId,
+        pointerType: dragRef.current.pointerType,
         startX: remPos.x,
         startY: remPos.y,
+        anchorX: remPos.x,
+        anchorY: remPos.y,
         lastX: remPos.x,
         lastY: remPos.y,
-        lastTime: performance.now(),
+        lastTime: now,
         vx: 0,
         vy: 0,
+        samples: [{ x: remPos.x, y: remPos.y, t: now }],
         startPanX: pan2dRef.current.x,
         startPanY: pan2dRef.current.y,
         startRot: [...rotation3dRef.current] as [number, number, number],
@@ -2058,15 +2222,61 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
     }
 
     const wasMoved = dragRef.current.moved;
-    const staleMs = performance.now() - dragRef.current.lastTime;
-    const vx = !wasPinching && staleMs < 95 ? Math.max(-1.75, Math.min(1.75, dragRef.current.vx)) : 0;
-    const vy = !wasPinching && staleMs < 95 ? Math.max(-1.75, Math.min(1.75, dragRef.current.vy)) : 0;
+    const pointerType = dragRef.current.pointerType;
+    const releaseVel =
+      wasMoved && !wasPinching
+        ? computeTouchReleaseVelocity(dragRef.current.samples, now, pointerType)
+        : { vx: 0, vy: 0 };
+
     dragRef.current.active = false;
     dragRef.current.pointerId = null;
+    dragRef.current.samples = [];
     setIsDragging(false);
 
-    if (wasMoved && (Math.abs(vx) > 0.035 || Math.abs(vy) > 0.035)) {
-      inertiaVelRef.current = { x: vx, y: vy };
+    // Clean mobile double-tap-to-zoom on 3D globe (works reliably on iOS Safari & Android Chrome)
+    if (!wasMoved && !wasPinching && pointerType === 'touch' && e && e.type !== 'pointercancel') {
+      const tap = { x: e.clientX, y: e.clientY, t: now };
+      if (isDoubleTapGesture(lastTouchTapRef.current, tap)) {
+        lastTouchTapRef.current = null;
+        suppressNextDblClickUntilRef.current = now + 450;
+        const rect = svgRef.current?.getBoundingClientRect();
+        if (rect && projectionModeRef.current === '3d') {
+          const clickX = e.clientX - rect.left;
+          const clickY = e.clientY - rect.top;
+          const inverted = projection.invert?.([clickX, clickY]) as [number, number] | null | undefined;
+          if (inverted && Number.isFinite(inverted[0]) && Number.isFinite(inverted[1])) {
+            const curZoom = smoothTargetZoom3dRef.current ?? zoom3dRef.current;
+            const nextZoom =
+              curZoom >= 2.25 ? 1.0 : Math.min(GLOBE_ZOOM_MAX, curZoom * 1.55);
+            animateGlobeTo(-inverted[0], -inverted[1], nextZoom, 620, 'Orbit Focus');
+          }
+        }
+        return;
+      }
+      lastTouchTapRef.current = tap;
+    }
+
+    // Rebound rubber-banded pinch zoom smoothly back into [GLOBE_ZOOM_MIN, GLOBE_ZOOM_MAX]
+    let needsSpringSettle = false;
+    if (
+      projectionModeRef.current === '3d' &&
+      (zoom3dRef.current < GLOBE_ZOOM_MIN || zoom3dRef.current > GLOBE_ZOOM_MAX)
+    ) {
+      smoothTargetZoom3dRef.current = clampGlobeZoom(zoom3dRef.current);
+      needsSpringSettle = true;
+    }
+
+    // Rebound over-pulled polar latitude gently back into [-68°, +68°]
+    if (
+      projectionModeRef.current === '3d' &&
+      Math.abs(rotation3dRef.current[1]) > GLOBE_LAT_SOFT_LIMIT + 0.06
+    ) {
+      needsSpringSettle = true;
+    }
+
+    if (Math.hypot(releaseVel.vx, releaseVel.vy) > 0.025 || needsSpringSettle) {
+      inertiaPointerTypeRef.current = pointerType;
+      inertiaVelRef.current = { x: releaseVel.vx, y: releaseVel.vy };
       ensureSmoothCameraLoop();
     } else if (wasMoved || wasPinching) {
       onCameraSettledRef.current?.();
@@ -2075,6 +2285,7 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
 
   // Smooth double-click fly-in directly toward the clicked location in 2D or 3D
   const handleDoubleClick = (e: React.MouseEvent<SVGSVGElement>) => {
+    if (performance.now() < suppressNextDblClickUntilRef.current) return;
     if (cinematicFlyoverRef.current) onStopCinematicFlyoverRef.current?.();
     const rect = svgRef.current?.getBoundingClientRect();
     if (!rect) return;
@@ -2103,13 +2314,13 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
     } else {
       const inverted = projection.invert?.([clickX, clickY]) as [number, number] | null | undefined;
       if (inverted && Number.isFinite(inverted[0]) && Number.isFinite(inverted[1])) {
-        const nextZoom = Math.min(4.5, (smoothTargetZoom3dRef.current ?? zoom3dRef.current) * 1.38);
+        const nextZoom = Math.min(GLOBE_ZOOM_MAX, (smoothTargetZoom3dRef.current ?? zoom3dRef.current) * 1.38);
         animateGlobeTo(-inverted[0], -inverted[1], nextZoom, 680, hovered?.country.name ?? 'Orbit Focus');
       }
     }
   };
 
-  // Native non-passive wheel listener with cursor-anchored smooth 2D zoom & smooth 3D zoom
+  // Native non-passive wheel & iOS Safari gesture listeners so 2-finger pinch never page-zooms the globe
   useEffect(() => {
     const svgEl = svgRef.current;
     if (!svgEl) return;
@@ -2146,14 +2357,22 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
         ensureSmoothCameraLoop();
       } else {
         const base = smoothTargetZoom3dRef.current ?? zoom3dRef.current;
-        smoothTargetZoom3dRef.current = Math.max(0.65, Math.min(4.5, base * factor));
+        smoothTargetZoom3dRef.current = clampGlobeZoom(base * factor);
         ensureSmoothCameraLoop();
       }
     };
 
+    const preventSafariGesture = (e: Event) => {
+      e.preventDefault();
+    };
+
     svgEl.addEventListener('wheel', onNativeWheel, { passive: false });
+    svgEl.addEventListener('gesturestart', preventSafariGesture, { passive: false });
+    svgEl.addEventListener('gesturechange', preventSafariGesture, { passive: false });
     return () => {
       svgEl.removeEventListener('wheel', onNativeWheel);
+      svgEl.removeEventListener('gesturestart', preventSafariGesture);
+      svgEl.removeEventListener('gesturechange', preventSafariGesture);
     };
   }, [projectionMode, ensureSmoothCameraLoop, cancelFlyAnimation]);
 
@@ -2804,7 +3023,7 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
           ? `3d:${rotation3d[0].toFixed(2)},${rotation3d[1].toFixed(2)},${zoom3d.toFixed(3)}`
           : `2d:${pan2d.x.toFixed(1)},${pan2d.y.toFixed(1)},${zoom2d.toFixed(3)}`
       }
-      className={`relative w-full h-full overflow-hidden select-none transition-colors duration-300 ${canvasBgClass}`}
+      className={`atlas-globe-stage relative w-full h-full overflow-hidden select-none touch-none overscroll-none transition-colors duration-300 ${canvasBgClass}`}
     >
       {/* Subtle ambient atmospheric ocean illumination */}
       <div
@@ -3764,7 +3983,7 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
               className={`pointer-events-auto fixed ${
                 badgeCenteredInOpenMap === null ? 'left-1/2' : ''
               } ${
-                useLowerRow ? 'top-[7.75rem]' : 'top-[4.65rem]'
+                useLowerRow ? 'top-[var(--atlas-hud-top-lower)]' : 'top-[var(--atlas-hud-top)]'
               } z-30 -translate-x-1/2 flex flex-col gap-1.5 rounded-2xl liquid-glass modal-luminous-shell px-4 py-2 text-xs text-slate-900 dark:text-cyan-50 min-w-[248px] max-w-[92vw]`}
             >
               <div className="flex items-center justify-between gap-3">
@@ -3832,7 +4051,7 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
             className={`pointer-events-auto fixed ${
               drawerOpen && size.width >= 1024 ? '' : 'left-1/2'
             } ${
-              drawerOpen || size.width < 1180 ? 'top-[7.75rem]' : 'top-[4.65rem]'
+              drawerOpen || size.width < 1180 ? 'top-[var(--atlas-hud-top-lower)]' : 'top-[var(--atlas-hud-top)]'
             } z-30 -translate-x-1/2 flex items-center gap-2.5 rounded-full liquid-glass modal-luminous-shell px-3.5 py-1.5 text-xs text-slate-900 dark:text-cyan-50 max-w-[90vw]`}
           >
             <span className="relative flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-cyan-500/18 text-cyan-700 dark:text-cyan-300 ring-1 ring-cyan-500/35">

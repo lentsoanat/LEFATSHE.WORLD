@@ -1211,7 +1211,7 @@ export function MapControlsHud({
         ) : !leftHudHidden ? (
           <aside
             aria-label="Map Studio layers, overlays, and saved views"
-            className={`pointer-events-none fixed left-4 top-[4.75rem] flex flex-col items-start ${
+            className={`pointer-events-none fixed left-[calc(var(--safe-left)+1rem)] top-[var(--atlas-hud-top)] flex flex-col items-start ${
               studioOpen ? 'z-30' : 'z-20'
             }`}
           >
@@ -1334,10 +1334,10 @@ export function MapControlsHud({
             animate="visible"
             exit="exit"
             aria-label="Map projection and zoom navigation"
-            className={`pointer-events-none fixed top-[4.65rem] z-20 flex flex-col items-end gap-2 sm:top-[4.75rem] transition-[right] duration-200 ${
+            className={`pointer-events-none fixed top-[var(--atlas-hud-top)] z-20 flex flex-col items-end gap-2 transition-[right] duration-200 ${
               drawerOpen
-                ? 'right-3 sm:right-4 lg:right-[616px]'
-                : 'right-3 sm:right-4'
+                ? 'right-[calc(var(--safe-right)+0.75rem)] sm:right-[calc(var(--safe-right)+1rem)] lg:right-[616px]'
+                : 'right-[calc(var(--safe-right)+0.75rem)] sm:right-[calc(var(--safe-right)+1rem)]'
             }`}
           >
             {/* Modern Segmented 2D | 3D Projection Switcher with Sliding Active Pill */}
@@ -1352,7 +1352,7 @@ export function MapControlsHud({
                 onClick={() => onChangeProjection('2d')}
                 aria-pressed={projectionMode === '2d'}
                 title="Flatten into 2D Atlas (Press G)"
-                className={`relative z-10 flex min-h-[34px] sm:min-h-0 items-center gap-1.5 rounded-xl px-2.5 py-1.5 text-xs font-semibold whitespace-nowrap transition-colors duration-150 ${
+                className={`relative z-10 flex min-h-[38px] sm:min-h-0 items-center gap-1.5 rounded-xl px-2.5 py-1.5 text-xs font-semibold whitespace-nowrap transition-colors duration-150 ${
                   projectionMode === '2d'
                     ? 'text-cyan-950 dark:text-cyan-50'
                     : 'text-slate-600 dark:text-slate-400 hover:text-slate-950 dark:hover:text-white'
@@ -1375,7 +1375,7 @@ export function MapControlsHud({
                 onClick={() => onChangeProjection('3d')}
                 aria-pressed={projectionMode === '3d'}
                 title="Fold into 3D Globe (Press G)"
-                className={`relative z-10 flex min-h-[34px] sm:min-h-0 items-center gap-1.5 rounded-xl px-2.5 py-1.5 text-xs font-semibold whitespace-nowrap transition-colors duration-150 ${
+                className={`relative z-10 flex min-h-[38px] sm:min-h-0 items-center gap-1.5 rounded-xl px-2.5 py-1.5 text-xs font-semibold whitespace-nowrap transition-colors duration-150 ${
                   projectionMode === '3d'
                     ? 'text-cyan-950 dark:text-cyan-50'
                     : 'text-slate-600 dark:text-slate-400 hover:text-slate-950 dark:hover:text-white'
