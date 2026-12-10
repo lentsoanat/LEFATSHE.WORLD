@@ -11,6 +11,14 @@ export interface KidCountrySpotlight {
   greetingLanguage: string;
   wonderLabel: string;
   funFact: string;
+  wildlifeOrNature: string;
+  cultureNote: string;
+}
+
+export interface KidPackingItem {
+  id: string;
+  label: string;
+  icon: 'sun' | 'rain' | 'snow' | 'jacket' | 'water' | 'binoculars';
 }
 
 export interface KidCountryProfile {
@@ -18,9 +26,14 @@ export interface KidCountryProfile {
   greetingLanguage: string;
   wonderLabel: string;
   funFact: string;
+  wildlifeOrNature: string;
+  cultureNote: string;
   sizeAnalogy: string;
+  sizeScalePercent: number;
   populationAnalogy: string;
+  populationScalePercent: number;
   weatherTip: string;
+  packingItems: KidPackingItem[];
   readAloudScript: string;
   kidSafeLinks: ExternalPortalLink[];
 }
@@ -32,8 +45,33 @@ export interface KidExplorerRank {
   accent: 'sky' | 'emerald' | 'amber' | 'violet' | 'rose';
 }
 
+export interface KidCountryMiniQuiz {
+  id: string;
+  question: string;
+  options: string[];
+  correctIndex: number;
+  explanation: string;
+}
+
+export interface KidExplorerMission {
+  id: string;
+  title: string;
+  description: string;
+  current: number;
+  target: number;
+  completed: boolean;
+  suggestedRegion?: string;
+}
+
+export interface KidContinentProgress {
+  region: string;
+  visited: number;
+  total: number;
+}
+
 export const KID_MODE_STORAGE_KEY = 'lefatshe:kid-mode:v1';
 export const KID_PASSPORT_STORAGE_KEY = 'lefatshe:kid-passport:v1';
+export const KID_QUIZ_STARS_STORAGE_KEY = 'lefatshe:kid-quiz-stars:v1';
 
 const CURATED_KID_SPOTLIGHTS: Record<string, KidCountrySpotlight> = {
   BWA: {
@@ -42,6 +80,8 @@ const CURATED_KID_SPOTLIGHTS: Record<string, KidCountrySpotlight> = {
     wonderLabel: 'Okavango Delta & Elephants',
     funFact:
       'Botswana is home to one of the world’s largest inland river deltas and the biggest population of African elephants on Earth!',
+    wildlifeOrNature: 'African elephants, painted wild dogs, hippos, and shimmering Okavango waterways.',
+    cultureNote: 'Storytelling, basket weaving, and warm community greetings are treasured traditions.',
   },
   ZAF: {
     greeting: 'Sawubona!',
@@ -49,6 +89,8 @@ const CURATED_KID_SPOTLIGHTS: Record<string, KidCountrySpotlight> = {
     wonderLabel: 'Table Mountain & Beach Penguins',
     funFact:
       'South Africa has three capital cities and a sunny beach near Cape Town where wild African penguins waddle right by the ocean!',
+    wildlifeOrNature: 'African penguins, lions, rhinos, whales, and flat-topped Table Mountain.',
+    cultureNote: 'Nicknamed the Rainbow Nation, with 11+ official languages and joyful choral music.',
   },
   KEN: {
     greeting: 'Jambo!',
@@ -56,6 +98,8 @@ const CURATED_KID_SPOTLIGHTS: Record<string, KidCountrySpotlight> = {
     wonderLabel: 'Maasai Mara & Fast Runners',
     funFact:
       'Every year, over a million wildebeest and zebras travel across Kenya’s golden plains during the Great Migration!',
+    wildlifeOrNature: 'Giraffes, cheetahs, flamingos, and sweeping savanna grasslands.',
+    cultureNote: 'Kenya is famous for colorful Maasai beadwork and some of the fastest marathon runners on Earth.',
   },
   NGA: {
     greeting: 'Sannu!',
@@ -63,6 +107,8 @@ const CURATED_KID_SPOTLIGHTS: Record<string, KidCountrySpotlight> = {
     wonderLabel: 'Nollywood Movies & Zuma Rock',
     funFact:
       'Nigeria speaks more than 500 languages and makes more movies each year than Hollywood—its film world is called Nollywood!',
+    wildlifeOrNature: 'Tropical rainforests, giant Zuma Rock monolith, and lush river deltas.',
+    cultureNote: 'Home to Afrobeats rhythms, vibrant Yoruba and Igbo textiles, and delicious jollof rice.',
   },
   EGY: {
     greeting: 'Ahlan!',
@@ -70,6 +116,8 @@ const CURATED_KID_SPOTLIGHTS: Record<string, KidCountrySpotlight> = {
     wonderLabel: 'Great Pyramids & Nile River',
     funFact:
       'Ancient Egyptian builders stacked over two million giant stone blocks to build the Great Pyramid of Giza over 4,500 years ago!',
+    wildlifeOrNature: 'The mighty Nile River, golden Sahara dunes, and colorful Red Sea coral reefs.',
+    cultureNote: 'Ancient Egyptians invented hieroglyphic picture writing and early papyrus paper.',
   },
   MAR: {
     greeting: 'Salam!',
@@ -77,6 +125,8 @@ const CURATED_KID_SPOTLIGHTS: Record<string, KidCountrySpotlight> = {
     wonderLabel: 'Sahara Dunes & Blue City',
     funFact:
       'Morocco has a magical mountain town called Chefchaouen where almost every wall, staircase, and doorway is painted sky blue!',
+    wildlifeOrNature: 'Snow-capped Atlas Mountains, Sahara camel dunes, and Atlantic surf coasts.',
+    cultureNote: 'Famous for mosaic zellige tile art, lively spice markets, and sweet mint tea.',
   },
   TZA: {
     greeting: 'Habari!',
@@ -84,6 +134,8 @@ const CURATED_KID_SPOTLIGHTS: Record<string, KidCountrySpotlight> = {
     wonderLabel: 'Mount Kilimanjaro & Serengeti',
     funFact:
       'Tanzania’s Mount Kilimanjaro is Africa’s tallest mountain—it is so high that snow sparkles at the top even near the equator!',
+    wildlifeOrNature: 'Snowy volcanic peaks, Serengeti wildlife plains, and turquoise Zanzibar reefs.',
+    cultureNote: 'Artists paint bright Tingatinga animal paintings using bold dots and playful shapes.',
   },
   ETH: {
     greeting: 'Selam!',
@@ -91,6 +143,8 @@ const CURATED_KID_SPOTLIGHTS: Record<string, KidCountrySpotlight> = {
     wonderLabel: 'Simien Mountains & Ancient Calendar',
     funFact:
       'Ethiopia uses its own special calendar with 13 months in a year, and it is the birthplace of the very first coffee beans!',
+    wildlifeOrNature: 'Highland cliffs, gelada baboons, and the towering Simien Mountains.',
+    cultureNote: 'Famous for rock-hewn churches at Lalibela and shared injera flatbread feasts.',
   },
   GHA: {
     greeting: 'Akwaaba!',
@@ -98,6 +152,8 @@ const CURATED_KID_SPOTLIGHTS: Record<string, KidCountrySpotlight> = {
     wonderLabel: 'Kente Cloth & Cocoa Trees',
     funFact:
       'Ghana is famous for bright, hand-woven Kente cloth patterns and grows some of the tastiest cocoa beans used to make chocolate!',
+    wildlifeOrNature: 'Rainforest canopy walkways, Lake Volta, and golden Atlantic beaches.',
+    cultureNote: 'Every color and geometric pattern in Kente cloth tells a meaningful story or proverb.',
   },
   RWA: {
     greeting: 'Muraho!',
@@ -105,6 +161,8 @@ const CURATED_KID_SPOTLIGHTS: Record<string, KidCountrySpotlight> = {
     wonderLabel: 'Land of a Thousand Hills',
     funFact:
       'Rwanda is nicknamed the Land of a Thousand Hills and protects rare mountain gorillas in its misty green rainforests!',
+    wildlifeOrNature: 'Misty bamboo volcanoes, mountain gorillas, and emerald terraced hills.',
+    cultureNote: 'Communities gather for Umuganda, a monthly day of helping neighbors and caring for nature.',
   },
   MDG: {
     greeting: 'Salama!',
@@ -112,6 +170,8 @@ const CURATED_KID_SPOTLIGHTS: Record<string, KidCountrySpotlight> = {
     wonderLabel: 'Ring-Tailed Lemurs & Baobabs',
     funFact:
       'More than 8 out of 10 animals on Madagascar—including playful ring-tailed lemurs—live nowhere else in the entire wild world!',
+    wildlifeOrNature: 'Ring-tailed lemurs, chameleons, and giant bottle-shaped baobab trees.',
+    cultureNote: 'Island music blends African and Southeast Asian rhythms on the bamboo valiha harp.',
   },
   JPN: {
     greeting: 'Konnichiwa!',
@@ -119,6 +179,8 @@ const CURATED_KID_SPOTLIGHTS: Record<string, KidCountrySpotlight> = {
     wonderLabel: 'Mount Fuji & Bullet Trains',
     funFact:
       'Japan’s super-fast Shinkansen bullet trains zoom at over 300 km/h and are famous for averaging less than a minute behind schedule across the entire year!',
+    wildlifeOrNature: 'Snow-capped Mount Fuji, pink cherry blossoms, and hot-spring snow monkeys.',
+    cultureNote: 'Kids learn origami paper folding, calligraphy, and celebrate seasonal festivals.',
   },
   FRA: {
     greeting: 'Bonjour!',
@@ -126,6 +188,8 @@ const CURATED_KID_SPOTLIGHTS: Record<string, KidCountrySpotlight> = {
     wonderLabel: 'Eiffel Tower & Art Museums',
     funFact:
       'The Eiffel Tower in Paris actually grows up to 15 centimeters taller in warm summer sunshine because metal expands when heated!',
+    wildlifeOrNature: 'Snowy French Alps, lavender valleys, and Mediterranean coastlines.',
+    cultureNote: 'Home to famous painters, crisp croissants, and the historic Louvre museum.',
   },
   BRA: {
     greeting: 'Olá!',
@@ -133,6 +197,8 @@ const CURATED_KID_SPOTLIGHTS: Record<string, KidCountrySpotlight> = {
     wonderLabel: 'Amazon Rainforest & Macaws',
     funFact:
       'Brazil’s Amazon Rainforest is home to colorful macaws, pink river dolphins, and millions of buzzing, glowing jungle creatures!',
+    wildlifeOrNature: 'Scarlet macaws, jaguars, pink river dolphins, and the giant Amazon River.',
+    cultureNote: 'Celebrates samba drums, joyful carnival parades, and world-famous soccer skills.',
   },
   USA: {
     greeting: 'Hello!',
@@ -140,6 +206,8 @@ const CURATED_KID_SPOTLIGHTS: Record<string, KidCountrySpotlight> = {
     wonderLabel: 'Grand Canyon & Space Rockets',
     funFact:
       'The Grand Canyon in the United States is so deep and wide that you can see its swirling red rock layers from outer space!',
+    wildlifeOrNature: 'Giant redwood trees, bald eagles, erupting geysers, and vast canyons.',
+    cultureNote: 'Jazz music, national parks, and space exploration missions all grew here.',
   },
   IND: {
     greeting: 'Namaste!',
@@ -147,6 +215,8 @@ const CURATED_KID_SPOTLIGHTS: Record<string, KidCountrySpotlight> = {
     wonderLabel: 'Taj Mahal & Bengal Tigers',
     funFact:
       'The board game chess was invented in ancient India, and the country is also home to Bengal tigers, peacocks, and the snowy Himalayas!',
+    wildlifeOrNature: 'Bengal tigers, Indian elephants, dancing peacocks, and Himalayan peaks.',
+    cultureNote: 'Celebrates Diwali, the Festival of Lights, colorful Holi powders, and rich spices.',
   },
   AUS: {
     greeting: 'G’day!',
@@ -154,6 +224,8 @@ const CURATED_KID_SPOTLIGHTS: Record<string, KidCountrySpotlight> = {
     wonderLabel: 'Great Barrier Reef & Kangaroos',
     funFact:
       'Australia is both a country and a continent, and there are actually more hopping kangaroos living there than people!',
+    wildlifeOrNature: 'Kangaroos, sleepy koalas, platypuses, and the Great Barrier Coral Reef.',
+    cultureNote: 'Indigenous Australians have shared Dreamtime stories and dot art for tens of thousands of years.',
   },
   GBR: {
     greeting: 'Hello!',
@@ -161,6 +233,8 @@ const CURATED_KID_SPOTLIGHTS: Record<string, KidCountrySpotlight> = {
     wonderLabel: 'Big Ben & Royal Castles',
     funFact:
       'London’s famous red double-decker buses drive past ancient stone castles and giant clock towers that chime across the Thames!',
+    wildlifeOrNature: 'Rolling green highlands, dramatic sea cliffs, and misty lochs.',
+    cultureNote: 'Birthplace of beloved storybook worlds, museums, and historic stone circles like Stonehenge.',
   },
   CHN: {
     greeting: 'Nǐ hǎo!',
@@ -168,6 +242,8 @@ const CURATED_KID_SPOTLIGHTS: Record<string, KidCountrySpotlight> = {
     wonderLabel: 'Great Wall & Giant Pandas',
     funFact:
       'China is the wild home of bamboo-munching giant pandas and the winding Great Wall stretching thousands of kilometers across mountains!',
+    wildlifeOrNature: 'Giant pandas, golden snub-nosed monkeys, bamboo forests, and towering karst peaks.',
+    cultureNote: 'Invented paper, the magnetic compass, kites, and joyful Lunar New Year dragon dances.',
   },
   MEX: {
     greeting: '¡Hola!',
@@ -175,6 +251,8 @@ const CURATED_KID_SPOTLIGHTS: Record<string, KidCountrySpotlight> = {
     wonderLabel: 'Monarch Butterflies & Pyramids',
     funFact:
       'Millions of orange-and-black monarch butterflies fly thousands of kilometers every year to rest in Mexico’s tall pine forests!',
+    wildlifeOrNature: 'Migrating monarch butterflies, turquoise cenote caves, and volcanic mountains.',
+    cultureNote: 'Famous for mariachi music, ancient Mayan pyramids, and bright folk art.',
   },
   CAN: {
     greeting: 'Hello / Bonjour!',
@@ -182,6 +260,8 @@ const CURATED_KID_SPOTLIGHTS: Record<string, KidCountrySpotlight> = {
     wonderLabel: 'Northern Lights & Maple Leaves',
     funFact:
       'Canada has more natural lakes than the rest of the world combined, and shimmering green Northern Lights dance across its night skies!',
+    wildlifeOrNature: 'Moose, polar bears, beavers, rocky peaks, and sparkling glacial lakes.',
+    cultureNote: 'Known for maple syrup harvests, ice hockey, and warm multicultural cities.',
   },
   ITA: {
     greeting: 'Ciao!',
@@ -189,6 +269,8 @@ const CURATED_KID_SPOTLIGHTS: Record<string, KidCountrySpotlight> = {
     wonderLabel: 'Boot-Shaped Map & Pizza',
     funFact:
       'Look closely at Italy on the globe—it is shaped just like a giant high-heeled boot kicking the sunny island of Sicily!',
+    wildlifeOrNature: 'Sun-drenched Mediterranean islands, snowy Dolomite peaks, and active Mount Etna.',
+    cultureNote: 'Home to ancient Roman amphitheaters, Renaissance inventors, opera, and pasta.',
   },
 };
 
@@ -225,8 +307,38 @@ function inferGreetingFromLanguages(languages: string[]): {
   return { greeting: 'Hello, Explorer!', greetingLanguage: primary };
 }
 
+function inferBiomeAndCulture(country: CountryMetadata): {
+  wildlifeOrNature: string;
+  cultureNote: string;
+} {
+  const lat = Math.abs(country.latlng?.[0] ?? 20);
+  const isIsland = !country.landlocked && country.borders.length === 0;
+  let wildlifeOrNature: string;
+
+  if (isIsland) {
+    wildlifeOrNature = `Surrounded by sparkling ocean waters, ${country.name} is an island habitat for seabirds, coral reefs, and marine life.`;
+  } else if (lat >= 58) {
+    wildlifeOrNature = `Far toward the poles, ${country.name} enjoys crisp northern winds, pine forests, and dramatic winter skies.`;
+  } else if (lat <= 18) {
+    wildlifeOrNature = `Near the warm equator, ${country.name} bursts with tropical sunshine, lush trees, and vibrant birdlife.`;
+  } else if (country.landlocked) {
+    wildlifeOrNature = `Tucked inland among ${country.borders.length} neighbors, ${country.name} features scenic hills, rivers, and highland trails.`;
+  } else {
+    wildlifeOrNature = `Blending breezy coastlines with inland valleys, ${country.name} shelters diverse wildlife and seasonal landscapes.`;
+  }
+
+  const langList = (country.languages ?? []).slice(0, 2);
+  const currencyName = country.currencies?.[0]?.name;
+  const cultureNote =
+    langList.length > 0 && currencyName
+      ? `People here speak ${langList.join(' and ')} and trade using the ${currencyName}.`
+      : `Families across ${country.africaSubregion ?? country.subregion ?? country.region} share rich music, local dishes, and proud traditions.`;
+
+  return { wildlifeOrNature, cultureNote };
+}
+
 /**
- * Turns raw square kilometers into an intuitive soccer-field / neighborhood comparison for kids.
+ * Turns raw square kilometers into an intuitive soccer-field comparison for kids.
  */
 export function formatKidSizeAnalogy(areaKm2: number | null | undefined): string {
   if (!areaKm2 || !Number.isFinite(areaKm2) || areaKm2 <= 0) {
@@ -247,6 +359,28 @@ export function formatKidSizeAnalogy(areaKm2: number | null | undefined): string
 }
 
 /**
+ * Computes a logarithmic visual meter percent [12..100] comparing country area against Earth's nations.
+ */
+export function computeKidSizeScalePercent(areaKm2: number | null | undefined): number {
+  if (!areaKm2 || !Number.isFinite(areaKm2) || areaKm2 <= 0) return 24;
+  // log10 range: ~2 (100 km²) -> ~7.23 (Russia 17M km²)
+  const logVal = Math.log10(Math.max(50, areaKm2));
+  const norm = (logVal - 1.7) / (7.25 - 1.7);
+  return Math.round(Math.max(12, Math.min(100, 12 + norm * 88)));
+}
+
+/**
+ * Computes a logarithmic visual meter percent [12..100] comparing country population against Earth's nations.
+ */
+export function computeKidPopulationScalePercent(population: number | null | undefined): number {
+  if (!population || !Number.isFinite(population) || population <= 0) return 26;
+  // log10 range: ~4.5 (30k) -> ~9.15 (1.4B)
+  const logVal = Math.log10(Math.max(10_000, population));
+  const norm = (logVal - 4.0) / (9.2 - 4.0);
+  return Math.round(Math.max(12, Math.min(100, 12 + norm * 88)));
+}
+
+/**
  * Turns live population count into a friendly kid-readable sentence.
  */
 export function formatKidPopulationAnalogy(population: number | null | undefined): string {
@@ -257,7 +391,10 @@ export function formatKidPopulationAnalogy(population: number | null | undefined
     return `Over ${(population / 1_000_000_000).toFixed(2)} billion people call this home!`;
   }
   if (population >= 1_000_000) {
-    const millions = population >= 100_000_000 ? Math.round(population / 1_000_000) : Number((population / 1_000_000).toFixed(1));
+    const millions =
+      population >= 100_000_000
+        ? Math.round(population / 1_000_000)
+        : Number((population / 1_000_000).toFixed(1));
     return `About ${millions} million people live here!`;
   }
   if (population >= 1_000) {
@@ -305,6 +442,48 @@ export function formatKidWeatherTip(
 }
 
 /**
+ * Builds visual explorer backpack gear recommendations matching current live weather.
+ */
+export function buildKidPackingItems(
+  tempC: number | null | undefined,
+  weatherCode: number | null | undefined
+): KidPackingItem[] {
+  const items: KidPackingItem[] = [];
+  const hasTemp = typeof tempC === 'number' && Number.isFinite(tempC);
+  const rounded = hasTemp ? Math.round(tempC) : null;
+
+  if (weatherCode !== null && weatherCode !== undefined) {
+    if ((weatherCode >= 71 && weatherCode <= 77) || weatherCode === 85 || weatherCode === 86) {
+      items.push({ id: 'snow', label: 'Warm mittens & boots', icon: 'snow' });
+    } else if (
+      weatherCode >= 95 ||
+      (weatherCode >= 51 && weatherCode <= 67) ||
+      (weatherCode >= 80 && weatherCode <= 82)
+    ) {
+      items.push({ id: 'rain', label: 'Raincoat & umbrella', icon: 'rain' });
+    }
+  }
+
+  if (rounded !== null) {
+    if (rounded >= 26) {
+      items.push({ id: 'sun', label: 'Sun hat & sunglasses', icon: 'sun' });
+      items.push({ id: 'water', label: 'Cool water bottle', icon: 'water' });
+    } else if (rounded >= 14) {
+      items.push({ id: 'jacket', label: 'Light adventure jacket', icon: 'jacket' });
+      items.push({ id: 'water', label: 'Explorer water bottle', icon: 'water' });
+    } else {
+      items.push({ id: 'snow', label: 'Cozy coat & scarf', icon: 'snow' });
+    }
+  } else if (items.length === 0) {
+    items.push({ id: 'sun', label: 'Sun cap & sneakers', icon: 'sun' });
+    items.push({ id: 'water', label: 'Explorer water bottle', icon: 'water' });
+  }
+
+  items.push({ id: 'binoculars', label: 'Wildlife binoculars', icon: 'binoculars' });
+  return items.slice(0, 3);
+}
+
+/**
  * Builds a complete, colourful, kid-safe Storybook Profile for any country on Earth.
  */
 export function buildKidCountryProfile(
@@ -315,6 +494,7 @@ export function buildKidCountryProfile(
 ): KidCountryProfile {
   const curated = CURATED_KID_SPOTLIGHTS[country.cca3];
   const inferred = inferGreetingFromLanguages(country.languages ?? []);
+  const inferredNature = inferBiomeAndCulture(country);
 
   const greeting = curated?.greeting ?? inferred.greeting;
   const greetingLanguage = curated?.greetingLanguage ?? inferred.greetingLanguage;
@@ -331,10 +511,16 @@ export function buildKidCountryProfile(
         : 'sparkling ocean waters surrounding its shores!'
     }`;
 
+  const wildlifeOrNature = curated?.wildlifeOrNature ?? inferredNature.wildlifeOrNature;
+  const cultureNote = curated?.cultureNote ?? inferredNature.cultureNote;
+
   const popValue = overview?.population?.value ?? null;
   const sizeAnalogy = formatKidSizeAnalogy(country.areaKm2);
+  const sizeScalePercent = computeKidSizeScalePercent(country.areaKm2);
   const populationAnalogy = formatKidPopulationAnalogy(popValue);
+  const populationScalePercent = computeKidPopulationScalePercent(popValue);
   const weatherTip = formatKidWeatherTip(tempC, weatherCode);
+  const packingItems = buildKidPackingItems(tempC, weatherCode);
 
   const kidSafeCategories = new Set<KnowledgeInterestCategory>([
     'Arts & Culture',
@@ -345,19 +531,195 @@ export function buildKidCountryProfile(
     .filter((item) => kidSafeCategories.has(item.category))
     .slice(0, 6);
 
-  const readAloudScript = `${greeting} Welcome to ${country.name}! Its capital city is ${capitalLabel}. ${funFact}`;
+  const readAloudScript = `${greeting} Welcome to ${country.name}! Its capital city is ${capitalLabel}. ${funFact} ${wildlifeOrNature}`;
 
   return {
     greeting,
     greetingLanguage,
     wonderLabel,
     funFact,
+    wildlifeOrNature,
+    cultureNote,
     sizeAnalogy,
+    sizeScalePercent,
     populationAnalogy,
+    populationScalePercent,
     weatherTip,
+    packingItems,
     readAloudScript,
     kidSafeLinks,
   };
+}
+
+function deterministicHash(str: string): number {
+  let h = 2166136261;
+  for (let i = 0; i < str.length; i++) {
+    h ^= str.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return Math.abs(h);
+}
+
+/**
+ * Generates a deterministic, age-appropriate 3-choice Quick Discovery Quiz for any selected country
+ * so young explorers reinforce what they just discovered with instant celebratory feedback.
+ */
+export function buildKidCountryMiniQuiz(
+  country: CountryMetadata,
+  countriesByIso3: Record<string, CountryMetadata>
+): KidCountryMiniQuiz {
+  const seed = deterministicHash(country.cca3);
+  const allCountries = Object.values(countriesByIso3);
+  const hasRealCapital = Boolean(country.capital && country.capital !== 'N/A' && country.capital.trim().length > 1);
+
+  // Alternate between Capital City quiz and Continent quiz deterministically per country
+  const askCapital = hasRealCapital && seed % 2 === 0;
+
+  if (askCapital) {
+    const correct = country.capital.trim();
+    const distractorPool = [
+      ...allCountries
+        .filter((c) => c.cca3 !== country.cca3 && c.capital && c.capital !== 'N/A' && c.capital !== correct)
+        .map((c) => c.capital.trim()),
+      'Nairobi',
+      'Tokyo',
+      'Lisbon',
+      'Ottawa',
+      'Lima',
+      'Cairo',
+    ];
+    const uniqueDistractors: string[] = [];
+    for (let i = 0; i < distractorPool.length && uniqueDistractors.length < 2; i++) {
+      const pick = distractorPool[(seed + i * 17) % distractorPool.length];
+      if (pick && pick !== correct && !uniqueDistractors.includes(pick)) {
+        uniqueDistractors.push(pick);
+      }
+    }
+    const rawOptions = [correct, ...uniqueDistractors.slice(0, 2)];
+    const correctIndex = seed % rawOptions.length;
+    const options = [...rawOptions];
+    [options[0], options[correctIndex]] = [options[correctIndex], options[0]];
+
+    return {
+      id: `capital:${country.cca3}`,
+      question: `Which city is the capital of ${country.name}?`,
+      options,
+      correctIndex,
+      explanation: `Spot on! ${correct} is the capital city of ${country.name}.`,
+    };
+  }
+
+  const continents = ['Africa', 'Americas', 'Asia', 'Europe', 'Oceania'];
+  const correctRegion = continents.includes(country.region) ? country.region : country.region || 'Africa';
+  const otherRegions = continents.filter((r) => r !== correctRegion);
+  const d1 = otherRegions[seed % otherRegions.length] ?? 'Europe';
+  const d2 = otherRegions[(seed + 2) % otherRegions.length] ?? 'Asia';
+  const rawOptions = [correctRegion, d1, d2];
+  const correctIndex = seed % rawOptions.length;
+  const options = [...rawOptions];
+  [options[0], options[correctIndex]] = [options[correctIndex], options[0]];
+
+  return {
+    id: `region:${country.cca3}`,
+    question: `Which continent is ${country.name} part of?`,
+    options,
+    correctIndex,
+    explanation: `Awesome explorer! ${country.name} is located in ${correctRegion}.`,
+  };
+}
+
+/**
+ * Evaluates live educational Explorer Missions from collected passport stamps and mini-quiz stars.
+ */
+export function evaluateKidExplorerMissions(
+  stamps: readonly string[],
+  countriesByIso3: Record<string, CountryMetadata>,
+  quizStars: readonly string[]
+): KidExplorerMission[] {
+  const visitedCountries = stamps
+    .map((iso3) => countriesByIso3[iso3])
+    .filter((c): c is CountryMetadata => Boolean(c));
+
+  const africaCount = visitedCountries.filter((c) => c.region === 'Africa').length;
+  const uniqueRegions = new Set(visitedCountries.map((c) => c.region).filter(Boolean));
+  const islandCount = visitedCountries.filter((c) => !c.landlocked && c.borders.length === 0).length;
+
+  return [
+    {
+      id: 'first-stamps',
+      title: 'Passport Starter',
+      description: 'Collect flag stamps from 3 countries around the globe.',
+      current: Math.min(3, visitedCountries.length),
+      target: 3,
+      completed: visitedCountries.length >= 3,
+    },
+    {
+      id: 'africa-explorer',
+      title: 'Africa Adventurer',
+      description: 'Visit 3 different nations across Africa.',
+      current: Math.min(3, africaCount),
+      target: 3,
+      completed: africaCount >= 3,
+      suggestedRegion: 'Africa',
+    },
+    {
+      id: 'continent-hopper',
+      title: 'Continent Hopper',
+      description: 'Discover countries on 3 different continents.',
+      current: Math.min(3, uniqueRegions.size),
+      target: 3,
+      completed: uniqueRegions.size >= 3,
+    },
+    {
+      id: 'island-seeker',
+      title: 'Island Seeker',
+      description: 'Find an island country surrounded completely by water.',
+      current: Math.min(1, islandCount),
+      target: 1,
+      completed: islandCount >= 1,
+      suggestedRegion: 'Oceania',
+    },
+    {
+      id: 'quiz-whiz',
+      title: 'Discovery Quiz Whiz',
+      description: 'Answer 2 Country Mini-Quizzes right on any country card.',
+      current: Math.min(2, quizStars.length),
+      target: 2,
+      completed: quizStars.length >= 2,
+    },
+  ];
+}
+
+/**
+ * Computes how many countries a young explorer has discovered in each major continent.
+ */
+export function computeKidContinentProgress(
+  stamps: readonly string[],
+  countriesByIso3: Record<string, CountryMetadata>
+): KidContinentProgress[] {
+  const majorRegions = ['Africa', 'Americas', 'Asia', 'Europe', 'Oceania'];
+  const stampSet = new Set(stamps);
+  const totals = new Map<string, number>();
+  const visited = new Map<string, number>();
+
+  for (const r of majorRegions) {
+    totals.set(r, 0);
+    visited.set(r, 0);
+  }
+
+  for (const c of Object.values(countriesByIso3)) {
+    if (!totals.has(c.region)) continue;
+    totals.set(c.region, (totals.get(c.region) ?? 0) + 1);
+    if (stampSet.has(c.cca3)) {
+      visited.set(c.region, (visited.get(c.region) ?? 0) + 1);
+    }
+  }
+
+  return majorRegions.map((region) => ({
+    region,
+    visited: visited.get(region) ?? 0,
+    total: totals.get(region) ?? 0,
+  }));
 }
 
 export function getKidExplorerRank(stampCount: number): KidExplorerRank {
@@ -411,6 +773,28 @@ export function saveKidPassportStamps(stamps: string[]): void {
   if (typeof window === 'undefined') return;
   try {
     window.localStorage.setItem(KID_PASSPORT_STORAGE_KEY, JSON.stringify(stamps));
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+export function loadKidQuizStars(): string[] {
+  if (typeof window === 'undefined') return [];
+  try {
+    const raw = window.localStorage.getItem(KID_QUIZ_STARS_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter((item): item is string => typeof item === 'string' && item.length === 3);
+  } catch {
+    return [];
+  }
+}
+
+export function saveKidQuizStars(stars: string[]): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(KID_QUIZ_STARS_STORAGE_KEY, JSON.stringify(stars));
   } catch {
     // Ignore storage errors
   }

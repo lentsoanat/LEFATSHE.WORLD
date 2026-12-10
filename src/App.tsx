@@ -191,8 +191,10 @@ import { resolveCountrySelectionPresentation } from './utils/drawerMetricLayout'
 import {
   loadKidModePreference,
   loadKidPassportStamps,
+  loadKidQuizStars,
   saveKidModePreference,
   saveKidPassportStamps,
+  saveKidQuizStars,
 } from './utils/kidMode';
 import { playStampChime } from './utils/arcadeAudio';
 
@@ -338,8 +340,15 @@ export default function App() {
   );
   const [photorealOverlayOpacity, setPhotorealOverlayOpacity] = useState(0.28);
   const [globeAutoSpin, setGlobeAutoSpin] = useState(() => {
-    if (typeof window === 'undefined') return false;
-    return new URLSearchParams(window.location.search).get('spin') === '1';
+    if (typeof window === 'undefined') return true;
+    const params = new URLSearchParams(window.location.search);
+    if (params.get('spin') === '0') return false;
+    if (params.get('spin') === '1') return true;
+    if (initialDeepLink.country || initialDeepLink.panel) return false;
+    const prefersReduced =
+      typeof window.matchMedia === 'function' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    return !prefersReduced;
   });
   const [cinematicFlyover, setCinematicFlyover] = useState(false);
 
@@ -525,6 +534,7 @@ export default function App() {
   const [kidStamps, setKidStamps] = useState<string[]>(() => loadKidPassportStamps());
   const kidStampsRef = useRef<string[]>(kidStamps);
   kidStampsRef.current = kidStamps;
+  const [kidQuizStars, setKidQuizStars] = useState<string[]>(() => loadKidQuizStars());
   const [latestNewStampIso3, setLatestNewStampIso3] = useState<string | null>(null);
   const preKidThemeRef = useRef<VisualTheme | null>(null);
   const [gamesModal, setGamesModal] = useState<{ open: boolean; initialGame: AtlasGameTab }>({
@@ -591,6 +601,18 @@ export default function App() {
   useEffect(() => {
     saveKidPassportStamps(kidStamps);
   }, [kidStamps]);
+
+  useEffect(() => {
+    saveKidQuizStars(kidQuizStars);
+  }, [kidQuizStars]);
+
+  const handleEarnKidQuizStar = useCallback((iso3: string) => {
+    setKidQuizStars((prev) => {
+      if (prev.includes(iso3)) return prev;
+      playStampChime(true);
+      return [iso3, ...prev];
+    });
+  }, []);
 
   // Automatically collect a World Explorer Passport stamp whenever a country is visited in Kid Mode
   useEffect(() => {
@@ -1717,11 +1739,42 @@ export default function App() {
   );
 
   const handleExploreRandom = useCallback(() => {
+    if (kidMode) {
+      const unvisited = countries.filter(
+        (c) => c.cca3 !== selectedIso3 && !kidStampsRef.current.includes(c.cca3)
+      );
+      if (unvisited.length > 0) {
+        const pick = unvisited[Math.floor(Math.random() * unvisited.length)];
+        if (pick) {
+          handleSelectCountry(pick);
+          return;
+        }
+      }
+    }
     const next = pickNextDiscoveryCountry(countries, regionFocus, subregion, selectedIso3);
     if (next) {
       handleSelectCountry(next);
     }
-  }, [countries, regionFocus, subregion, selectedIso3, handleSelectCountry]);
+  }, [kidMode, countries, regionFocus, subregion, selectedIso3, handleSelectCountry]);
+
+  const handleExploreKidContinent = useCallback(
+    (region: string) => {
+      const inRegion = countries.filter((c) => c.region === region);
+      if (inRegion.length === 0) {
+        handleExploreRandom();
+        return;
+      }
+      const unvisited = inRegion.filter(
+        (c) => c.cca3 !== selectedIso3 && !kidStampsRef.current.includes(c.cca3)
+      );
+      const pool = unvisited.length > 0 ? unvisited : inRegion;
+      const pick = pool[Math.floor(Math.random() * pool.length)];
+      if (pick) {
+        handleSelectCountry(pick);
+      }
+    },
+    [countries, selectedIso3, handleSelectCountry, handleExploreRandom]
+  );
 
   const buildShareSearch = useCallback(() => {
     const camera = atlasMapRef.current?.getCameraState();
@@ -2021,7 +2074,7 @@ export default function App() {
     setCompareSlots([null, null, null]);
   }, []);
 
-  // On-demand Gemini Live 2026 Briefing
+  // On-demand Live Public Country Briefing
   const handleRequestBriefing = useCallback(
     async (country: CountryMetadata) => {
       const iso3 = country.cca3;
@@ -2982,14 +3035,17 @@ export default function App() {
           <Suspense fallback={null}>
             <KidExplorerBar
               stamps={kidStamps}
+              quizStars={kidQuizStars}
               countriesByIso3={countriesByIso3}
               drawerOpen={drawerOpen}
               onSpinGlobe={handleExploreRandom}
+              onExploreContinent={handleExploreKidContinent}
               onOpenSprint={() => handleOpenGames('sprint')}
               onOpenTrivia={() => handleOpenGames('trivia')}
               onSelectStampedCountry={handleSelectCountry}
               onClearStamps={() => {
                 setKidStamps([]);
+                setKidQuizStars([]);
                 setLatestNewStampIso3(null);
               }}
             />
@@ -3090,6 +3146,8 @@ export default function App() {
               countriesByIso3={countriesByIso3}
               isNewStamp={latestNewStampIso3 === selectedCountry.cca3}
               totalStamps={kidStamps.length}
+              hasQuizStar={kidQuizStars.includes(selectedCountry.cca3)}
+              onEarnQuizStar={handleEarnKidQuizStar}
               onSelectNeighbor={handleSelectCountryInDrawer}
               onSpinAnother={handleExploreRandom}
               onOpenSprint={() => handleOpenGames('sprint')}

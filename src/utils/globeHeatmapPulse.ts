@@ -150,16 +150,19 @@ export interface HeatmapPulseColors {
 
 /**
  * Returns crisp thermal orange/amber fill + glowing border colors tuned for Dark, Light & Satellite globes.
+ * In Satellite view (`isSatellite = true`), keeps the interior wash lighter so natural Blue Marble terrain
+ * remains vivid while the flashing country borders glow crisply in and out of view.
  */
 export function getHeatmapPulseColors(
   variant: CountryHeatmapPulse['variant'],
   alpha: number,
-  isLightTheme: boolean
+  isLightTheme: boolean,
+  isSatellite = false
 ): HeatmapPulseColors {
   const clamped = Math.max(0, Math.min(1, alpha));
-  const fillAlpha = (isLightTheme ? 0.48 : 0.56) * clamped;
-  const outerAlpha = (isLightTheme ? 0.78 : 0.88) * clamped;
-  const innerAlpha = Math.min(1, (isLightTheme ? 0.96 : 1) * clamped);
+  const fillAlpha = (isSatellite ? 0.24 : isLightTheme ? 0.48 : 0.56) * clamped;
+  const outerAlpha = (isSatellite ? 0.94 : isLightTheme ? 0.78 : 0.88) * clamped;
+  const innerAlpha = Math.min(1, (isSatellite ? 1.0 : isLightTheme ? 0.96 : 1) * clamped);
 
   if (variant === 'amber') {
     return {
@@ -172,12 +175,13 @@ export function getHeatmapPulseColors(
     return {
       fill: `rgba(234, 88, 12, ${fillAlpha.toFixed(3)})`,
       outerBorder: `rgba(249, 115, 22, ${outerAlpha.toFixed(3)})`,
-      innerBorder: `rgba(253, 186, 116, ${innerAlpha.toFixed(3)})`,
+      innerBorder: `rgba(254, 215, 170, ${innerAlpha.toFixed(3)})`,
     };
   }
   return {
     fill: `rgba(249, 115, 22, ${fillAlpha.toFixed(3)})`,
     outerBorder: `rgba(249, 115, 22, ${outerAlpha.toFixed(3)})`,
-    innerBorder: `rgba(254, 215, 170, ${innerAlpha.toFixed(3)})`,
+    innerBorder: `rgba(255, 237, 213, ${innerAlpha.toFixed(3)})`,
   };
 }
+

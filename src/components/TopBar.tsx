@@ -551,22 +551,24 @@ export function TopBar({
                     className="fixed z-[80] overflow-y-auto overscroll-contain rounded-2xl liquid-glass modal-luminous-shell p-2 atlas-scroll"
                   >
                     <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-1">
-                      <button
-                        type="button"
-                        role="menuitemradio"
-                        aria-checked={regionFocus === 'global'}
-                        data-testid="region-global-btn"
-                        onClick={() => {
-                          onChangeRegion('global');
-                          onClosePopovers();
-                        }}
-                        className={`glass-interactive col-span-2 sm:col-span-1 flex min-h-[42px] w-full items-center justify-between gap-2 rounded-xl px-2.5 py-2 text-left transition-colors ${
+                      <div
+                        className={`col-span-2 sm:col-span-1 flex min-h-[42px] w-full items-center justify-between gap-1.5 rounded-xl px-2 py-1.5 transition-colors ${
                           regionFocus === 'global'
                             ? 'bg-cyan-600/16 dark:bg-cyan-500/22 text-slate-950 dark:text-white border border-cyan-600/35 dark:border-cyan-400/35'
                             : 'text-slate-800 dark:text-slate-200 hover:bg-slate-900/[0.06] dark:hover:bg-white/[0.07] border border-transparent'
                         }`}
                       >
-                        <div className="flex items-center gap-2 min-w-0">
+                        <button
+                          type="button"
+                          role="menuitemradio"
+                          aria-checked={regionFocus === 'global'}
+                          data-testid="region-global-btn"
+                          onClick={() => {
+                            onChangeRegion('global');
+                            onClosePopovers();
+                          }}
+                          className="flex flex-1 items-center gap-2 min-w-0 text-left px-0.5 py-0.5"
+                        >
                           <Globe2 className="h-4 w-4 text-cyan-600 dark:text-cyan-400 shrink-0" aria-hidden="true" />
                           <div className="min-w-0">
                             <div className="text-xs font-semibold leading-tight text-slate-950 dark:text-white">
@@ -576,33 +578,37 @@ export function TopBar({
                               All countries &amp; global corridors
                             </div>
                           </div>
+                        </button>
+                        <div className="flex items-center gap-1 shrink-0">
+                          {regionFocus === 'global' && (
+                            <Check className="h-4 w-4 shrink-0 text-cyan-700 dark:text-cyan-300" aria-hidden="true" />
+                          )}
                         </div>
-                        {regionFocus === 'global' && (
-                          <Check className="h-4 w-4 shrink-0 text-cyan-700 dark:text-cyan-300" aria-hidden="true" />
-                        )}
-                      </button>
+                      </div>
 
                       {CONTINENT_CATALOG.map((continent) => {
                         const isActive = regionFocus === continent.id;
                         const count = continentCounts[continent.id];
                         return (
-                          <button
+                          <div
                             key={continent.id}
-                            type="button"
-                            role="menuitemradio"
-                            aria-checked={isActive}
-                            data-testid={`continent-option-${continent.id}`}
-                            onClick={() => {
-                              onChangeRegion(continent.id);
-                              onClosePopovers();
-                            }}
-                            className={`glass-interactive flex min-h-[42px] w-full items-center justify-between gap-1.5 rounded-xl px-2.5 py-2 text-left transition-colors sm:items-start ${
+                            className={`flex min-h-[42px] w-full items-center justify-between gap-1.5 rounded-xl px-2 py-1.5 transition-colors sm:items-center ${
                               isActive
                                 ? 'bg-cyan-600/16 dark:bg-cyan-500/22 text-slate-950 dark:text-white border border-cyan-600/35 dark:border-cyan-400/35'
                                 : 'text-slate-800 dark:text-slate-200 hover:bg-slate-900/[0.06] dark:hover:bg-white/[0.07] border border-transparent'
                             }`}
                           >
-                            <div className="min-w-0 flex-1">
+                            <button
+                              type="button"
+                              role="menuitemradio"
+                              aria-checked={isActive}
+                              data-testid={`continent-option-${continent.id}`}
+                              onClick={() => {
+                                onChangeRegion(continent.id);
+                                onClosePopovers();
+                              }}
+                              className="min-w-0 flex-1 text-left px-0.5 py-0.5"
+                            >
                               <div className="flex items-center gap-1.5">
                                 <span className="truncate text-xs font-semibold leading-tight text-slate-950 dark:text-white">
                                   <span className="sm:hidden">{continent.shortLabel}</span>
@@ -617,14 +623,16 @@ export function TopBar({
                               <p className="mt-0.5 hidden text-[10.5px] leading-snug text-slate-600 dark:text-slate-400 sm:block">
                                 {continent.tagline}
                               </p>
+                            </button>
+                            <div className="flex items-center gap-1 shrink-0">
+                              {isActive && (
+                                <Check
+                                  className="h-3.5 w-3.5 shrink-0 text-cyan-700 dark:text-cyan-300"
+                                  aria-hidden="true"
+                                />
+                              )}
                             </div>
-                            {isActive && (
-                              <Check
-                                className="h-3.5 w-3.5 shrink-0 text-cyan-700 dark:text-cyan-300"
-                                aria-hidden="true"
-                              />
-                            )}
-                          </button>
+                          </div>
                         );
                       })}
                     </div>

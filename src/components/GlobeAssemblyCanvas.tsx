@@ -1,15 +1,20 @@
 import { useEffect, useMemo, useRef } from 'react';
-import { geoGraticule, geoNaturalEarth1, geoOrthographic, geoPath } from 'd3-geo';
+import { geoArea, geoGraticule, geoNaturalEarth1, geoOrthographic, geoPath } from 'd3-geo';
 import type { Feature, Geometry } from 'geojson';
 import type { ProjectionMode, VisualTheme } from '../types/atlas';
 import type { WorldFeatureProperties } from '../services/dataService';
 import {
   PLANET_ASSEMBLY_DURATION_MS,
   buildPlanetAssemblyPlan,
+  computeRotatingAssemblyLambda,
   evaluateCountryAssemblyFrame,
+  evaluateGlobeThudImpulse,
   evaluatePlanetEvolutionStage,
   isCoordOnVisibleHemisphere,
+  type GlobeThudImpact,
 } from '../utils/planetAssembly';
+import { ATLAS_NATURAL_SPIN_DEG_PER_SEC } from '../utils/solarSystemIntro';
+import { detectWebGLCapability } from '../utils/webglSupport';
 import type { MorphFeatureStyle } from './ProjectionMorphCanvas';
 
 interface GlobeAssemblyCanvasProps {
@@ -26,17 +31,21 @@ interface GlobeAssemblyCanvasProps {
   showGraticule: boolean;
   useThreeUnderlay: boolean;
   fromSolarIntro?: boolean;
+  naturalSpinEnabled?: boolean;
   onThreeReveal?: (alpha: number) => void;
   onEvolutionFrame?: (threeAlpha: number, svgHandoffAlpha: number) => void;
-  onComplete: () => void;
+  onRotationFrame?: (rotation3d: [number, number, number]) => void;
+  onComplete: (finalRotation3d?: [number, number, number]) => void;
 }
 
 const GRATICULE_GEO = geoGraticule().step([20, 20])();
 
-interface PreparedCountryPiece {
+interface PreparedAssemblyPiece {
   featureIndex: number;
-  path: Path2D;
-  centroidScreen: [number, number];
+  feature: Feature<Geometry, WorldFeatureProperties>;
+  centroid: [number, number];
+  /** Normalized tactile landmass weight in [0.35, 1.0] for subtle thud recoil scaling. */
+  impactWeight: number;
   fill: string;
   fillOpacity: number;
   stroke: string;
@@ -45,13 +54,19 @@ interface PreparedCountryPiece {
   endT: number;
   swirlAngle: number;
   launchDistFactor: number;
+  /** Pre-baked 2D path & centroid when running in static 2D projection mode. */
+  staticPath2d: Path2D | null;
+  staticCentroid2d: [number, number] | null;
 }
 
 /**
- * Hardware-composited 60fps planetary genesis & evolution entrance.
- * Begins with a breathing primordial ocean sphere, smoothly glides every country along
- * C² curved orbital arcs onto its rightful geographic position, then organically evolves
- * the blue sphere into the living Three.js 3D Earth + interactive SVG overlay with zero pop.
+ * Hardware-composited 60fps planetary genesis & tactile continent plug-in entrance.
+ *
+ * Earth keeps rotating continuously at its exact natural planetary speed (`8.5 deg/sec`
+ * eastward, matching the Play / Auto-Spin button) while countries descend in choreographed
+ * continental waves with soft ocean drop-shadows, tactile elastic socket-lock plug-in settle,
+ * glowing coastline seams, and expanding ocean ripples anchored to the turning planet —
+ * then smoothly evolves into the live rotating Three.js 3D Earth + SVG with zero pause or pop.
  */
 export function GlobeAssemblyCanvas({
   width,
@@ -67,13 +82,25 @@ export function GlobeAssemblyCanvas({
   showGraticule,
   useThreeUnderlay,
   fromSolarIntro = false,
+  naturalSpinEnabled = true,
   onThreeReveal,
   onEvolutionFrame,
+  onRotationFrame,
   onComplete,
 }: GlobeAssemblyCanvasProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
-  const callbacksRef = useRef({ onThreeReveal, onEvolutionFrame, onComplete });
-  callbacksRef.current = { onThreeReveal, onEvolutionFrame, onComplete };
+  const callbacksRef = useRef({
+    onThreeReveal,
+    onEvolutionFrame,
+    onRotationFrame,
+    onComplete,
+  });
+  callbacksRef.current = {
+    onThreeReveal,
+    onEvolutionFrame,
+    onRotationFrame,
+    onComplete,
+  };
 
   // Keep dynamic props in refs so mid-flight data arrival (choropleth colors, Three.js readiness)
   // smoothly blends in-place without EVER restarting the planetary evolution from 0.
@@ -81,11 +108,12 @@ export function GlobeAssemblyCanvas({
   useThreeRef.current = useThreeUnderlay;
   const themeRef = useRef(visualTheme);
   themeRef.current = visualTheme;
+  const naturalSpinRef = useRef(naturalSpinEnabled);
+  naturalSpinRef.current = naturalSpinEnabled;
   const elapsedMsRef = useRef(0);
   const dampedThreeAlphaRef = useRef(0);
 
-  // Snapshot initial projection & camera framing once so auto-spin, drawer shifts, or fly-to
-  // can NEVER rebuild 180 Path2Ds or restart the planetary evolution mid-flight.
+  // Snapshot initial projection & camera framing once so external state updates never restart mid-flight.
   const initialCameraRef = useRef({
     rotation3d: [...rotation3d] as [number, number, number],
     zoom3d,
@@ -110,85 +138,102 @@ export function GlobeAssemblyCanvas({
     const cy = height * 0.5 * (projectionMode === '3d' ? 1.01 : 1.02) + cam.globeCenterOffset.y;
     const radius = Math.min(width, height) * 0.4 * Math.max(0.4, cam.zoom3d);
 
-    const proj =
-      projectionMode === '3d'
-        ? geoOrthographic()
-            .scale(radius)
-            .translate([cx, cy])
-            .rotate(cam.rotation3d)
-            .clipAngle(90)
-        : geoNaturalEarth1()
-            .center(cam.center2d)
-            .scale(cam.baseScale2d)
-            .translate([
-              width * 0.52 + cam.globeCenterOffset.x,
-              height * 0.51 + cam.globeCenterOffset.y,
-            ]);
-
-    const pathGen = geoPath(proj);
+    // Mid-assembly focal center (accounts for ~16 deg natural eastward rotation during assembly)
+    const midLambda =
+      projectionMode === '3d' && naturalSpinRef.current
+        ? computeRotatingAssemblyLambda(cam.rotation3d[0], (PLANET_ASSEMBLY_DURATION_MS / 1000) * 0.42)
+        : cam.rotation3d[0];
     const focalLonLat: [number, number] =
-      projectionMode === '3d' ? [-cam.rotation3d[0], -cam.rotation3d[1]] : cam.center2d;
+      projectionMode === '3d' ? [-midLambda, -cam.rotation3d[1]] : cam.center2d;
 
     const rawFeatures = baseFeatures.map((s) => s.feature);
     const plan = buildPlanetAssemblyPlan(rawFeatures, focalLonLat);
 
-    const pieces: PreparedCountryPiece[] = [];
+    let proj2dPathGen: ReturnType<typeof geoPath> | null = null;
+    let graticulePath2d: Path2D | null = null;
+    if (projectionMode === '2d') {
+      const proj2d = geoNaturalEarth1()
+        .center(cam.center2d)
+        .scale(cam.baseScale2d)
+        .translate([
+          width * 0.52 + cam.globeCenterOffset.x,
+          height * 0.51 + cam.globeCenterOffset.y,
+        ]);
+      proj2dPathGen = geoPath(proj2d);
+      const gd = cam.showGraticule ? proj2dPathGen(GRATICULE_GEO) : null;
+      graticulePath2d = gd ? new Path2D(gd) : null;
+    }
+
+    const pieces: PreparedAssemblyPiece[] = [];
     for (let i = 0; i < plan.length; i++) {
       const spec = plan[i];
       const item = baseFeatures[spec.index];
       if (!item) continue;
 
-      if (projectionMode === '3d' && !isCoordOnVisibleHemisphere(spec.centroid, cam.rotation3d)) {
-        continue;
+      let staticPath2d: Path2D | null = null;
+      let staticCentroid2d: [number, number] | null = null;
+      if (proj2dPathGen) {
+        const d = proj2dPathGen(spec.feature as Feature<Geometry, WorldFeatureProperties>);
+        if (!d) continue;
+        staticPath2d = new Path2D(d);
+        const cPt = proj2dPathGen.centroid(spec.feature as Feature<Geometry>);
+        staticCentroid2d =
+          cPt && Number.isFinite(cPt[0]) && Number.isFinite(cPt[1]) ? [cPt[0], cPt[1]] : [cx, cy];
       }
 
-      const d = pathGen(spec.feature as Feature<Geometry, WorldFeatureProperties>);
-      if (!d) continue;
-
-      const centroidPt = pathGen.centroid(spec.feature as Feature<Geometry>);
-      const screenC: [number, number] =
-        centroidPt && Number.isFinite(centroidPt[0]) && Number.isFinite(centroidPt[1])
-          ? [centroidPt[0], centroidPt[1]]
-          : [cx, cy];
+      const rawArea = geoArea(spec.feature as Feature<Geometry>);
+      const impactWeight = Math.max(0.35, Math.min(1.0, 0.36 + Math.sqrt(Math.max(0, rawArea)) * 1.45));
 
       pieces.push({
         featureIndex: spec.index,
-        path: new Path2D(d),
-        centroidScreen: screenC,
+        feature: spec.feature as Feature<Geometry, WorldFeatureProperties>,
+        centroid: spec.centroid,
+        impactWeight,
         fill: item.fill && item.fill !== 'transparent' ? item.fill : '#1E3A5F',
-        fillOpacity: Math.max(0.42, item.fillOpacity || 0.85),
-        stroke: item.stroke && item.stroke !== 'none' ? item.stroke : 'rgba(148, 163, 184, 0.35)',
+        fillOpacity: Math.max(0.44, item.fillOpacity || 0.86),
+        stroke: item.stroke && item.stroke !== 'none' ? item.stroke : 'rgba(148, 163, 184, 0.36)',
         strokeWidth: item.strokeWidth || 0.65,
         startT: spec.startT,
         endT: spec.endT,
         swirlAngle: spec.swirlAngle,
         launchDistFactor: spec.launchDistFactor,
+        staticPath2d,
+        staticCentroid2d,
       });
     }
 
-    // Re-normalize staggered start/end across visible hemisphere pieces so continents coalesce
-    // in a rich, unhurried wave (0.04 -> 0.80), leaving generous breathing room for 3D evolution.
-    const visibleCount = pieces.length;
-    if (visibleCount > 1) {
-      for (let i = 0; i < visibleCount; i++) {
-        const frac = i / (visibleCount - 1);
-        const startT = 0.04 + Math.pow(frac, 0.92) * 0.48;
-        pieces[i].startT = startT;
-        pieces[i].endT = Math.min(0.82, startT + 0.28);
+    // Re-normalize staggered start/end cleanly across visible hemisphere pieces so
+    // continental waves flow continuously right after the blue planet arrives from space.
+    const visiblePieces =
+      projectionMode === '3d'
+        ? pieces.filter(
+            (p) =>
+              isCoordOnVisibleHemisphere(p.centroid, cam.rotation3d) ||
+              isCoordOnVisibleHemisphere(p.centroid, [midLambda, cam.rotation3d[1], 0])
+          )
+        : pieces;
+    const visCount = visiblePieces.length;
+    if (visCount > 1) {
+      const startBase = fromSolarIntro ? 0.06 : 0.03;
+      const startSpan = 0.49;
+      for (let i = 0; i < visCount; i++) {
+        const frac = i / (visCount - 1);
+        const startT = startBase + Math.pow(frac, 0.93) * startSpan;
+        visiblePieces[i].startT = startT;
+        visiblePieces[i].endT = Math.min(0.84, startT + 0.29);
       }
     }
 
-    const graticuleD = cam.showGraticule ? pathGen(GRATICULE_GEO) : null;
-    const graticulePath = graticuleD ? new Path2D(graticuleD) : null;
-
     return {
       pieces,
-      graticulePath,
+      graticulePath2d,
       cx,
       cy,
       radius,
+      startRotation3d: cam.rotation3d,
+      showGraticule: cam.showGraticule,
     };
-  }, [width, height, projectionMode, baseFeatures]);
+  }, [width, height, projectionMode, baseFeatures, fromSolarIntro]);
 
   // Synchronize live choropleth styles into prepared pieces in-place without restarting the RAF loop
   useEffect(() => {
@@ -224,18 +269,90 @@ export function GlobeAssemblyCanvas({
     canvas.width = Math.max(1, Math.round(width * dpr));
     canvas.height = Math.max(1, Math.round(height * dpr));
 
-    const { pieces, graticulePath, cx, cy, radius } = prepared;
+    const { pieces, graticulePath2d, cx, cy, radius, startRotation3d, showGraticule: showGrat } =
+      prepared;
+
+    const isSoftwareGl = detectWebGLCapability().isSoftwareGl;
+    const minRotSyncMs = isSoftwareGl ? 260 : 0;
+    const prefersReducedMotion =
+      typeof window.matchMedia === 'function' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+    // Optional soft tactile acoustic thud synth — only fires if AudioContext is already unlocked by user gesture
+    let audioCtx: AudioContext | null = null;
+    if (!prefersReducedMotion && typeof window !== 'undefined') {
+      try {
+        const AudioCtor =
+          window.AudioContext ||
+          (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+        if (AudioCtor) {
+          const candidate = new AudioCtor();
+          if (candidate.state === 'running') {
+            audioCtx = candidate;
+          } else {
+            // Silently close if browser autoplay policy suspended it (never trigger console warnings)
+            void candidate.close().catch(() => {});
+          }
+        }
+      } catch {
+        audioCtx = null;
+      }
+    }
+
+    let lastThudSoundMs = 0;
+    const playSubtleThudTap = (weight: number, nowMs: number) => {
+      if (!audioCtx || audioCtx.state !== 'running') return;
+      if (nowMs - lastThudSoundMs < 78) return;
+      lastThudSoundMs = nowMs;
+      try {
+        const t0 = audioCtx.currentTime;
+        const osc = audioCtx.createOscillator();
+        const gain = audioCtx.createGain();
+        osc.type = 'sine';
+        const startHz = 72 + (1 - weight) * 24;
+        osc.frequency.setValueAtTime(startHz, t0);
+        osc.frequency.exponentialRampToValueAtTime(36, t0 + 0.085);
+
+        const peakGain = 0.016 + weight * 0.022;
+        gain.gain.setValueAtTime(0.0001, t0);
+        gain.gain.linearRampToValueAtTime(peakGain, t0 + 0.008);
+        gain.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.095);
+
+        osc.connect(gain);
+        gain.connect(audioCtx.destination);
+        osc.start(t0);
+        osc.stop(t0 + 0.1);
+      } catch {
+        // Non-fatal
+      }
+    };
+
+    // Reusable D3 orthographic projection + canvas path generator (zero per-frame Path2D allocations)
+    const liveProj3d = geoOrthographic().translate([cx, cy]).clipAngle(90);
+    const livePath3d = geoPath(liveProj3d, ctx);
+
+    const lockedPieces = new Set<number>();
+    const activeImpacts: GlobeThudImpact[] = [];
 
     let rafId = 0;
+    let timerId = 0;
     let cancelled = false;
     let lastTs = performance.now();
+    let lastRotSyncTs = 0;
+    let latestLiveRotation: [number, number, number] = [...startRotation3d];
 
-    const drawFrame = (progress: number, dtSec: number) => {
+    const drawFrame = (progress: number, dtSec: number, nowTs: number) => {
       const hasThree = useThreeRef.current;
       const stage = evaluatePlanetEvolutionStage(progress, hasThree);
 
-      // Exponentially damp the 3D Earth reveal alpha so even if WebGL finishes initializing
-      // mid-flight, the transition from blue sphere to sculpted 3D Earth never jumps.
+      // Compute Earth's live continuous natural rotation (matching the Atlas Play button!)
+      const elapsedSec = elapsedMsRef.current / 1000;
+      const spinRate =
+        projectionMode === '3d' && naturalSpinRef.current ? ATLAS_NATURAL_SPIN_DEG_PER_SEC : 0;
+      const liveLambda = computeRotatingAssemblyLambda(startRotation3d[0], elapsedSec, spinRate);
+      latestLiveRotation = [liveLambda, startRotation3d[1], startRotation3d[2]];
+
+      // Exponentially damp the 3D Earth reveal alpha so transition never jumps
       const targetThree = hasThree ? stage.threeRevealAlpha : 0;
       const dampFactor = 1 - Math.exp(-8.5 * Math.max(0.004, dtSec));
       dampedThreeAlphaRef.current += (targetThree - dampedThreeAlphaRef.current) * dampFactor;
@@ -245,9 +362,21 @@ export function GlobeAssemblyCanvas({
       const effectiveThreeReveal = Math.max(0, Math.min(1, dampedThreeAlphaRef.current));
 
       canvas.setAttribute('data-assembly-progress', progress.toFixed(3));
+      canvas.setAttribute('data-assembly-lambda', liveLambda.toFixed(2));
       canvas.style.opacity = stage.canvasAlpha.toFixed(4);
       callbacksRef.current.onThreeReveal?.(effectiveThreeReveal);
       callbacksRef.current.onEvolutionFrame?.(effectiveThreeReveal, stage.svgHandoffAlpha);
+
+      // Keep ThreeEarthCanvas & SVG underneath in pixel-exact rotational lockstep once visible!
+      if (
+        projectionMode === '3d' &&
+        spinRate > 0 &&
+        (effectiveThreeReveal > 0.004 || stage.svgHandoffAlpha > 0.004 || progress >= 0.40) &&
+        (minRotSyncMs === 0 || nowTs - lastRotSyncTs >= minRotSyncMs)
+      ) {
+        lastRotSyncTs = nowTs;
+        callbacksRef.current.onRotationFrame?.(latestLiveRotation);
+      }
 
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       ctx.clearRect(0, 0, width, height);
@@ -259,19 +388,49 @@ export function GlobeAssemblyCanvas({
       const effectiveSphereScale = fromSolarIntro ? 1 : stage.sphereScale;
       const curRadius = projectionMode === '3d' ? radius * effectiveSphereScale : radius;
 
-      // 1. Primordial Ocean Sphere & Evolving Atmospheric Halo (3D mode)
       if (projectionMode === '3d') {
-        const haloAlpha = Math.max(0, 1 - effectiveThreeReveal * 0.72) + stage.atmosphereBloom * 0.22;
+        liveProj3d.scale(curRadius).rotate(latestLiveRotation);
+      }
+
+      // Evaluate active damped planetary micro-thud recoil before painting the globe
+      const nowSec = elapsedSec;
+      while (activeImpacts.length > 0 && nowSec - activeImpacts[0].impactTimeSec > 0.38) {
+        activeImpacts.shift();
+      }
+      const thud =
+        projectionMode === '3d' && !prefersReducedMotion
+          ? evaluateGlobeThudImpulse(activeImpacts, nowSec)
+          : { offsetX: 0, offsetY: 0, scalePulse: 1, shockIntensity: 0 };
+
+      // Apply subtle, physically damped planetary thud recoil & micro-compression to sphere + landed pieces
+      ctx.save();
+      if (
+        projectionMode === '3d' &&
+        (Math.abs(thud.offsetX) > 0.01 ||
+          Math.abs(thud.offsetY) > 0.01 ||
+          Math.abs(thud.scalePulse - 1) > 1e-4)
+      ) {
+        ctx.translate(cx + thud.offsetX, cy + thud.offsetY);
+        ctx.scale(thud.scalePulse, thud.scalePulse);
+        ctx.translate(-cx, -cy);
+      }
+
+      // 1. Primordial Rotating Ocean Sphere & Evolving Atmospheric Halo (3D mode)
+      if (projectionMode === '3d') {
+        const haloAlpha =
+          Math.max(0, 1 - effectiveThreeReveal * 0.72) +
+          stage.atmosphereBloom * 0.24 +
+          thud.shockIntensity * 0.14;
         if (haloAlpha > 0.01) {
-          const outerR = curRadius * (1.16 + stage.atmosphereBloom * 0.05);
+          const outerR = curRadius * (1.17 + stage.atmosphereBloom * 0.055 + thud.shockIntensity * 0.014);
           const atmoGrad = ctx.createRadialGradient(cx, cy, curRadius * 0.80, cx, cy, outerR);
           if (isLight) {
-            atmoGrad.addColorStop(0, `rgba(14, 165, 233, ${(0.20 * haloAlpha).toFixed(3)})`);
-            atmoGrad.addColorStop(0.55, `rgba(56, 189, 248, ${(0.08 * haloAlpha).toFixed(3)})`);
+            atmoGrad.addColorStop(0, `rgba(14, 165, 233, ${(0.22 * haloAlpha).toFixed(3)})`);
+            atmoGrad.addColorStop(0.55, `rgba(56, 189, 248, ${(0.09 * haloAlpha).toFixed(3)})`);
             atmoGrad.addColorStop(1, 'rgba(56, 189, 248, 0)');
           } else {
-            atmoGrad.addColorStop(0, `rgba(56, 189, 248, ${(0.28 * haloAlpha).toFixed(3)})`);
-            atmoGrad.addColorStop(0.52, `rgba(14, 165, 233, ${(0.11 * haloAlpha).toFixed(3)})`);
+            atmoGrad.addColorStop(0, `rgba(56, 189, 248, ${(0.30 * haloAlpha).toFixed(3)})`);
+            atmoGrad.addColorStop(0.52, `rgba(14, 165, 233, ${(0.12 * haloAlpha).toFixed(3)})`);
             atmoGrad.addColorStop(1, 'rgba(14, 165, 233, 0)');
           }
           ctx.fillStyle = atmoGrad;
@@ -294,114 +453,224 @@ export function GlobeAssemblyCanvas({
             curRadius * 1.06
           );
           if (isLight) {
-            oceanGrad.addColorStop(0, '#E2F0FC');
-            oceanGrad.addColorStop(0.62, '#C2DAF1');
-            oceanGrad.addColorStop(1, '#93B7DE');
+            oceanGrad.addColorStop(0, '#DCEEFD');
+            oceanGrad.addColorStop(0.58, '#B8D5F0');
+            oceanGrad.addColorStop(1, '#85AFDA');
           } else if (isPhotoreal) {
-            oceanGrad.addColorStop(0, '#102C52');
-            oceanGrad.addColorStop(0.58, '#07172E');
+            oceanGrad.addColorStop(0, '#123564');
+            oceanGrad.addColorStop(0.56, '#081B36');
             oceanGrad.addColorStop(1, '#020814');
           } else {
-            oceanGrad.addColorStop(0, '#132744');
-            oceanGrad.addColorStop(0.60, '#0A162B');
+            oceanGrad.addColorStop(0, '#163156');
+            oceanGrad.addColorStop(0.58, '#0A1931');
             oceanGrad.addColorStop(1, '#050A15');
           }
           ctx.globalAlpha = oceanAlpha;
           ctx.fillStyle = oceanGrad;
           ctx.fill();
 
-          // Delicate latitude/longitude meridian web on the primordial sphere
-          if (graticulePath) {
+          // Live rotating latitude/longitude meridian web so Earth's natural rotation is unmistakably alive!
+          if (showGrat) {
             ctx.clip();
             ctx.strokeStyle = isLight
-              ? 'rgba(15, 23, 42, 0.075)'
-              : 'rgba(125, 211, 252, 0.10)';
-            ctx.lineWidth = 0.65;
-            ctx.stroke(graticulePath);
+              ? 'rgba(15, 23, 42, 0.095)'
+              : 'rgba(125, 211, 252, 0.13)';
+            ctx.lineWidth = 0.7;
+            ctx.beginPath();
+            livePath3d(GRATICULE_GEO);
+            ctx.stroke();
           }
           ctx.restore();
         }
+      } else if (graticulePath2d) {
+        ctx.save();
+        ctx.strokeStyle = isLight ? 'rgba(15, 23, 42, 0.075)' : 'rgba(125, 211, 252, 0.10)';
+        ctx.lineWidth = 0.65;
+        ctx.stroke(graticulePath2d);
+        ctx.restore();
       }
 
-      // 2. Draw SETTLED countries clipped onto the sphere surface (applying smooth breathing scale)
+      // 2. Draw SETTLED countries clipped onto the live rotating sphere surface
       ctx.save();
       if (projectionMode === '3d') {
         ctx.beginPath();
         ctx.arc(cx, cy, curRadius + 0.5, 0, Math.PI * 2);
         ctx.clip();
-
-        if (Math.abs(effectiveSphereScale - 1) > 0.0005) {
-          ctx.translate(cx, cy);
-          ctx.scale(effectiveSphereScale, effectiveSphereScale);
-          ctx.translate(-cx, -cy);
-        }
       }
       ctx.lineJoin = 'round';
       ctx.lineCap = 'round';
       ctx.lineWidth = 0.65;
 
       const flyingQueue: Array<{
-        piece: PreparedCountryPiece;
+        piece: PreparedAssemblyPiece;
+        centroidScreen: [number, number];
         frame: ReturnType<typeof evaluateCountryAssemblyFrame>;
       }> = [];
 
-      // Blend locked landmass opacity smoothly toward final SVG target opacity so the final handoff is invisible
-      const landSurfaceFade = isPhotoreal && hasThree
-        ? 1 - effectiveThreeReveal * 0.25
-        : 1 - effectiveThreeReveal * 0.08;
+      const landSurfaceFade =
+        isPhotoreal && hasThree
+          ? 1 - effectiveThreeReveal * 0.25
+          : 1 - effectiveThreeReveal * 0.08;
 
       for (let i = 0; i < pieces.length; i++) {
         const piece = pieces[i];
+
+        let centroidScreen: [number, number];
+        if (projectionMode === '3d') {
+          if (!isCoordOnVisibleHemisphere(piece.centroid, latestLiveRotation)) continue;
+          const projPt = liveProj3d(piece.centroid);
+          if (!projPt || !Number.isFinite(projPt[0]) || !Number.isFinite(projPt[1])) continue;
+          centroidScreen = [projPt[0], projPt[1]];
+        } else {
+          if (!piece.staticPath2d || !piece.staticCentroid2d) continue;
+          centroidScreen = piece.staticCentroid2d;
+        }
+
         const frame = evaluateCountryAssemblyFrame({
           spec: piece,
           globalProgress: progress,
-          centroidScreen: piece.centroidScreen,
+          centroidScreen,
           globeCenter: [cx, cy],
           globeRadius: curRadius,
+          viewportWidth: width,
+          viewportHeight: height,
         });
         if (!frame.visible) continue;
 
         if (!frame.locked) {
-          flyingQueue.push({ piece, frame });
+          flyingQueue.push({ piece, centroidScreen, frame });
           continue;
         }
 
-        const lockedAlpha = piece.fillOpacity * landSurfaceFade;
-        if (lockedAlpha > 0.01) {
-          ctx.globalAlpha = lockedAlpha;
-          ctx.fillStyle = piece.fill;
-          ctx.fill(piece.path);
-          ctx.globalAlpha = 0.82 * landSurfaceFade;
-          ctx.strokeStyle = piece.stroke;
-          ctx.stroke(piece.path);
+        // Detect first lock-in moment to inject a subtle directional planetary thud recoil & soft bass tap
+        if (!lockedPieces.has(piece.featureIndex)) {
+          lockedPieces.add(piece.featureIndex);
+          if (progress > 0.04 && progress < 0.90) {
+            let inDx = cx - centroidScreen[0];
+            let inDy = cy - centroidScreen[1];
+            const inLen = Math.hypot(inDx, inDy);
+            if (inLen > 1) {
+              inDx /= inLen;
+              inDy /= inLen;
+            } else {
+              inDx = 0;
+              inDy = 1;
+            }
+            activeImpacts.push({
+              impactTimeSec: nowSec,
+              dirX: inDx,
+              dirY: inDy,
+              weight: piece.impactWeight,
+            });
+            playSubtleThudTap(piece.impactWeight, nowTs);
+          }
         }
 
-        // Delicate ocean surface ripple expanding softly where the landmass seats onto Earth
-        if (frame.touchdownRipple > 0.01 && frame.touchdownRipple < 0.99 && oceanAlpha > 0.05) {
-          const [px, py] = piece.centroidScreen;
+        const lockedAlpha = piece.fillOpacity * landSurfaceFade;
+        const hasSeatPulse = Math.abs(frame.scale - 1) > 0.0015;
+        if (lockedAlpha > 0.01) {
+          if (hasSeatPulse) {
+            ctx.save();
+            ctx.translate(centroidScreen[0], centroidScreen[1]);
+            ctx.scale(frame.scale, frame.scale);
+            ctx.translate(-centroidScreen[0], -centroidScreen[1]);
+          }
+          ctx.fillStyle = piece.fill;
+          ctx.strokeStyle = piece.stroke;
+          if (projectionMode === '3d') {
+            ctx.beginPath();
+            livePath3d(piece.feature);
+            ctx.globalAlpha = lockedAlpha;
+            ctx.fill();
+            ctx.globalAlpha = 0.84 * landSurfaceFade;
+            ctx.stroke();
+          } else if (piece.staticPath2d) {
+            ctx.globalAlpha = lockedAlpha;
+            ctx.fill(piece.staticPath2d);
+            ctx.globalAlpha = 0.84 * landSurfaceFade;
+            ctx.stroke(piece.staticPath2d);
+          }
+          if (hasSeatPulse) {
+            ctx.restore();
+          }
+        }
+
+        // Dual concentric expanding ocean shockwave ripples anchored to the country's live rotating [lon, lat]
+        if (frame.touchdownRipple > 0.01 && frame.touchdownRipple < 0.99 && oceanAlpha > 0.04) {
+          const [px, py] = centroidScreen;
           const rFade = 1 - frame.touchdownRipple;
-          const rippleR = 5 + frame.touchdownRipple * 24;
-          ctx.globalAlpha = rFade * rFade * 0.22 * oceanAlpha;
+          const rippleScale = 0.82 + piece.impactWeight * 0.55;
+          const primaryR = (7 + frame.touchdownRipple * 34) * rippleScale;
           ctx.strokeStyle = isLight ? '#0284C7' : '#7DD3FC';
-          ctx.lineWidth = 0.9;
+          ctx.globalAlpha = rFade * rFade * 0.34 * oceanAlpha;
+          ctx.lineWidth = 1.25;
           ctx.beginPath();
-          ctx.arc(px, py, rippleR, 0, Math.PI * 2);
+          ctx.arc(px, py, primaryR, 0, Math.PI * 2);
           ctx.stroke();
+
+          // Secondary inner echo wave for realistic physical impact feel
+          const echoU = Math.max(0, (frame.touchdownRipple - 0.14) / 0.86);
+          if (echoU > 0.01) {
+            const echoFade = 1 - echoU;
+            const echoR = (4 + echoU * 22) * rippleScale;
+            ctx.globalAlpha = echoFade * echoFade * 0.22 * oceanAlpha;
+            ctx.lineWidth = 0.85;
+            ctx.beginPath();
+            ctx.arc(px, py, echoR, 0, Math.PI * 2);
+            ctx.stroke();
+          }
           ctx.lineWidth = 0.65;
         }
 
-        // Soft crust-integration rim shimmer right after touchdown
+        // Luminous coastline socket-lock seam shimmer right after plugging into Earth's crust
         if (frame.lockFlash > 0.015) {
-          ctx.globalAlpha = frame.lockFlash * 0.42 * landSurfaceFade;
-          ctx.strokeStyle = isLight ? '#0284C7' : '#7DD3FC';
-          ctx.lineWidth = 1.25;
-          ctx.stroke(piece.path);
+          ctx.globalAlpha = frame.lockFlash * 0.62 * landSurfaceFade;
+          ctx.strokeStyle = isLight ? '#0284C7' : '#BAE6FD';
+          ctx.lineWidth = 1.55;
+          if (projectionMode === '3d') {
+            ctx.beginPath();
+            livePath3d(piece.feature);
+            ctx.stroke();
+          } else if (piece.staticPath2d) {
+            ctx.stroke(piece.staticPath2d);
+          }
           ctx.lineWidth = 0.65;
         }
       }
 
-      // Planetary awakening wave: soft translucent atmospheric contour sweep as the living 3D Earth emerges
-      if (projectionMode === '3d' && hasThree && stage.atmosphereBloom > 0.02 && stage.evolutionWaveRadius > 0.02) {
+      // 2b. Soft Ocean Drop-Shadows cast onto the rotating sphere directly beneath descending landmasses!
+      for (let i = 0; i < flyingQueue.length; i++) {
+        const { piece, centroidScreen, frame } = flyingQueue[i];
+        if (frame.shadowAlpha < 0.015) continue;
+        const [px, py] = centroidScreen;
+        // Shadow shifts slightly down-right away from upper-left sunlight proportional to orbital altitude
+        const shadowShiftX = frame.offsetX * 0.24 + frame.altitudeFactor * 6.5;
+        const shadowShiftY = frame.offsetY * 0.24 + frame.altitudeFactor * 7.5;
+        const shadowScale = 0.92 + frame.altitudeFactor * 0.14;
+
+        ctx.save();
+        ctx.translate(px + shadowShiftX, py + shadowShiftY);
+        ctx.scale(shadowScale, shadowScale);
+        ctx.translate(-px, -py);
+        ctx.globalAlpha = frame.shadowAlpha * (0.45 + 0.55 * oceanAlpha);
+        ctx.fillStyle = isLight ? '#0C3666' : '#020612';
+        if (projectionMode === '3d') {
+          ctx.beginPath();
+          livePath3d(piece.feature);
+          ctx.fill();
+        } else if (piece.staticPath2d) {
+          ctx.fill(piece.staticPath2d);
+        }
+        ctx.restore();
+      }
+
+      // Planetary awakening wave: translucent atmospheric contour sweep as the living 3D Earth emerges
+      if (
+        projectionMode === '3d' &&
+        hasThree &&
+        stage.atmosphereBloom > 0.02 &&
+        stage.evolutionWaveRadius > 0.02
+      ) {
         const waveR = curRadius * stage.evolutionWaveRadius;
         const innerR = Math.max(0, waveR - curRadius * 0.28);
         const waveOriginX = cx - curRadius * 0.22;
@@ -415,7 +684,7 @@ export function GlobeAssemblyCanvas({
           waveR
         );
         const waveColor = isLight ? '14, 165, 233' : '125, 211, 252';
-        const peak = (0.14 * stage.atmosphereBloom).toFixed(3);
+        const peak = (0.15 * stage.atmosphereBloom).toFixed(3);
         waveGrad.addColorStop(0, `rgba(${waveColor}, 0)`);
         waveGrad.addColorStop(0.68, `rgba(${waveColor}, ${peak})`);
         waveGrad.addColorStop(1, `rgba(${waveColor}, 0)`);
@@ -435,14 +704,14 @@ export function GlobeAssemblyCanvas({
           curRadius * 1.04
         );
         if (isLight) {
-          lightGrad.addColorStop(0, `rgba(255, 255, 255, ${(0.18 * oceanAlpha).toFixed(3)})`);
+          lightGrad.addColorStop(0, `rgba(255, 255, 255, ${(0.20 * oceanAlpha).toFixed(3)})`);
           lightGrad.addColorStop(0.6, 'rgba(255, 255, 255, 0)');
           lightGrad.addColorStop(1, `rgba(15, 23, 42, ${(0.20 * oceanAlpha).toFixed(3)})`);
         } else {
-          lightGrad.addColorStop(0, `rgba(186, 230, 253, ${(0.12 * oceanAlpha).toFixed(3)})`);
+          lightGrad.addColorStop(0, `rgba(186, 230, 253, ${(0.14 * oceanAlpha).toFixed(3)})`);
           lightGrad.addColorStop(0.55, 'rgba(0, 0, 0, 0)');
           lightGrad.addColorStop(0.86, `rgba(2, 6, 23, ${(0.22 * oceanAlpha).toFixed(3)})`);
-          lightGrad.addColorStop(1, `rgba(2, 6, 23, ${(0.42 * oceanAlpha).toFixed(3)})`);
+          lightGrad.addColorStop(1, `rgba(2, 6, 23, ${(0.44 * oceanAlpha).toFixed(3)})`);
         }
         ctx.globalAlpha = 1;
         ctx.fillStyle = lightGrad;
@@ -451,25 +720,24 @@ export function GlobeAssemblyCanvas({
 
       ctx.restore(); // End sphere clip
 
-      // 3. Draw GLIDING countries coalescing gracefully from orbit along curved trajectories (unclipped)
+      // 3. Draw DESCENDING countries plugging smoothly into their live rotating coastal sockets (unclipped)
       for (let i = 0; i < flyingQueue.length; i++) {
-        const { piece, frame } = flyingQueue[i];
-        const [px, py] = piece.centroidScreen;
+        const { piece, centroidScreen, frame } = flyingQueue[i];
+        const [px, py] = centroidScreen;
         const fx = px + frame.offsetX;
         const fy = py + frame.offsetY;
 
-        // Delicate curved orbital filament guiding the piece into its slot
+        // Luminous orbital tether guiding the landmass straight into its moving socket on Earth
         const dist = Math.hypot(frame.offsetX, frame.offsetY);
         if (dist > 5) {
           ctx.save();
           const grad = ctx.createLinearGradient(fx, fy, px, py);
-          const trailColor = isLight ? '14, 165, 233' : '125, 211, 252';
-          const trailAlpha = 0.19 * frame.alpha * Math.min(1, dist / 45);
+          const trailColor = isLight ? '2, 132, 199' : '125, 211, 252';
+          const trailAlpha = 0.24 * frame.alpha * Math.min(1, dist / 42);
           grad.addColorStop(0, `rgba(${trailColor}, 0)`);
           grad.addColorStop(1, `rgba(${trailColor}, ${trailAlpha.toFixed(3)})`);
           ctx.strokeStyle = grad;
-          ctx.lineWidth = 0.95;
-          // Gentle quadratic curve bowed slightly perpendicular to the approach line
+          ctx.lineWidth = 1.05;
           const midX = (fx + px) * 0.5 - frame.offsetY * 0.10;
           const midY = (fy + py) * 0.5 + frame.offsetX * 0.10;
           ctx.beginPath();
@@ -479,7 +747,7 @@ export function GlobeAssemblyCanvas({
           ctx.restore();
         }
 
-        // Smooth C² landmass transform around its centroid
+        // Tactile 3D plug-in landmass transform around its live rotating centroid
         ctx.save();
         ctx.translate(fx, fy);
         if (Math.abs(frame.tiltRad) > 0.001) {
@@ -488,19 +756,30 @@ export function GlobeAssemblyCanvas({
         ctx.scale(frame.scale, frame.scale);
         ctx.translate(-px, -py);
 
-        ctx.globalAlpha = piece.fillOpacity * frame.alpha * landSurfaceFade;
+        ctx.lineJoin = 'round';
+        ctx.lineCap = 'round';
         ctx.fillStyle = piece.fill;
-        ctx.fill(piece.path);
-
-        ctx.globalAlpha = Math.min(1, frame.alpha * (0.72 + frame.lockFlash * 0.25));
         ctx.strokeStyle =
-          frame.lockFlash > 0.25
+          frame.lockFlash > 0.22
             ? isLight
               ? '#0284C7'
-              : '#7DD3FC'
+              : '#BAE6FD'
             : piece.stroke;
-        ctx.lineWidth = frame.lockFlash > 0.25 ? 1.15 : 0.75;
-        ctx.stroke(piece.path);
+        ctx.lineWidth = frame.lockFlash > 0.22 ? 1.3 : 0.8;
+
+        if (projectionMode === '3d') {
+          ctx.beginPath();
+          livePath3d(piece.feature);
+          ctx.globalAlpha = piece.fillOpacity * frame.alpha * landSurfaceFade;
+          ctx.fill();
+          ctx.globalAlpha = Math.min(1, frame.alpha * (0.76 + frame.lockFlash * 0.24));
+          ctx.stroke();
+        } else if (piece.staticPath2d) {
+          ctx.globalAlpha = piece.fillOpacity * frame.alpha * landSurfaceFade;
+          ctx.fill(piece.staticPath2d);
+          ctx.globalAlpha = Math.min(1, frame.alpha * (0.76 + frame.lockFlash * 0.24));
+          ctx.stroke(piece.staticPath2d);
+        }
         ctx.restore();
       }
 
@@ -510,39 +789,60 @@ export function GlobeAssemblyCanvas({
         ctx.beginPath();
         ctx.arc(cx, cy, curRadius, 0, Math.PI * 2);
         ctx.strokeStyle = isLight
-          ? `rgba(2, 132, 199, ${(0.28 * oceanAlpha).toFixed(3)})`
-          : `rgba(56, 189, 248, ${(0.36 * oceanAlpha).toFixed(3)})`;
-        ctx.lineWidth = 1.15;
+          ? `rgba(2, 132, 199, ${(0.30 * oceanAlpha + thud.shockIntensity * 0.14).toFixed(3)})`
+          : `rgba(56, 189, 248, ${(0.40 * oceanAlpha + thud.shockIntensity * 0.18).toFixed(3)})`;
+        ctx.lineWidth = 1.25 + thud.shockIntensity * 0.45;
         ctx.stroke();
         ctx.restore();
+      }
+
+      ctx.restore(); // End planetary thud recoil transform
+    };
+
+    const scheduleNext = () => {
+      if (isSoftwareGl) {
+        timerId = window.setTimeout(() => tick(performance.now()), 120);
+      } else {
+        rafId = window.requestAnimationFrame(tick);
       }
     };
 
     const tick = (now: number) => {
       if (cancelled) return;
-      const dtMs = Math.min(120, Math.max(4, now - lastTs));
+      const maxDt = isSoftwareGl ? 180 : 120;
+      const dtMs = Math.min(maxDt, Math.max(4, now - lastTs));
       lastTs = now;
       elapsedMsRef.current += dtMs;
 
       const progress = Math.max(0, Math.min(1, elapsedMsRef.current / PLANET_ASSEMBLY_DURATION_MS));
-      drawFrame(progress, dtMs / 1000);
+      drawFrame(progress, dtMs / 1000, now);
 
       if (progress < 1) {
-        rafId = window.requestAnimationFrame(tick);
+        scheduleNext();
       } else {
         rafId = 0;
+        timerId = 0;
+        callbacksRef.current.onRotationFrame?.(latestLiveRotation);
         callbacksRef.current.onThreeReveal?.(1);
         callbacksRef.current.onEvolutionFrame?.(1, 1);
-        callbacksRef.current.onComplete();
+        callbacksRef.current.onComplete(latestLiveRotation);
       }
     };
 
-    drawFrame(Math.max(0, Math.min(1, elapsedMsRef.current / PLANET_ASSEMBLY_DURATION_MS)), 0.016);
-    rafId = window.requestAnimationFrame(tick);
+    drawFrame(
+      Math.max(0, Math.min(1, elapsedMsRef.current / PLANET_ASSEMBLY_DURATION_MS)),
+      0.016,
+      performance.now()
+    );
+    scheduleNext();
 
     return () => {
       cancelled = true;
       if (rafId) window.cancelAnimationFrame(rafId);
+      if (timerId) window.clearTimeout(timerId);
+      if (audioCtx) {
+        void audioCtx.close().catch(() => {});
+      }
     };
   }, [prepared, width, height, projectionMode]);
 

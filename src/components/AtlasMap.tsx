@@ -103,6 +103,7 @@ import {
 } from './ProjectionMorphCanvas';
 import { GlobeAssemblyCanvas } from './GlobeAssemblyCanvas';
 import { SolarSystemIntroCanvas } from './SolarSystemIntroCanvas';
+import { ATLAS_NATURAL_SPIN_DEG_PER_SEC } from '../utils/solarSystemIntro';
 import {
   featureCountryCcn3,
   isPrimaryAtlasFeature,
@@ -508,7 +509,7 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
     };
   }, []);
 
-  // Gentle orbital auto-spin in 3D Globe mode (paused while assembling or folding/flattening)
+  // Gentle orbital auto-spin in 3D Globe mode (paused while intro, assembling, or folding/flattening)
   useEffect(() => {
     if (
       projectionMode !== '3d' ||
@@ -517,7 +518,8 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
       isDragging ||
       selectedIso3 ||
       morphState ||
-      assemblyActive
+      assemblyActive ||
+      solarIntroActive
     )
       return;
     const prefersReduced =
@@ -526,24 +528,44 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
     if (prefersReduced) return;
 
     const isSoftwareGl = detectWebGLCapability().isSoftwareGl;
-    const minStepMs = isSoftwareGl ? 50 : 0;
+    const minStepMs = isSoftwareGl ? 600 : 0;
+    const maxDtMs = isSoftwareGl ? 650 : 80;
     let rafId = 0;
+    let timerId = 0;
     let lastTime = performance.now();
-    let lastEmitTime = lastTime;
     const tick = (now: number) => {
-      if (minStepMs > 0 && now - lastEmitTime < minStepMs) {
-        rafId = requestAnimationFrame(tick);
-        return;
-      }
-      const dt = Math.min(80, now - lastTime);
+      const dt = Math.min(maxDtMs, Math.max(4, now - lastTime));
       lastTime = now;
-      lastEmitTime = now;
-      setRotation3d(([lambda, phi, gamma]) => [lambda + dt * 0.0085, phi, gamma]);
-      rafId = requestAnimationFrame(tick);
+      setRotation3d(([lambda, phi, gamma]) => [
+        lambda + (dt / 1000) * ATLAS_NATURAL_SPIN_DEG_PER_SEC,
+        phi,
+        gamma,
+      ]);
+      if (minStepMs > 0) {
+        timerId = window.setTimeout(() => tick(performance.now()), minStepMs);
+      } else {
+        rafId = requestAnimationFrame(tick);
+      }
     };
-    rafId = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(rafId);
-  }, [projectionMode, globeAutoSpin, cinematicFlyover, isDragging, selectedIso3, morphState, assemblyActive]);
+    if (minStepMs > 0) {
+      timerId = window.setTimeout(() => tick(performance.now()), minStepMs);
+    } else {
+      rafId = requestAnimationFrame(tick);
+    }
+    return () => {
+      cancelAnimationFrame(rafId);
+      window.clearTimeout(timerId);
+    };
+  }, [
+    projectionMode,
+    globeAutoSpin,
+    cinematicFlyover,
+    isDragging,
+    selectedIso3,
+    morphState,
+    assemblyActive,
+    solarIntroActive,
+  ]);
 
   const stopSmoothCameraLoop = useCallback(() => {
     if (smoothLoopRafRef.current !== null) {
@@ -2273,6 +2295,12 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
     );
   }, [features]);
 
+  // Preserve ?autostart=1 from initial load before URL state synchronization strips query flags
+  const initialAutostartSkipRef = useRef<boolean>(
+    typeof window !== 'undefined' &&
+      new URLSearchParams(window.location.search).get('autostart') === '1'
+  );
+
   // Trigger the sequential magnetic country-assembly entrance once on first arrival into the Atlas
   // (deferred while the Solar System warp intro is active, and bypassed when ?autostart=1 is set).
   useEffect(() => {
@@ -2282,12 +2310,9 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
     const prefersReduced =
       typeof window !== 'undefined' &&
       window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
-    const autostartSkip =
-      typeof window !== 'undefined' &&
-      new URLSearchParams(window.location.search).get('autostart') === '1';
-    if (prefersReduced || autostartSkip) return;
+    if (prefersReduced || initialAutostartSkipRef.current || Boolean(selectedIso3)) return;
     setAssemblyActive(true);
-  }, [solarIntroActive, simplifiedMorphFeatures.length]);
+  }, [solarIntroActive, simplifiedMorphFeatures.length, selectedIso3]);
 
   const handleSolarBeginHandoff = useCallback(() => {
     assemblyPlayedRef.current = true;
@@ -2336,9 +2361,18 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
     }
   }, []);
 
-  const handleAssemblyComplete = useCallback(() => {
+  const handleAssemblyRotationFrame = useCallback((nextRot: [number, number, number]) => {
+    rotation3dRef.current = nextRot;
+    setRotation3d(nextRot);
+  }, []);
+
+  const handleAssemblyComplete = useCallback((finalRot?: [number, number, number]) => {
     assemblyThreeOpacityRef.current = projectionModeRef.current === '3d' ? 1 : 0;
     assemblySvgOpacityRef.current = 1;
+    if (finalRot) {
+      rotation3dRef.current = finalRot;
+      setRotation3d(finalRot);
+    }
     if (threeRevealWrapRef.current) {
       threeRevealWrapRef.current.style.opacity = projectionModeRef.current === '3d' ? '1' : '0';
     }
@@ -2919,7 +2953,9 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
           showGraticule={viewVisibility.graticule}
           useThreeUnderlay={!webglFallback && threeMountedOnce && threeReady}
           fromSolarIntro={assemblyFromSolar}
+          naturalSpinEnabled={globeAutoSpin}
           onEvolutionFrame={handleAssemblyEvolutionFrame}
+          onRotationFrame={handleAssemblyRotationFrame}
           onComplete={handleAssemblyComplete}
         />
       )}

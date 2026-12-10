@@ -4,6 +4,7 @@ import { registerSW } from 'virtual:pwa-register';
 import { ATLAS_NAVIGATE_EVENT, shouldOpenAtlas } from './utils/atlasRoute';
 import { lazyWithRetry } from './utils/lazyWithRetry';
 import { warmOfflineAtlasCache } from './utils/offlineAtlasCache';
+import { InAppBrowserHost } from './components/InAppBrowserHost';
 import './index.css';
 
 if (typeof window !== 'undefined' && 'serviceWorker' in navigator) {
@@ -31,11 +32,28 @@ if (typeof window !== 'undefined' && 'serviceWorker' in navigator) {
 const AtlasApp = lazyWithRetry(() => import('./App.tsx'));
 const LandingPage = lazyWithRetry(() => import('./landing/LandingPage.tsx'));
 
+function readInitialFallbackIsLight(): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    const params = new URLSearchParams(window.location.search);
+    const paramTheme = params.get('theme');
+    if (paramTheme === 'light') return true;
+    if (paramTheme === 'dark' || paramTheme === 'satellite' || paramTheme === 'photoreal') {
+      return false;
+    }
+    if (params.get('kid') === '1') return true;
+    return localStorage.getItem('terrapulse_visual_theme_v1') === 'light';
+  } catch {
+    return false;
+  }
+}
+
 function Root() {
   const [routeKey, setRouteKey] = useState(
     () => `${window.location.pathname}${window.location.search}`
   );
   const openAtlas = shouldOpenAtlas(window.location.pathname, window.location.search);
+  const fallbackLight = readInitialFallbackIsLight();
 
   useEffect(() => {
     const syncRoute = () => {
@@ -54,18 +72,29 @@ function Root() {
   const Page = openAtlas ? AtlasApp : LandingPage;
 
   return (
-    <Suspense
-      fallback={
-        <div className="flex min-h-[100dvh] items-center justify-center bg-[#070B14] text-slate-100">
-          <div className="flex flex-col items-center gap-2.5">
-            <div className="h-5 w-5 animate-spin rounded-full border-2 border-cyan-400 border-t-transparent" />
-            <p className="font-display text-sm font-semibold tracking-wide">LEFATSHE.WORLD</p>
+    <>
+      <Suspense
+        fallback={
+          <div
+            className={`flex min-h-[100dvh] items-center justify-center transition-colors ${
+              fallbackLight ? 'bg-[#DBE7F4] text-slate-900' : 'bg-[#070B14] text-slate-100'
+            }`}
+          >
+            <div className="flex flex-col items-center gap-2.5">
+              <div
+                className={`h-5 w-5 animate-spin rounded-full border-2 border-t-transparent ${
+                  fallbackLight ? 'border-sky-600' : 'border-cyan-400'
+                }`}
+              />
+              <p className="font-display text-sm font-semibold tracking-wide">LEFATSHE.WORLD</p>
+            </div>
           </div>
-        </div>
-      }
-    >
-      <Page key={viewKey} />
-    </Suspense>
+        }
+      >
+        <Page key={viewKey} />
+      </Suspense>
+      <InAppBrowserHost />
+    </>
   );
 }
 

@@ -1,13 +1,23 @@
 /**
- * Pure mathematical choreography for the deep-space Solar System -> Warp Fly-In ->
- * Spinning Primordial Blue Earth opening sequence.
+ * Pure mathematical choreography for the deep-space Solar System -> Smooth Banked Elastic
+ * Fly-In -> Naturally Rotating Primordial Blue Earth opening sequence.
  *
  * Completely decoupled from Three.js/DOM so all planetary orbital mechanics,
- * warp FOV/speed curves, and pixel-exact camera-to-Atlas globe handoff math
- * are verified with deterministic unit tests.
+ * continuous C² banked flight curves, natural Earth spin handoff, smooth elastic
+ * arrival settle, lunar orbit, theme palettes, and pixel-exact camera-to-Atlas
+ * globe handoff math are verified with unit tests.
  */
 
+import type { VisualTheme } from '../types/atlas';
+
 export type SolarIntroPhase = 'orbiting' | 'warp' | 'earth-spin';
+
+/**
+ * Natural continuous Earth rotation speed shared across the entire Atlas experience
+ * (matches the Play / Auto-Spin button in AtlasMap: 0.0085 deg/ms = 8.5 deg/sec eastward).
+ */
+export const ATLAS_NATURAL_SPIN_DEG_PER_SEC = 8.5;
+export const ATLAS_NATURAL_SPIN_RAD_PER_SEC = (ATLAS_NATURAL_SPIN_DEG_PER_SEC * Math.PI) / 180;
 
 export interface SolarPlanetSpec {
   id: string;
@@ -23,6 +33,7 @@ export interface SolarPlanetSpec {
   baseColor: string;
   secondaryColor: string;
   accentColor: string;
+  trailColor: string;
   hasRings?: boolean;
   ringInnerFactor?: number;
   ringOuterFactor?: number;
@@ -36,6 +47,56 @@ export interface Vec3Tuple {
   z: number;
 }
 
+export interface SolarIntroThemePalette {
+  theme: VisualTheme;
+  isLight: boolean;
+  containerBg: string;
+  bgStartHex: string;
+  bgEndHex: string;
+  skyZenithHex: string;
+  skyHorizonHex: string;
+  skyNebulaPrimaryHex: string;
+  skyNebulaSecondaryHex: string;
+  skyMilkyWayStrength: number;
+  starPrimaryHex: string;
+  starSecondaryHex: string;
+  starTertiaryHex: string;
+  starOpacity: number;
+  starUseAdditive: boolean;
+  orbitColorHex: string;
+  orbitOpacity: number;
+  earthOrbitColorHex: string;
+  earthOrbitOpacity: number;
+  asteroidColorHex: string;
+  asteroidAccentHex: string;
+  earthOceanStops: readonly [string, string, string, string, string, string, string];
+  earthCurrentBrightRgb: string;
+  earthCurrentDarkRgb: string;
+  earthGraticuleRgba: string;
+  earthMistRgba: string;
+  earthEmissiveStartHex: string;
+  earthEmissiveEndHex: string;
+  earthTintStartHex: string;
+  earthTintEndHex: string;
+  earthAtmoHex: string;
+  earthTwilightHex: string;
+  earthAtmoIntensity: number;
+  earthHaloIntensity: number;
+  earthBeaconHex: string;
+  warpStreakColors: readonly [string, string, string];
+  warpUseAdditive: boolean;
+  warpOpacityMax: number;
+  ambientSkyHex: number;
+  ambientGroundHex: number;
+  ambientIntensity: number;
+  keyLightIntensity: number;
+  sunPointIntensity: number;
+  sunCoronaOpacity: number;
+  sunRaysOpacity: number;
+  sunFlareOpacity: number;
+  sunUseAdditive: boolean;
+}
+
 export interface SolarSystemFrameState {
   progress: number;
   phase: SolarIntroPhase;
@@ -43,50 +104,190 @@ export interface SolarSystemFrameState {
   cameraPos: Vec3Tuple;
   /** Camera look-at target in world space. */
   cameraTarget: Vec3Tuple;
-  /** Camera vertical FOV in degrees (stretches during warp speed). */
+  /** Subtle C² camera bank roll angle in radians during sweeping flight (returns to 0 before lock). */
+  cameraRollRad: number;
+  /** Camera vertical FOV in degrees (breathes gently during flight toward Earth). */
   fovDeg: number;
-  /** Normalized warp intensity in [0, 1] driving star streaks & speed lines. */
+  /** Normalized flight speed intensity in [0, 1] driving star streaks & speed lines. */
   warpIntensity: number;
-  /** Opacity of the orbital paths & non-Earth solar guides [1 -> 0 during warp]. */
+  /** Smooth elastic arrival multiplier around lockDist (breathes gently below 1 then settles to 1). */
+  elasticFactor: number;
+  /** Opacity of the orbital paths & non-Earth solar guides [1 -> 0 during approach]. */
   orbitLinesOpacity: number;
+  /** Opacity of distant non-Earth planets & rings [1 -> 0 smoothly during approach]. */
+  distantPlanetsOpacity: number;
+  /** Opacity of the Asteroid Belt [1 -> 0 smoothly as camera passes inward]. */
+  asteroidBeltOpacity: number;
+  /** Opacity of the Sun & solar corona/rays/flare [1 -> 0 smoothly as gaze locks on Earth]. */
+  sunOpacity: number;
+  /** Opacity of Earth's orbiting Moon [1 -> 0 with velvet C² dissolve before continent plug-in]. */
+  moonOpacity: number;
   /** Opacity of the Earth subtle locator halo during establishing view [1 -> 0]. */
   earthBeaconOpacity: number;
   /** Earth's live 3D world position at this frame. */
   earthPos: Vec3Tuple;
-  /** Earth's accumulated self-spin angle in radians (visibly spinning on arrival). */
+  /** Moon's live 3D world position orbiting Earth at this frame. */
+  moonPos: Vec3Tuple;
+  /** Earth's accumulated eastward self-spin angle in radians (strictly increasing, never stalls). */
   earthSpinRad: number;
-  /** Normalized spin angular velocity factor [0..1] (brisk on arrival, eases near handoff). */
+  /** Instantaneous angular velocity of Earth's spin in rad/sec (eases smoothly into natural rotation). */
+  earthSpinVelRadPerSec: number;
+  /** Normalized spin angular velocity factor [0..1] (brisk during approach, natural planetary rate at lock). */
   earthSpinSpeedFactor: number;
   /** Opacity of the SolarSystemIntroCanvas during final handoff crossfade [1 -> 0]. */
   canvasOpacity: number;
   /** Whether the handoff into GlobeAssemblyCanvas should begin (true once progress >= HANDOFF_START_T). */
   handoffStarted: boolean;
-  /** Light-theme backdrop transition progress in [0, 1] near handoff. */
+  /** Theme backdrop transition progress in [0, 1] toward exact Atlas canvas match near handoff. */
   themeBackdropBlend: number;
 }
 
-/** Total duration of the Solar System -> Warp -> Spinning Blue Earth sequence (ms). */
-export const SOLAR_INTRO_DURATION_MS = 5800;
+/** Total duration of the Solar System -> Smooth Banked Fly-In -> Naturally Rotating Earth sequence (ms). */
+export const SOLAR_INTRO_DURATION_MS = 6200;
 
 /** Normalized phase boundary constants. */
-export const PHASE_ORBIT_END = 0.32;
-export const PHASE_WARP_END = 0.69;
-export const HANDOFF_START_T = 0.94;
+export const PHASE_ORBIT_END = 0.25;
+export const PHASE_WARP_END = 0.72;
+export const HANDOFF_START_T = 0.91;
 
-/** Base camera vertical FOV in degrees when not at warp speed. */
+/** Base camera vertical FOV in degrees when at rest/locked. */
 export const BASE_CAMERA_FOV_DEG = 42;
-/** Peak camera vertical FOV in degrees at maximum warp velocity. */
-export const PEAK_WARP_FOV_DEG = 84;
+/** Peak camera vertical FOV in degrees during smooth flight acceleration toward Earth. */
+export const PEAK_WARP_FOV_DEG = 61;
+
+/** Moon orbital constants around Earth in scene units. */
+export const MOON_ORBIT_RADIUS = 3.05;
+export const MOON_RADIUS = 0.34;
+export const MOON_ORBIT_INCLINATION_RAD = 0.24;
 
 /**
- * The Sun sits at (0, 0, 0) with radius 6.2 in scene units.
- * All 9 classic planets orbit around it on realistic ordered radii (visually compressed
- * log-like scale so every planet from Mercury to Pluto is legible in the distant vista).
- *
- * Earth's initialAngle & angularSpeed are calibrated so that during the warp arrival
- * (t ≈ 0.72..1.0), Earth sits near angle ~0.18 rad (+X/+Z quadrant) while the camera
- * approaches from (+X, +Y, +Z) -> placing the distant Sun naturally to Earth's upper-left,
- * matching the exact directional sunlight angle of GlobeAssemblyCanvas and ThreeEarthCanvas.
+ * Returns theme-calibrated colors & rendering parameters so the intro respects
+ * Light, Dark, and Satellite/Photoreal selections from frame 0 with zero flash.
+ */
+export function getSolarIntroThemePalette(visualTheme: VisualTheme): SolarIntroThemePalette {
+  if (visualTheme === 'light') {
+    return {
+      theme: 'light',
+      isLight: true,
+      containerBg: '#D4E6F8',
+      bgStartHex: '#C6DEF6',
+      bgEndHex: '#DBE7F4',
+      skyZenithHex: '#B6D5F4',
+      skyHorizonHex: '#E8F3FC',
+      skyNebulaPrimaryHex: '#7DD3FC',
+      skyNebulaSecondaryHex: '#FDE68A',
+      skyMilkyWayStrength: 0.26,
+      starPrimaryHex: '#475569',
+      starSecondaryHex: '#0284C7',
+      starTertiaryHex: '#D97706',
+      starOpacity: 0.36,
+      starUseAdditive: false,
+      orbitColorHex: '#64748B',
+      orbitOpacity: 0.28,
+      earthOrbitColorHex: '#0284C7',
+      earthOrbitOpacity: 0.62,
+      asteroidColorHex: '#8E99A8',
+      asteroidAccentHex: '#B0BAC7',
+      earthOceanStops: [
+        '#1758A6',
+        '#206EC2',
+        '#308AD9',
+        '#43A0EE',
+        '#308AD9',
+        '#206EC2',
+        '#154E94',
+      ],
+      earthCurrentBrightRgb: '186, 230, 253',
+      earthCurrentDarkRgb: '15, 76, 140',
+      earthGraticuleRgba: 'rgba(224, 242, 254, 0.26)',
+      earthMistRgba: 'rgba(255, 255, 255, 0.62)',
+      earthEmissiveStartHex: '#1D62AD',
+      earthEmissiveEndHex: '#6FA9DF',
+      earthTintStartHex: '#FFFFFF',
+      earthTintEndHex: '#D8EAFA',
+      earthAtmoHex: '#38BDF8',
+      earthTwilightHex: '#F59E0B',
+      earthAtmoIntensity: 0.44,
+      earthHaloIntensity: 0.32,
+      earthBeaconHex: '#0284C7',
+      warpStreakColors: ['#0284C7', '#38BDF8', '#0EA5E9'],
+      warpUseAdditive: false,
+      warpOpacityMax: 0.46,
+      ambientSkyHex: 0xffffff,
+      ambientGroundHex: 0x9ec5e8,
+      ambientIntensity: 1.08,
+      keyLightIntensity: 1.38,
+      sunPointIntensity: 2.8,
+      sunCoronaOpacity: 0.78,
+      sunRaysOpacity: 0.44,
+      sunFlareOpacity: 0.32,
+      sunUseAdditive: false,
+    };
+  }
+
+  return {
+    theme: visualTheme,
+    isLight: false,
+    containerBg: '#02050D',
+    bgStartHex: '#02050D',
+    bgEndHex: '#070B14',
+    skyZenithHex: '#020510',
+    skyHorizonHex: '#09152E',
+    skyNebulaPrimaryHex: '#1D4ED8',
+    skyNebulaSecondaryHex: '#4338CA',
+    skyMilkyWayStrength: 0.72,
+    starPrimaryHex: '#F8FAFC',
+    starSecondaryHex: '#BAE6FD',
+    starTertiaryHex: '#FDE68A',
+    starOpacity: 0.94,
+    starUseAdditive: true,
+    orbitColorHex: '#94A3B8',
+    orbitOpacity: 0.16,
+    earthOrbitColorHex: '#38BDF8',
+    earthOrbitOpacity: 0.46,
+    asteroidColorHex: '#7A7269',
+    asteroidAccentHex: '#A89F94',
+    earthOceanStops: [
+      '#061733',
+      '#0B2B58',
+      '#114380',
+      '#165399',
+      '#114380',
+      '#0B2B58',
+      '#05142C',
+    ],
+    earthCurrentBrightRgb: '56, 189, 248',
+    earthCurrentDarkRgb: '4, 18, 42',
+    earthGraticuleRgba: 'rgba(125, 211, 252, 0.15)',
+    earthMistRgba: 'rgba(224, 242, 254, 0.56)',
+    earthEmissiveStartHex: '#06152B',
+    earthEmissiveEndHex: '#081326',
+    earthTintStartHex: '#FFFFFF',
+    earthTintEndHex: '#7FA0C6',
+    earthAtmoHex: '#38BDF8',
+    earthTwilightHex: '#FB923C',
+    earthAtmoIntensity: 0.56,
+    earthHaloIntensity: 0.48,
+    earthBeaconHex: '#7DD3FC',
+    warpStreakColors: ['#BAE6FD', '#FFFFFF', '#38BDF8'],
+    warpUseAdditive: true,
+    warpOpacityMax: 0.82,
+    ambientSkyHex: 0x7cc4ff,
+    ambientGroundHex: 0x061024,
+    ambientIntensity: 0.48,
+    keyLightIntensity: 1.1,
+    sunPointIntensity: 3.9,
+    sunCoronaOpacity: 0.98,
+    sunRaysOpacity: 0.78,
+    sunFlareOpacity: 0.56,
+    sunUseAdditive: true,
+  };
+}
+
+/**
+ * The Sun sits at (0, 0, 0) with radius 6.4 in scene units.
+ * All 9 classic planets orbit around it on ordered log-compressed radii so every
+ * planet from Mercury to Pluto plus the Asteroid Belt is legible in the distant vista.
  */
 export const SOLAR_SYSTEM_PLANETS: readonly SolarPlanetSpec[] = [
   {
@@ -96,28 +297,30 @@ export const SOLAR_SYSTEM_PLANETS: readonly SolarPlanetSpec[] = [
     orbitRadius: 12.5,
     radius: 0.62,
     angularSpeed: 2.35,
-    initialAngle: 2.15,
+    initialAngle: 2.18,
     inclinationRad: 0.08,
     axialTiltRad: 0.03,
     spinSpeed: 0.35,
-    baseColor: '#9CA3AF',
-    secondaryColor: '#6B7280',
-    accentColor: '#D1D5DB',
+    baseColor: '#A1A6AE',
+    secondaryColor: '#69707B',
+    accentColor: '#D6DBE2',
+    trailColor: '#CBD5E1',
   },
   {
     id: 'venus',
     name: 'Venus',
     order: 2,
     orbitRadius: 18.0,
-    radius: 0.96,
+    radius: 0.98,
     angularSpeed: 1.75,
-    initialAngle: 4.15,
+    initialAngle: 4.18,
     inclinationRad: 0.05,
     axialTiltRad: 0.06,
     spinSpeed: -0.25,
-    baseColor: '#E8C589',
-    secondaryColor: '#C58F4B',
-    accentColor: '#FDE6B6',
+    baseColor: '#E9C689',
+    secondaryColor: '#C48A45',
+    accentColor: '#FDE8BE',
+    trailColor: '#FCD34D',
   },
   {
     id: 'earth',
@@ -125,14 +328,15 @@ export const SOLAR_SYSTEM_PLANETS: readonly SolarPlanetSpec[] = [
     order: 3,
     orbitRadius: 25.0,
     radius: 1.32,
-    angularSpeed: 0.95,
-    initialAngle: -0.52,
+    angularSpeed: 0.92,
+    initialAngle: -0.54,
     inclinationRad: 0.0,
     axialTiltRad: 0.22,
-    spinSpeed: 2.15,
+    spinSpeed: 1.65,
     baseColor: '#0E4C8A',
     secondaryColor: '#092B5A',
     accentColor: '#38BDF8',
+    trailColor: '#38BDF8',
     isEarth: true,
   },
   {
@@ -140,98 +344,104 @@ export const SOLAR_SYSTEM_PLANETS: readonly SolarPlanetSpec[] = [
     name: 'Mars',
     order: 4,
     orbitRadius: 33.0,
-    radius: 0.86,
+    radius: 0.88,
     angularSpeed: 0.76,
-    initialAngle: 1.12,
+    initialAngle: 1.05,
     inclinationRad: 0.04,
     axialTiltRad: 0.44,
     spinSpeed: 0.95,
-    baseColor: '#C85A32',
-    secondaryColor: '#8B3318',
-    accentColor: '#F29E74',
+    baseColor: '#CC5B33',
+    secondaryColor: '#8B3116',
+    accentColor: '#F4A378',
+    trailColor: '#FB923C',
   },
   {
     id: 'jupiter',
     name: 'Jupiter',
     order: 5,
-    orbitRadius: 45.5,
-    radius: 3.1,
+    orbitRadius: 46.0,
+    radius: 3.15,
     angularSpeed: 0.48,
-    initialAngle: 2.72,
+    initialAngle: 2.68,
     inclinationRad: 0.03,
     axialTiltRad: 0.05,
     spinSpeed: 1.45,
-    baseColor: '#D6A97A',
+    baseColor: '#D8AA7B',
     secondaryColor: '#9E623D',
-    accentColor: '#F4DFC4',
+    accentColor: '#F6E2C8',
+    trailColor: '#FDBA74',
   },
   {
     id: 'saturn',
     name: 'Saturn',
     order: 6,
-    orbitRadius: 60.0,
-    radius: 2.55,
+    orbitRadius: 60.5,
+    radius: 2.58,
     angularSpeed: 0.36,
-    initialAngle: -1.78,
+    initialAngle: -1.72,
     inclinationRad: 0.045,
     axialTiltRad: 0.466,
     spinSpeed: 1.25,
-    baseColor: '#E5CFA0',
+    baseColor: '#E6D0A1',
     secondaryColor: '#B59663',
-    accentColor: '#F6E9C8',
+    accentColor: '#F7EBC9',
+    trailColor: '#FDE68A',
     hasRings: true,
     ringInnerFactor: 1.38,
-    ringOuterFactor: 2.48,
+    ringOuterFactor: 2.52,
     ringColor: '#DEC79A',
   },
   {
     id: 'uranus',
     name: 'Uranus',
     order: 7,
-    orbitRadius: 73.5,
+    orbitRadius: 74.0,
     radius: 1.72,
     angularSpeed: 0.25,
-    initialAngle: 0.68,
+    initialAngle: 0.66,
     inclinationRad: 0.025,
     axialTiltRad: 1.48,
     spinSpeed: -0.9,
-    baseColor: '#7AD7E5',
+    baseColor: '#7BD8E6',
     secondaryColor: '#4BA4B8',
-    accentColor: '#C5F4FA',
+    accentColor: '#C7F6FC',
+    trailColor: '#67E8F9',
     hasRings: true,
     ringInnerFactor: 1.42,
-    ringOuterFactor: 1.72,
+    ringOuterFactor: 1.74,
     ringColor: '#9AE6F2',
   },
   {
     id: 'neptune',
     name: 'Neptune',
     order: 8,
-    orbitRadius: 85.5,
+    orbitRadius: 86.0,
     radius: 1.66,
     angularSpeed: 0.19,
-    initialAngle: 3.65,
+    initialAngle: 3.62,
     inclinationRad: 0.035,
     axialTiltRad: 0.49,
     spinSpeed: 1.0,
     baseColor: '#2E62D4',
     secondaryColor: '#19378F',
     accentColor: '#74A9FF',
+    trailColor: '#60A5FA',
   },
   {
     id: 'pluto',
     name: 'Pluto',
     order: 9,
-    orbitRadius: 96.0,
+    orbitRadius: 96.5,
     radius: 0.84,
     angularSpeed: 0.14,
     initialAngle: -2.42,
-    inclinationRad: 0.20,
+    inclinationRad: 0.2,
     axialTiltRad: 0.35,
     spinSpeed: 0.42,
     baseColor: '#D6C8B8',
     secondaryColor: '#8A7A6C',
     accentColor: '#F5EDE4',
+    trailColor: '#CBD5E1',
   },
 ] as const;
 
@@ -257,6 +467,25 @@ export function smoothStep(u: number): number {
 }
 
 /**
+ * Smooth, C²-windowed damped elastic arrival factor around 1.0.
+ * As the camera finishes flying in toward Earth (g ∈ [0.60, HANDOFF_START_T]), inertial
+ * momentum glides gently ~4.8% closer (Earth smoothly swells with a cushioned elastic feel),
+ * then rebounds softly ~1.7% and settles to exact 1.000 at HANDOFF_START_T with zero discontinuity.
+ */
+export function computeElasticArrivalFactor(progress: number): number {
+  const g = clamp01(progress);
+  const start = 0.60;
+  const end = HANDOFF_START_T;
+  if (g <= start || g >= end) return 1;
+  const u = (g - start) / (end - start);
+  const fadeIn = smootherStep(clamp01(u / 0.22));
+  const fadeOut = smootherStep(clamp01((1 - u) / 0.34));
+  const window = fadeIn * fadeOut;
+  const wave = -Math.sin(u * Math.PI * 2.15) * Math.exp(-u * 1.8) * 0.088;
+  return Math.exp(wave * window);
+}
+
+/**
  * Evaluates a planet's 3D heliocentric position at normalized intro progress t >= 0.
  * Supports extra spin time `extraSec` if Earth stays spinning while world data finishes loading.
  */
@@ -276,15 +505,91 @@ export function computePlanetPosition(
 }
 
 /**
+ * Computes the Moon's 3D world position orbiting Earth.
+ * Positioned so as the camera flies in toward Earth, the Moon glides cleanly into
+ * frame at the upper-right / mid-distance, amplifying depth perception without occluding Earth.
+ */
+export function computeMoonWorldPosition(
+  earthPos: Vec3Tuple,
+  progress: number,
+  extraSec = 0
+): Vec3Tuple {
+  const t = Math.max(0, Number.isFinite(progress) ? progress : 0);
+  const elapsedSec = t * (SOLAR_INTRO_DURATION_MS / 1000) + Math.max(0, extraSec);
+  const angle = -0.35 + elapsedSec * 0.26;
+  const lx = Math.cos(angle) * MOON_ORBIT_RADIUS;
+  const lzFlat = Math.sin(angle) * MOON_ORBIT_RADIUS;
+  const ly = Math.sin(angle) * MOON_ORBIT_RADIUS * Math.sin(MOON_ORBIT_INCLINATION_RAD) + 0.32;
+  const lz = lzFlat * Math.cos(MOON_ORBIT_INCLINATION_RAD);
+  return {
+    x: earthPos.x + lx,
+    y: earthPos.y + ly,
+    z: earthPos.z + lz,
+  };
+}
+
+/**
+ * Computes Earth's monotonically increasing eastward rotation angle (radians) and
+ * instantaneous angular velocity (rad/sec).
+ *
+ * Earth spins energetically from afar (~1.55 rad/sec) so planetary motion is unmistakably alive,
+ * then eases smoothly (via analytic integration of a smooth ramp) into a steady natural planetary
+ * cruise speed (`EARTH_LOCK_SPIN_RAD_PER_SEC`) that flows seamlessly into continent assembly and
+ * the Atlas Play auto-spin without ever slowing to zero or reversing!
+ */
+export const EARTH_LOCK_SPIN_RAD_PER_SEC = ATLAS_NATURAL_SPIN_RAD_PER_SEC * 2.2; // ~0.326 rad/sec visually smooth on pure ocean sphere
+const EARTH_APPROACH_EXTRA_RAD_PER_SEC = 1.25;
+
+export function computeEarthContinuousSpin(progress: number, extraSec = 0): {
+  angleRad: number;
+  velocityRadPerSec: number;
+  speedFactor: number;
+} {
+  const g = clamp01(progress);
+  const durSec = SOLAR_INTRO_DURATION_MS / 1000;
+  const extra = Math.max(0, extraSec);
+
+  // Smooth C¹ ramp-down of the extra approach spin across g ∈ [0.64, 0.90]
+  // ω(g) = EARTH_LOCK_SPIN_RAD_PER_SEC + EARTH_APPROACH_EXTRA_RAD_PER_SEC * (1 - smoothStep((g - 0.64) / 0.26))
+  // Analytic antiderivative of (1 - smoothStep(u)) = 1 - u^3 + 0.5*u^4 over [0, u]
+  const rampStart = 0.64;
+  const rampSpan = 0.26;
+
+  let extraIntegralNorm = 0;
+  if (g <= rampStart) {
+    extraIntegralNorm = g;
+  } else if (g < rampStart + rampSpan) {
+    const u = (g - rampStart) / rampSpan;
+    const smoothIntegral = u - u * u * u + 0.5 * u * u * u * u;
+    extraIntegralNorm = rampStart + rampSpan * smoothIntegral;
+  } else {
+    // At u = 1: 1 - 1 + 0.5 = 0.5
+    extraIntegralNorm = rampStart + rampSpan * 0.5;
+  }
+
+  const rampU = clamp01((g - rampStart) / rampSpan);
+  const extraFactor = 1 - smoothStep(rampU);
+
+  const baseAngle = (g * durSec + extra) * EARTH_LOCK_SPIN_RAD_PER_SEC;
+  const approachBonusAngle = extraIntegralNorm * durSec * EARTH_APPROACH_EXTRA_RAD_PER_SEC;
+  const angleRad = baseAngle + approachBonusAngle;
+  const velocityRadPerSec =
+    EARTH_LOCK_SPIN_RAD_PER_SEC +
+    (extra > 0 ? 0 : EARTH_APPROACH_EXTRA_RAD_PER_SEC * extraFactor);
+
+  return {
+    angleRad,
+    velocityRadPerSec,
+    speedFactor: clamp01(
+      (velocityRadPerSec - EARTH_LOCK_SPIN_RAD_PER_SEC) /
+        Math.max(0.01, EARTH_APPROACH_EXTRA_RAD_PER_SEC)
+    ),
+  };
+}
+
+/**
  * Computes the exact perspective camera distance `d` from a sphere of radius `sphereRadius`
  * so its projected silhouette on screen matches `targetRadiusPx` in a viewport of `viewportHeight`.
- *
- * Derivation:
- *   The tangent silhouette of a sphere of radius R at distance d has angular half-radius
- *   sin(alpha) = R / d  =>  tan(alpha) = R / sqrt(d^2 - R^2).
- *   For projected radius to occupy fraction `f = targetRadiusPx / (viewportHeight * 0.5)` of half-height:
- *     tan(alpha) = f * tan(fovRad / 2) = k
- *     d = R * sqrt(1 + 1 / k^2).
  */
 export function computeExactSphereCameraDistance(params: {
   sphereRadius: number;
@@ -306,9 +611,7 @@ export function computeExactSphereCameraDistance(params: {
 
 /**
  * Computes the world-space camera target shift so the sphere's projected screen center
- * matches GlobeAssemblyCanvas's exact center `(cx, cy)`:
- *   cx = width * 0.5 + centerOffset.x
- *   cy = height * 0.5 * 1.01 + centerOffset.y
+ * matches GlobeAssemblyCanvas's exact center `(cx, cy)`.
  */
 export function computeExactCenterOffsetWorld(params: {
   cameraDistance: number;
@@ -320,7 +623,6 @@ export function computeExactCenterOffsetWorld(params: {
   const {
     cameraDistance,
     fovDeg,
-    viewportWidth,
     viewportHeight,
     centerOffsetPx = { x: 0, y: 0 },
   } = params;
@@ -328,11 +630,9 @@ export function computeExactCenterOffsetWorld(params: {
   const halfFovRad = (fovDeg * Math.PI) / 360;
   const worldPerPixel = (2 * cameraDistance * Math.tan(halfFovRad)) / safeH;
 
-  // GlobeAssemblyCanvas centers 3D globe at (width*0.5 + ox, height*0.5*1.01 + oy)
   const dxPx = centerOffsetPx.x;
-  const dyPx = safeH * 0.005 + centerOffsetPx.y; // downward in screen coords
+  const dyPx = safeH * 0.005 + centerOffsetPx.y;
 
-  // Shifting lookAt target left moves sphere right; shifting target up moves sphere down.
   return {
     rightShift: -dxPx * worldPerPixel,
     upShift: dyPx * worldPerPixel,
@@ -340,13 +640,16 @@ export function computeExactCenterOffsetWorld(params: {
 }
 
 /**
- * Evaluates the full synchronized Solar System -> Warp Fly-In -> Spinning Blue Earth frame.
+ * Evaluates the full synchronized Solar System -> Smooth Banked Elastic Fly-In -> Naturally Rotating Earth frame.
  *
- * @param progress Normalized timeline progress in [0, 1].
- * @param viewportWidth Viewport width in CSS pixels.
- * @param viewportHeight Viewport height in CSS pixels.
- * @param zoom3d Target Atlas 3D globe zoom multiplier (default 1).
- * @param extraSpinSec Optional extra seconds Earth keeps spinning while waiting for GeoJSON features.
+ * Uses a SINGLE unbroken C²-continuous flight curve from t = 0 to t = 1 (zero piecewise jumps):
+ *   - t = 0.00: Camera begins far out (~216+ units away) framing the radiant Sun, asteroid belt,
+ *               ringed Saturn, glowing orbital trails, and Earth as a tiny blue marble in the distance.
+ *   - t = 0.00 -> 0.76: Sweeping C² banked flight curve glides smoothly through the solar system
+ *               toward Earth, growing the tiny blue marble into the full-size Atlas globe while
+ *               passing Earth's orbiting Moon.
+ *   - t = 0.60 -> 0.91: Silky damped elastic arrival cushions momentum into exact lockDist.
+ *   - t = 0.91 -> 1.00: Seamless crossfade handoff into GlobeAssemblyCanvas as Earth keeps spinning naturally.
  */
 export function evaluateSolarSystemIntroFrame(params: {
   progress: number;
@@ -359,7 +662,7 @@ export function evaluateSolarSystemIntroFrame(params: {
   const extraSec = Math.max(0, params.extraSpinSec ?? 0);
   const zoom3d = params.zoom3d ?? 1;
 
-  // Phase classification
+  // Phase classification (for external telemetry & UI state)
   let phase: SolarIntroPhase;
   if (g < PHASE_ORBIT_END) {
     phase = 'orbiting';
@@ -369,8 +672,9 @@ export function evaluateSolarSystemIntroFrame(params: {
     phase = 'earth-spin';
   }
 
-  // Earth's current live orbital position
+  // Earth's & Moon's live orbital positions
   const earthPos = computePlanetPosition(EARTH_PLANET_SPEC, g, extraSec);
+  const moonPos = computeMoonWorldPosition(earthPos, g, extraSec);
 
   // Exact locked camera distance at arrival so Earth matches AtlasMap's 3D globe pixel-for-pixel
   const lockDist = computeExactSphereCameraDistance({
@@ -381,150 +685,118 @@ export function evaluateSolarSystemIntroFrame(params: {
     zoom3d,
   });
 
-  // Final locked camera offset relative to Earth:
-  // Approach from (+0.38, +0.26, +0.89) normalized so the Sun at (0,0,0) shines from
-  // Earth's upper-left, matching GlobeAssemblyCanvas & ThreeEarthCanvas lighting!
+  // Far-away starting distance: Earth starts as a very small glowing blue ball in the distance
+  const startDist = Math.max(216, lockDist * 39);
+
+  // Elevated three-quarter sweeping cosmic vista framing Sun + asteroid belt + all 9 orbits + tiny Earth
+  const startDirLen = Math.hypot(0.18, 0.36, 0.915);
+  const startDx = 0.18 / startDirLen;
+  const startDy = 0.36 / startDirLen;
+  const startDz = 0.915 / startDirLen;
+
+  // Final locked camera offset relative to Earth so Sun illuminates Earth dramatically from upper-left
   const approachDirLen = Math.hypot(0.32, 0.16, 0.934);
   const approachDx = 0.32 / approachDirLen;
   const approachDy = 0.16 / approachDirLen;
   const approachDz = 0.934 / approachDirLen;
 
-  const lockedCamPos: Vec3Tuple = {
-    x: earthPos.x + approachDx * lockDist,
-    y: earthPos.y + approachDy * lockDist,
-    z: earthPos.z + approachDz * lockDist,
+  // Single C²-continuous logarithmic flight zoom progression from far distance to exact lockDist (g: 0 -> 0.78)
+  const flightU = clamp01(g / 0.78);
+  const zoomCurve = 0.14 * smoothStep(flightU) + 0.86 * smootherStep(flightU);
+  const baseLogDist = Math.exp(
+    Math.log(Math.max(0.1, startDist)) * (1 - zoomCurve) +
+      Math.log(Math.max(0.1, lockDist)) * zoomCurve
+  );
+
+  // Smooth elastic arrival multiplier (breathes slightly closer then cushions to exact 1.000)
+  const elasticFactor = computeElasticArrivalFactor(g);
+  const cameraDist = baseLogDist * elasticFactor;
+
+  // Sweeping S-banked flight trajectory curving gracefully across the inner solar system
+  const dirBlend = smootherStep(clamp01(g / 0.77));
+  const arcSwing = Math.sin(dirBlend * Math.PI) * 0.145;
+  const diveDip = Math.sin(dirBlend * Math.PI) * 0.055;
+  let dx = startDx + (approachDx - startDx) * dirBlend - arcSwing;
+  let dy = startDy + (approachDy - startDy) * dirBlend + diveDip;
+  let dz = startDz + (approachDz - startDz) * dirBlend;
+  const dLen = Math.hypot(dx, dy, dz) || 1;
+  dx /= dLen;
+  dy /= dLen;
+  dz /= dLen;
+
+  const cameraPos: Vec3Tuple = {
+    x: earthPos.x + dx * cameraDist,
+    y: earthPos.y + dy * cameraDist,
+    z: earthPos.z + dz * cameraDist,
   };
 
-  // Establishing distant solar system vista (camera very far out, elevated above ecliptic)
-  // Slowly drifts inward & rotates gently around the system during Phase 1 ('orbiting')
-  const orbitU = clamp01(g / PHASE_ORBIT_END);
-  const orbitDrift = smoothStep(orbitU);
-  const startAzimuth = 0.18 - orbitDrift * 0.24; // gentle panoramic sweep
-  const startRadius = 178 - orbitDrift * 16; // 178 -> 162 units so all 9 orbits sit cleanly in frame
-  const startElev = 72 - orbitDrift * 9; // sweeping elevated perspective showing all 9 orbiting planets
-
-  const establishCamPos: Vec3Tuple = {
-    x: Math.sin(startAzimuth) * startRadius,
-    y: startElev,
-    z: Math.cos(startAzimuth) * startRadius,
+  // Start framing both the radiant Sun and distant tiny Earth, then smoothly lock gaze onto Earth's center
+  const establishTarget: Vec3Tuple = {
+    x: earthPos.x * 0.56,
+    y: -1.1,
+    z: earthPos.z * 0.56,
+  };
+  const targetBlend = smootherStep(clamp01(g / 0.44));
+  const cameraTarget: Vec3Tuple = {
+    x: establishTarget.x + (earthPos.x - establishTarget.x) * targetBlend,
+    y: establishTarget.y + (earthPos.y - establishTarget.y) * targetBlend,
+    z: establishTarget.z + (earthPos.z - establishTarget.z) * targetBlend,
   };
 
-  // Look slightly toward the Sun / inner solar system during Phase 1, then smoothly aim at Earth
-  const aimAtEarthBlend = smootherStep(clamp01((g - PHASE_ORBIT_END * 0.65) / (PHASE_WARP_END - PHASE_ORBIT_END * 0.65)));
-  const establishTarget: Vec3Tuple = { x: 0, y: -3.5, z: 0 };
+  // Silky forward-flight FOV breath, banked camera roll, & starlight streaming during approach (0.14 -> 0.72)
+  const speedWindow = clamp01((g - 0.14) / (PHASE_WARP_END - 0.14));
+  const speedBell = g > 0.14 && g < PHASE_WARP_END ? Math.sin(Math.pow(speedWindow, 0.92) * Math.PI) : 0;
+  const warpIntensity = clamp01(speedBell * speedBell);
+  const fovDeg = BASE_CAMERA_FOV_DEG + (PEAK_WARP_FOV_DEG - BASE_CAMERA_FOV_DEG) * warpIntensity;
 
-  let cameraPos: Vec3Tuple;
-  let cameraTarget: Vec3Tuple;
-  let fovDeg = BASE_CAMERA_FOV_DEG;
-  let warpIntensity = 0;
+  // Subtle C² banked flight roll (leans ~5.4° into the sweeping turn, returns strictly to 0 before lock)
+  const cameraRollRad = warpIntensity > 0 ? -0.095 * warpIntensity : 0;
 
-  if (g < PHASE_ORBIT_END) {
-    cameraPos = establishCamPos;
-    cameraTarget = {
-      x: establishTarget.x + (earthPos.x - establishTarget.x) * aimAtEarthBlend,
-      y: establishTarget.y + (earthPos.y - establishTarget.y) * aimAtEarthBlend,
-      z: establishTarget.z + (earthPos.z - establishTarget.z) * aimAtEarthBlend,
-    };
-  } else if (g < PHASE_WARP_END) {
-    const warpU = clamp01((g - PHASE_ORBIT_END) / (PHASE_WARP_END - PHASE_ORBIT_END));
+  // Orbit lines & comet trails stay crisp during far-distance vista, then dissolve gently as we approach Earth
+  const orbitLinesOpacity = 1 - smootherStep(clamp01((g - 0.20) / 0.36));
 
-    // Exponentially weighted C² trajectory: rapid warp plunge through outer planets,
-    // then authoritative hyperdrive brake right into Earth's exact orbit
-    const s = smootherStep(warpU);
-    // Log-distance interpolation feels like constant Mach/warp speed across orders of magnitude!
-    const distStart = Math.hypot(
-      establishCamPos.x - earthPos.x,
-      establishCamPos.y - earthPos.y,
-      establishCamPos.z - earthPos.z
-    );
-    const logDist = Math.exp(
-      Math.log(Math.max(0.1, distStart)) * (1 - s) + Math.log(Math.max(0.1, lockDist)) * s
-    );
+  // Staggered C² velvet fade-out for surrounding solar bodies so nothing ever snaps off:
+  // Asteroid Belt & outer/inner planets dissolve softly as we sweep past them toward Earth,
+  // the Sun dims gracefully as Earth fills our view, and Earth's Moon lingers gently then melts away.
+  const asteroidBeltOpacity = 1 - smootherStep(clamp01((g - 0.28) / 0.38));
+  const distantPlanetsOpacity = 1 - smootherStep(clamp01((g - 0.34) / 0.40));
+  const sunOpacity = 1 - smootherStep(clamp01((g - 0.44) / 0.38));
+  const moonFadeU = smootherStep(clamp01((g - 0.56) / 0.32));
+  const moonOpacity = 1 - smootherStep(moonFadeU * 0.35 + clamp01((g - 0.56) / 0.32) * 0.65);
 
-    // Smoothly align camera direction vector from establish direction to locked approach direction
-    const startDirX = (establishCamPos.x - earthPos.x) / Math.max(0.001, distStart);
-    const startDirY = (establishCamPos.y - earthPos.y) / Math.max(0.001, distStart);
-    const startDirZ = (establishCamPos.z - earthPos.z) / Math.max(0.001, distStart);
-
-    const dirBlend = smootherStep(clamp01(warpU * 1.15));
-    let dx = startDirX + (approachDx - startDirX) * dirBlend;
-    let dy = startDirY + (approachDy - startDirY) * dirBlend;
-    let dz = startDirZ + (approachDz - startDirZ) * dirBlend;
-    const dLen = Math.hypot(dx, dy, dz) || 1;
-    dx /= dLen;
-    dy /= dLen;
-    dz /= dLen;
-
-    cameraPos = {
-      x: earthPos.x + dx * logDist,
-      y: earthPos.y + dy * logDist,
-      z: earthPos.z + dz * logDist,
-    };
-
-    const targetBlend = smootherStep(clamp01(warpU / 0.42));
-    const preWarpTarget: Vec3Tuple = {
-      x: establishTarget.x + (earthPos.x - establishTarget.x) * aimAtEarthBlend,
-      y: establishTarget.y + (earthPos.y - establishTarget.y) * aimAtEarthBlend,
-      z: establishTarget.z + (earthPos.z - establishTarget.z) * aimAtEarthBlend,
-    };
-    cameraTarget = {
-      x: preWarpTarget.x + (earthPos.x - preWarpTarget.x) * targetBlend,
-      y: preWarpTarget.y + (earthPos.y - preWarpTarget.y) * targetBlend,
-      z: preWarpTarget.z + (earthPos.z - preWarpTarget.z) * targetBlend,
-    };
-
-    // Warp intensity peaks cleanly in the middle of the hyperdrive jump (bell curve)
-    const warpBell = Math.sin(Math.pow(warpU, 0.85) * Math.PI);
-    warpIntensity = clamp01(warpBell * warpBell * 1.15);
-    fovDeg = BASE_CAMERA_FOV_DEG + (PEAK_WARP_FOV_DEG - BASE_CAMERA_FOV_DEG) * warpIntensity;
-  } else {
-    // Phase 3 ('earth-spin'): Locked onto spinning bare blue Earth!
-    // Tiny subtle deceleration settle on arrival (0.72 -> 0.80) so arrival feels silky
-    const spinU = clamp01((g - PHASE_WARP_END) / (1 - PHASE_WARP_END));
-    const settleFactor = 1 + (1 - smootherStep(clamp01(spinU / 0.25))) * 0.035;
-    cameraPos = {
-      x: earthPos.x + approachDx * lockDist * settleFactor,
-      y: earthPos.y + approachDy * lockDist * settleFactor,
-      z: earthPos.z + approachDz * lockDist * settleFactor,
-    };
-    cameraTarget = { ...earthPos };
-    fovDeg = BASE_CAMERA_FOV_DEG;
-    warpIntensity = 0;
-  }
-
-  // Orbit lines stay crisp during establishing vista, fade cleanly during warp
-  const orbitLinesOpacity = 1 - smootherStep(clamp01((g - PHASE_ORBIT_END * 0.95) / 0.28));
-  // Subtle Earth highlight ring visible during solar system vista so viewer tracks destination
+  // Subtle locator halo around tiny distant Earth so the eye immediately spots our destination
   const earthBeaconOpacity =
-    (1 - smootherStep(clamp01((g - PHASE_ORBIT_END * 1.05) / 0.16))) *
-    smootherStep(clamp01(g / 0.12));
+    (1 - smootherStep(clamp01((g - 0.26) / 0.20))) * smootherStep(clamp01(g / 0.09));
 
-  // Earth spins briskly when we find it, then eases smoothly as continents prepare to plug on
-  const elapsedTotalSec = g * (SOLAR_INTRO_DURATION_MS / 1000) + extraSec;
-  const spinSlowdown =
-    extraSec > 0
-      ? 1
-      : 1 - 0.68 * smootherStep(clamp01((g - 0.88) / 0.12));
-  const earthSpinRad = elapsedTotalSec * EARTH_PLANET_SPEC.spinSpeed * (0.85 + 0.15 * spinSlowdown);
+  // Continuous, strictly monotonic eastward Earth spin (never stalls or reverses)
+  const spin = computeEarthContinuousSpin(g, extraSec);
 
-  // Seamless handoff window (0.94 -> 1.00) when GlobeAssemblyCanvas starts right underneath
+  // Seamless handoff window (HANDOFF_START_T -> 1.00) when GlobeAssemblyCanvas starts right underneath
   const handoffStarted = g >= HANDOFF_START_T;
   const handoffU = clamp01((g - HANDOFF_START_T) / (1 - HANDOFF_START_T));
   const canvasOpacity = extraSec > 0 ? 1 : 1 - smootherStep(handoffU);
-  const themeBackdropBlend = smootherStep(clamp01((g - 0.84) / 0.14));
+  const themeBackdropBlend = smootherStep(clamp01((g - 0.64) / 0.30));
 
   return {
     progress: g,
     phase,
     cameraPos,
     cameraTarget,
+    cameraRollRad,
     fovDeg,
     warpIntensity,
+    elasticFactor,
     orbitLinesOpacity,
+    distantPlanetsOpacity,
+    asteroidBeltOpacity,
+    sunOpacity,
+    moonOpacity,
     earthBeaconOpacity,
     earthPos,
-    earthSpinRad,
-    earthSpinSpeedFactor: spinSlowdown,
+    moonPos,
+    earthSpinRad: spin.angleRad,
+    earthSpinVelRadPerSec: spin.velocityRadPerSec,
+    earthSpinSpeedFactor: spin.speedFactor,
     canvasOpacity,
     handoffStarted,
     themeBackdropBlend,

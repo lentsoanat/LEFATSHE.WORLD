@@ -2,7 +2,5 @@
   "name": "LEFATSHE.WORLD — Africa-first Live Data Atlas",
   "description": "Africa-first interactive geopolitical and macroeconomic atlas built from public World Bank, WHO, IMF, UNSD, weather, hazard, and news feeds in 2D and 3D.",
   "requestFramePermissions": [],
-  "majorCapabilities": [
-    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
-  ]
+  "majorCapabilities": []
 }

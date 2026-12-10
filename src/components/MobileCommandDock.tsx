@@ -11,6 +11,7 @@ import {
   Layers,
   Link2,
   Map as MapIcon,
+  MapPin,
   Radio,
   RefreshCw,
   Shuffle,

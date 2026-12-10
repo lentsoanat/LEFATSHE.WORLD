@@ -6,12 +6,15 @@ import {
   BASE_CAMERA_FOV_DEG,
   EARTH_PLANET_SPEC,
   HANDOFF_START_T,
+  MOON_RADIUS,
   SOLAR_INTRO_DURATION_MS,
   SOLAR_SYSTEM_PLANETS,
   computePlanetPosition,
   evaluateSolarSystemIntroFrame,
+  getSolarIntroThemePalette,
   smootherStep,
   type SolarIntroPhase,
+  type SolarIntroThemePalette,
   type SolarPlanetSpec,
 } from '../utils/solarSystemIntro';
 import { acquireWebGL2Context, detectWebGLCapability } from '../utils/webglSupport';
@@ -29,9 +32,11 @@ export interface SolarSystemIntroCanvasProps {
   onSkip: () => void;
 }
 
-const SUN_RADIUS = 6.2;
+const SUN_RADIUS = 6.4;
 const WARP_STREAK_COUNT = 260;
-const STAR_COUNT = 1600;
+const STAR_COUNT = 1900;
+const ASTEROID_COUNT = 340;
+const TRAIL_SEGMENTS = 54;
 
 function seededRand(seed: number): () => number {
   let s = seed % 2147483647;
@@ -44,12 +49,16 @@ function seededRand(seed: number): () => number {
 
 /**
  * Generates a procedural planetary surface texture on an HTML5 Canvas (zero external 404s).
- * Earth is deliberately rendered as a PURE primordial blue ocean ball (NO continents!)
- * with subtle swirling oceanic currents & delicate meridian sheen so its axial spin is vivid.
+ * Earth is rendered as a pure primordial blue ocean ball (no continents yet — they plug on next!)
+ * calibrated to the active Light or Dark visual theme, with deep bathymetric currents & delicate meridians.
  */
-function createPlanetTexture(planet: SolarPlanetSpec, maxAnisotropy: number): THREE.CanvasTexture {
-  const w = planet.isEarth ? 512 : 256;
-  const h = planet.isEarth ? 256 : 128;
+function createPlanetTexture(
+  planet: SolarPlanetSpec,
+  maxAnisotropy: number,
+  palette: SolarIntroThemePalette
+): THREE.CanvasTexture {
+  const w = planet.isEarth ? 1024 : 320;
+  const h = planet.isEarth ? 512 : 160;
   const canvas = document.createElement('canvas');
   canvas.width = w;
   canvas.height = h;
@@ -58,36 +67,35 @@ function createPlanetTexture(planet: SolarPlanetSpec, maxAnisotropy: number): TH
 
   if (ctx) {
     if (planet.isEarth) {
-      // Pure primordial blue ocean ball — rich deep-sapphire bathymetry matching Atlas dark ocean
-      // with swirling cerulean ocean currents & crisp faint graticule so spin is unmistakable.
       const grad = ctx.createLinearGradient(0, 0, 0, h);
-      grad.addColorStop(0.0, '#071832');
-      grad.addColorStop(0.18, '#0C2B54');
-      grad.addColorStop(0.42, '#12427A');
-      grad.addColorStop(0.5, '#164E8E');
-      grad.addColorStop(0.58, '#12427A');
-      grad.addColorStop(0.82, '#0C2B54');
-      grad.addColorStop(1.0, '#06152C');
+      const stops = palette.earthOceanStops;
+      grad.addColorStop(0.0, stops[0]);
+      grad.addColorStop(0.18, stops[1]);
+      grad.addColorStop(0.42, stops[2]);
+      grad.addColorStop(0.5, stops[3]);
+      grad.addColorStop(0.58, stops[4]);
+      grad.addColorStop(0.82, stops[5]);
+      grad.addColorStop(1.0, stops[6]);
       ctx.fillStyle = grad;
       ctx.fillRect(0, 0, w, h);
 
-      // Soft undulating oceanic current bands (wraps seamlessly horizontally)
-      for (let i = 0; i < 48; i++) {
-        const cy = 18 + rand() * (h - 36);
+      // Rich bathymetric abyssal basins & mid-ocean ridges (seamless horizontal wrap)
+      for (let i = 0; i < 82; i++) {
+        const cy = 24 + rand() * (h - 48);
         const cx = rand() * w;
-        const rx = 28 + rand() * 72;
-        const ry = 5 + rand() * 14;
-        const isBright = rand() > 0.42;
-        const alpha = 0.08 + rand() * 0.12;
+        const rx = 46 + rand() * 130;
+        const ry = 10 + rand() * 26;
+        const isBright = rand() > 0.44;
+        const alpha = (palette.isLight ? 0.12 : 0.095) + rand() * 0.13;
         const drawSpot = (ox: number) => {
-          const g = ctx.createRadialGradient(ox, cy, 1, ox, cy, rx);
+          const g = ctx.createRadialGradient(ox, cy, 2, ox, cy, rx);
           if (isBright) {
-            g.addColorStop(0, `rgba(56, 189, 248, ${alpha.toFixed(3)})`);
-            g.addColorStop(0.6, `rgba(14, 165, 233, ${(alpha * 0.45).toFixed(3)})`);
-            g.addColorStop(1, 'rgba(14, 165, 233, 0)');
+            g.addColorStop(0, `rgba(${palette.earthCurrentBrightRgb}, ${alpha.toFixed(3)})`);
+            g.addColorStop(0.58, `rgba(${palette.earthCurrentBrightRgb}, ${(alpha * 0.42).toFixed(3)})`);
+            g.addColorStop(1, `rgba(${palette.earthCurrentBrightRgb}, 0)`);
           } else {
-            g.addColorStop(0, `rgba(4, 18, 42, ${(alpha * 1.15).toFixed(3)})`);
-            g.addColorStop(1, 'rgba(4, 18, 42, 0)');
+            g.addColorStop(0, `rgba(${palette.earthCurrentDarkRgb}, ${(alpha * 1.15).toFixed(3)})`);
+            g.addColorStop(1, `rgba(${palette.earthCurrentDarkRgb}, 0)`);
           }
           ctx.save();
           ctx.translate(ox, cy);
@@ -103,9 +111,22 @@ function createPlanetTexture(planet: SolarPlanetSpec, maxAnisotropy: number): TH
         if (cx + rx > w) drawSpot(cx - w);
       }
 
-      // Delicate translucent cartographic graticule lines so spinning motion is crystal clear
-      ctx.strokeStyle = 'rgba(125, 211, 252, 0.16)';
-      ctx.lineWidth = 1;
+      // Subtle polar glacial sea sheen
+      const northCap = ctx.createLinearGradient(0, 0, 0, h * 0.11);
+      northCap.addColorStop(0, palette.isLight ? 'rgba(240, 249, 255, 0.42)' : 'rgba(186, 230, 253, 0.24)');
+      northCap.addColorStop(1, 'rgba(186, 230, 253, 0)');
+      ctx.fillStyle = northCap;
+      ctx.fillRect(0, 0, w, h * 0.11);
+
+      const southCap = ctx.createLinearGradient(0, h, 0, h * 0.89);
+      southCap.addColorStop(0, palette.isLight ? 'rgba(240, 249, 255, 0.36)' : 'rgba(186, 230, 253, 0.20)');
+      southCap.addColorStop(1, 'rgba(186, 230, 253, 0)');
+      ctx.fillStyle = southCap;
+      ctx.fillRect(0, h * 0.89, w, h * 0.11);
+
+      // Delicate translucent cartographic graticule lines so Earth's natural rotation is unmistakably legible
+      ctx.strokeStyle = palette.earthGraticuleRgba;
+      ctx.lineWidth = 1.25;
       for (let lon = 0; lon < 18; lon++) {
         const x = (lon / 18) * w;
         ctx.beginPath();
@@ -121,7 +142,6 @@ function createPlanetTexture(planet: SolarPlanetSpec, maxAnisotropy: number): TH
         ctx.stroke();
       }
     } else if (planet.id === 'jupiter' || planet.id === 'saturn') {
-      // Gas giant equatorial cloud belts
       const grad = ctx.createLinearGradient(0, 0, 0, h);
       grad.addColorStop(0, planet.secondaryColor);
       grad.addColorStop(0.5, planet.baseColor);
@@ -129,51 +149,83 @@ function createPlanetTexture(planet: SolarPlanetSpec, maxAnisotropy: number): TH
       ctx.fillStyle = grad;
       ctx.fillRect(0, 0, w, h);
 
-      const bandCount = planet.id === 'jupiter' ? 16 : 12;
+      const bandCount = planet.id === 'jupiter' ? 20 : 14;
       for (let b = 0; b < bandCount; b++) {
         const y = (b / bandCount) * h;
-        const bh = (h / bandCount) * (0.55 + rand() * 0.75);
+        const bh = (h / bandCount) * (0.55 + rand() * 0.82);
         ctx.fillStyle =
           b % 3 === 0 ? planet.accentColor : b % 2 === 0 ? planet.secondaryColor : planet.baseColor;
-        ctx.globalAlpha = 0.28 + rand() * 0.34;
+        ctx.globalAlpha = 0.26 + rand() * 0.38;
         ctx.fillRect(0, y, w, bh);
       }
       ctx.globalAlpha = 1;
 
       if (planet.id === 'jupiter') {
+        // Turbulent jet-stream eddies
+        for (let e = 0; e < 24; e++) {
+          const ex = rand() * w;
+          const ey = 24 + rand() * (h - 48);
+          const er = 8 + rand() * 18;
+          ctx.save();
+          ctx.translate(ex, ey);
+          ctx.scale(2.4, 0.55);
+          const eg = ctx.createRadialGradient(0, 0, 1, 0, 0, er);
+          eg.addColorStop(0, e % 2 === 0 ? 'rgba(246, 226, 200, 0.42)' : 'rgba(154, 82, 42, 0.35)');
+          eg.addColorStop(1, 'rgba(0,0,0,0)');
+          ctx.fillStyle = eg;
+          ctx.beginPath();
+          ctx.arc(0, 0, er, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.restore();
+        }
         // Iconic Great Red Spot
         ctx.save();
         ctx.translate(w * 0.62, h * 0.63);
-        ctx.scale(1.65, 1);
-        const spot = ctx.createRadialGradient(0, 0, 1, 0, 0, 11);
-        spot.addColorStop(0, '#C8552E');
-        spot.addColorStop(0.65, '#A94121');
+        ctx.scale(1.7, 1);
+        const spot = ctx.createRadialGradient(0, 0, 1, 0, 0, 15);
+        spot.addColorStop(0, '#D95D32');
+        spot.addColorStop(0.58, '#B1421E');
+        spot.addColorStop(0.84, 'rgba(242, 206, 174, 0.52)');
         spot.addColorStop(1, 'rgba(169, 65, 33, 0)');
         ctx.fillStyle = spot;
         ctx.beginPath();
-        ctx.arc(0, 0, 11, 0, Math.PI * 2);
+        ctx.arc(0, 0, 15, 0, Math.PI * 2);
         ctx.fill();
         ctx.restore();
       }
     } else if (planet.id === 'mars') {
       ctx.fillStyle = planet.baseColor;
       ctx.fillRect(0, 0, w, h);
-      for (let i = 0; i < 42; i++) {
+      for (let i = 0; i < 52; i++) {
         const x = rand() * w;
-        const y = 14 + rand() * (h - 28);
-        const r = 6 + rand() * 22;
+        const y = 16 + rand() * (h - 32);
+        const r = 7 + rand() * 26;
         const g = ctx.createRadialGradient(x, y, 1, x, y, r);
-        g.addColorStop(0, i % 2 === 0 ? 'rgba(105, 34, 14, 0.45)' : 'rgba(244, 162, 118, 0.32)');
+        g.addColorStop(0, i % 2 === 0 ? 'rgba(98, 28, 12, 0.48)' : 'rgba(248, 176, 128, 0.34)');
         g.addColorStop(1, 'rgba(0,0,0,0)');
         ctx.fillStyle = g;
         ctx.beginPath();
         ctx.arc(x, y, r, 0, Math.PI * 2);
         ctx.fill();
       }
-      // Polar ice caps
-      ctx.fillStyle = 'rgba(248, 250, 252, 0.78)';
-      ctx.fillRect(0, 0, w, 7);
-      ctx.fillRect(0, h - 6, w, 6);
+      ctx.fillStyle = 'rgba(248, 250, 252, 0.84)';
+      ctx.fillRect(0, 0, w, 8);
+      ctx.fillRect(0, h - 7, w, 7);
+    } else if (planet.id === 'venus') {
+      const grad = ctx.createLinearGradient(0, 0, 0, h);
+      grad.addColorStop(0, '#B97E3C');
+      grad.addColorStop(0.35, '#E9C689');
+      grad.addColorStop(0.65, '#F7DBA2');
+      grad.addColorStop(1, '#B97E3C');
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, w, h);
+      for (let i = 0; i < 18; i++) {
+        const y = 12 + rand() * (h - 24);
+        ctx.fillStyle = i % 2 === 0 ? '#FEF3C7' : '#B45309';
+        ctx.globalAlpha = 0.16 + rand() * 0.16;
+        ctx.fillRect(0, y, w, 5 + rand() * 12);
+      }
+      ctx.globalAlpha = 1;
     } else if (planet.id === 'neptune' || planet.id === 'uranus') {
       const grad = ctx.createLinearGradient(0, 0, 0, h);
       grad.addColorStop(0, planet.secondaryColor);
@@ -181,29 +233,28 @@ function createPlanetTexture(planet: SolarPlanetSpec, maxAnisotropy: number): TH
       grad.addColorStop(1, planet.secondaryColor);
       ctx.fillStyle = grad;
       ctx.fillRect(0, 0, w, h);
-      for (let i = 0; i < 10; i++) {
+      for (let i = 0; i < 14; i++) {
         const y = 12 + rand() * (h - 24);
         ctx.fillStyle = planet.accentColor;
-        ctx.globalAlpha = 0.14 + rand() * 0.16;
-        ctx.fillRect(0, y, w, 3 + rand() * 6);
+        ctx.globalAlpha = 0.16 + rand() * 0.18;
+        ctx.fillRect(0, y, w, 3 + rand() * 7);
       }
       ctx.globalAlpha = 1;
     } else {
-      // Mercury, Venus, Pluto
       const grad = ctx.createLinearGradient(0, 0, 0, h);
       grad.addColorStop(0, planet.secondaryColor);
       grad.addColorStop(0.5, planet.baseColor);
       grad.addColorStop(1, planet.secondaryColor);
       ctx.fillStyle = grad;
       ctx.fillRect(0, 0, w, h);
-      for (let i = 0; i < 36; i++) {
+      for (let i = 0; i < 42; i++) {
         const x = rand() * w;
-        const y = 8 + rand() * (h - 16);
-        const r = 4 + rand() * 14;
+        const y = 10 + rand() * (h - 20);
+        const r = 4 + rand() * 15;
         const g = ctx.createRadialGradient(x, y, 1, x, y, r);
         g.addColorStop(0, i % 3 === 0 ? planet.accentColor : planet.secondaryColor);
         g.addColorStop(1, 'rgba(0,0,0,0)');
-        ctx.globalAlpha = 0.35;
+        ctx.globalAlpha = 0.36;
         ctx.fillStyle = g;
         ctx.beginPath();
         ctx.arc(x, y, r, 0, Math.PI * 2);
@@ -213,6 +264,140 @@ function createPlanetTexture(planet: SolarPlanetSpec, maxAnisotropy: number): TH
     }
   }
 
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.ClampToEdgeWrapping;
+  tex.anisotropy = Math.min(8, maxAnisotropy);
+  tex.needsUpdate = true;
+  return tex;
+}
+
+/**
+ * Generates a subtle procedural ocean-current wave bump map for hero Earth so sunlight
+ * catches realistic water micro-texture across the spinning blue globe.
+ */
+function createOceanBumpTexture(maxAnisotropy: number): THREE.CanvasTexture {
+  const w = 512;
+  const h = 256;
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext('2d');
+  const rand = seededRand(7331);
+  if (ctx) {
+    ctx.fillStyle = '#808080';
+    ctx.fillRect(0, 0, w, h);
+    for (let i = 0; i < 160; i++) {
+      const cx = rand() * w;
+      const cy = 12 + rand() * (h - 24);
+      const rx = 18 + rand() * 54;
+      const ry = 3 + rand() * 9;
+      const bright = rand() > 0.5 ? 205 : 65;
+      const alpha = 0.14 + rand() * 0.18;
+      const draw = (ox: number) => {
+        const g = ctx.createRadialGradient(ox, cy, 1, ox, cy, rx);
+        g.addColorStop(0, `rgba(${bright},${bright},${bright},${alpha.toFixed(3)})`);
+        g.addColorStop(1, `rgba(${bright},${bright},${bright},0)`);
+        ctx.save();
+        ctx.translate(ox, cy);
+        ctx.scale(1, ry / rx);
+        ctx.fillStyle = g;
+        ctx.beginPath();
+        ctx.arc(0, 0, rx, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      };
+      draw(cx);
+      if (cx - rx < 0) draw(cx + w);
+      if (cx + rx > w) draw(cx - w);
+    }
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.ClampToEdgeWrapping;
+  tex.anisotropy = Math.min(8, maxAnisotropy);
+  tex.needsUpdate = true;
+  return tex;
+}
+
+/**
+ * Generates a natural, photorealistic cratered lunar albedo texture for Earth's orbiting Moon.
+ */
+function createMoonTexture(maxAnisotropy: number): THREE.CanvasTexture {
+  const w = 512;
+  const h = 256;
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext('2d');
+  const rand = seededRand(1969);
+  if (ctx) {
+    // Soft warm-silver lunar regolith base gradient
+    const baseGrad = ctx.createLinearGradient(0, 0, 0, h);
+    baseGrad.addColorStop(0, '#C7CBD2');
+    baseGrad.addColorStop(0.5, '#B8BEC8');
+    baseGrad.addColorStop(1, '#AEB5C0');
+    ctx.fillStyle = baseGrad;
+    ctx.fillRect(0, 0, w, h);
+
+    // Broad diffused basaltic maria (seas)
+    for (let i = 0; i < 32; i++) {
+      const x = rand() * w;
+      const y = 24 + rand() * (h - 48);
+      const rx = 24 + rand() * 58;
+      const ry = 16 + rand() * 34;
+      const alpha = 0.14 + rand() * 0.22;
+      const drawMare = (ox: number) => {
+        ctx.save();
+        ctx.translate(ox, y);
+        ctx.scale(1, ry / rx);
+        const g = ctx.createRadialGradient(0, 0, 2, 0, 0, rx);
+        g.addColorStop(0, `rgba(92, 99, 112, ${alpha.toFixed(3)})`);
+        g.addColorStop(0.6, `rgba(104, 111, 124, ${(alpha * 0.45).toFixed(3)})`);
+        g.addColorStop(1, 'rgba(104, 111, 124, 0)');
+        ctx.fillStyle = g;
+        ctx.beginPath();
+        ctx.arc(0, 0, rx, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      };
+      drawMare(x);
+      if (x - rx < 0) drawMare(x + w);
+      if (x + rx > w) drawMare(x - w);
+    }
+
+    // Subtle dusty regolith grain & highland mottling
+    for (let i = 0; i < 140; i++) {
+      const x = rand() * w;
+      const y = 10 + rand() * (h - 20);
+      const r = 3 + rand() * 14;
+      const light = rand() > 0.45;
+      const g = ctx.createRadialGradient(x, y, 0.5, x, y, r);
+      g.addColorStop(0, light ? 'rgba(226, 232, 240, 0.16)' : 'rgba(71, 85, 105, 0.14)');
+      g.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.arc(x, y, r, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Softly shaded lunar impact craters with diffused basin floors and delicate sunlit rims
+    for (let i = 0; i < 65; i++) {
+      const x = rand() * w;
+      const y = 16 + rand() * (h - 32);
+      const r = 2.5 + Math.pow(rand(), 1.8) * 11;
+      const cg = ctx.createRadialGradient(x - r * 0.2, y - r * 0.2, r * 0.1, x, y, r);
+      cg.addColorStop(0, 'rgba(84, 92, 106, 0.22)');
+      cg.addColorStop(0.72, 'rgba(100, 108, 122, 0.18)');
+      cg.addColorStop(0.92, 'rgba(232, 238, 246, 0.24)');
+      cg.addColorStop(1, 'rgba(232, 238, 246, 0)');
+      ctx.fillStyle = cg;
+      ctx.beginPath();
+      ctx.arc(x, y, r, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.wrapS = THREE.RepeatWrapping;
@@ -234,28 +419,24 @@ function createPlanetRingTexture(isSaturn: boolean): THREE.CanvasTexture {
   const ctx = canvas.getContext('2d');
   if (ctx) {
     for (let x = 0; x < w; x++) {
-      const u = x / (w - 1); // 0 = inner edge, 1 = outer edge
+      const u = x / (w - 1);
       if (isSaturn) {
         let alpha = 0;
         let color = '#E7D4AB';
         if (u < 0.14) {
-          // C-ring (faint inner)
-          alpha = (u / 0.14) * 0.28;
+          alpha = (u / 0.14) * 0.30;
           color = '#B9A481';
         } else if (u < 0.56) {
-          // B-ring (dense, bright)
-          const ripples = 0.8 + 0.2 * Math.sin(u * 95);
-          alpha = (0.68 + 0.18 * Math.sin(u * 35)) * ripples;
-          color = '#F3E3BD';
+          const ripples = 0.82 + 0.18 * Math.sin(u * 105);
+          alpha = (0.72 + 0.18 * Math.sin(u * 38)) * ripples;
+          color = '#F6E8C4';
         } else if (u < 0.64) {
-          // Cassini Division gap
-          alpha = 0.06;
+          alpha = 0.05;
           color = '#6E5E49';
         } else if (u < 0.96) {
-          // A-ring
-          const ripples = 0.82 + 0.18 * Math.cos(u * 80);
-          alpha = 0.56 * ripples * (1 - Math.max(0, (u - 0.88) / 0.08));
-          color = '#DEC99D';
+          const ripples = 0.84 + 0.16 * Math.cos(u * 86);
+          alpha = 0.60 * ripples * (1 - Math.max(0, (u - 0.88) / 0.08));
+          color = '#E2CDA1';
         } else {
           alpha = 0;
         }
@@ -263,10 +444,9 @@ function createPlanetRingTexture(isSaturn: boolean): THREE.CanvasTexture {
         ctx.globalAlpha = Math.max(0, Math.min(1, alpha));
         ctx.fillRect(x, 0, 1, h);
       } else {
-        // Uranus faint icy ring
         const edge = Math.sin(u * Math.PI);
         ctx.fillStyle = '#A5F3FC';
-        ctx.globalAlpha = edge * 0.28;
+        ctx.globalAlpha = edge * 0.32;
         ctx.fillRect(x, 0, 1, h);
       }
     }
@@ -279,9 +459,9 @@ function createPlanetRingTexture(isSaturn: boolean): THREE.CanvasTexture {
 }
 
 /**
- * Generates radial additive solar corona / glow texture.
+ * Generates radial solar corona / rays texture calibrated for Light or Dark mode.
  */
-function createSunGlowTexture(withRays: boolean): THREE.CanvasTexture {
+function createSunGlowTexture(withRays: boolean, isLight: boolean): THREE.CanvasTexture {
   const size = 256;
   const canvas = document.createElement('canvas');
   canvas.width = size;
@@ -292,14 +472,21 @@ function createSunGlowTexture(withRays: boolean): THREE.CanvasTexture {
     const cy = size * 0.5;
     const grad = ctx.createRadialGradient(cx, cy, 0, cx, cy, cx);
     if (!withRays) {
-      grad.addColorStop(0.0, 'rgba(255, 252, 232, 1.0)');
-      grad.addColorStop(0.18, 'rgba(255, 224, 140, 0.88)');
-      grad.addColorStop(0.42, 'rgba(251, 146, 60, 0.34)');
-      grad.addColorStop(0.72, 'rgba(234, 88, 12, 0.08)');
-      grad.addColorStop(1.0, 'rgba(234, 88, 12, 0.0)');
+      if (isLight) {
+        grad.addColorStop(0.0, 'rgba(255, 252, 232, 0.98)');
+        grad.addColorStop(0.22, 'rgba(251, 191, 36, 0.72)');
+        grad.addColorStop(0.48, 'rgba(245, 158, 11, 0.24)');
+        grad.addColorStop(1.0, 'rgba(245, 158, 11, 0.0)');
+      } else {
+        grad.addColorStop(0.0, 'rgba(255, 254, 240, 1.0)');
+        grad.addColorStop(0.16, 'rgba(255, 228, 150, 0.92)');
+        grad.addColorStop(0.38, 'rgba(251, 146, 60, 0.40)');
+        grad.addColorStop(0.68, 'rgba(234, 88, 12, 0.11)');
+        grad.addColorStop(1.0, 'rgba(234, 88, 12, 0.0)');
+      }
     } else {
-      grad.addColorStop(0.0, 'rgba(255, 238, 185, 0.42)');
-      grad.addColorStop(0.35, 'rgba(251, 191, 36, 0.14)');
+      grad.addColorStop(0.0, isLight ? 'rgba(251, 191, 36, 0.36)' : 'rgba(255, 242, 198, 0.48)');
+      grad.addColorStop(0.35, 'rgba(251, 191, 36, 0.16)');
       grad.addColorStop(1.0, 'rgba(251, 146, 60, 0.0)');
     }
     ctx.fillStyle = grad;
@@ -308,18 +495,18 @@ function createSunGlowTexture(withRays: boolean): THREE.CanvasTexture {
     if (withRays) {
       ctx.save();
       ctx.translate(cx, cy);
-      for (let i = 0; i < 16; i++) {
-        ctx.rotate((Math.PI * 2) / 16);
+      for (let i = 0; i < 20; i++) {
+        ctx.rotate((Math.PI * 2) / 20);
         const rayGrad = ctx.createLinearGradient(0, 0, cx, 0);
         const rayAlpha = i % 2 === 0 ? 0.18 : 0.09;
-        rayGrad.addColorStop(0, `rgba(255, 240, 196, ${rayAlpha})`);
-        rayGrad.addColorStop(0.65, `rgba(251, 191, 36, ${(rayAlpha * 0.25).toFixed(3)})`);
+        rayGrad.addColorStop(0, `rgba(253, 224, 71, ${rayAlpha})`);
+        rayGrad.addColorStop(0.62, `rgba(245, 158, 11, ${(rayAlpha * 0.28).toFixed(3)})`);
         rayGrad.addColorStop(1, 'rgba(251, 146, 60, 0)');
         ctx.fillStyle = rayGrad;
         ctx.beginPath();
-        ctx.moveTo(0, -3);
+        ctx.moveTo(0, -2.8);
         ctx.lineTo(cx, 0);
-        ctx.lineTo(0, 3);
+        ctx.lineTo(0, 2.8);
         ctx.closePath();
         ctx.fill();
       }
@@ -333,12 +520,58 @@ function createSunGlowTexture(withRays: boolean): THREE.CanvasTexture {
 }
 
 /**
- * Generates soft translucent swirling wispy mist around primordial blue Earth
- * to accentuate axial spin without drawing any landmasses.
+ * Generates a sleek horizontal anamorphic solar flare streak texture.
  */
-function createPrimordialMistTexture(): THREE.CanvasTexture {
-  const w = 512;
-  const h = 256;
+function createAnamorphicFlareTexture(isLight: boolean): THREE.CanvasTexture {
+  const w = 256;
+  const h = 32;
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    const hGrad = ctx.createLinearGradient(0, 0, w, 0);
+    if (isLight) {
+      hGrad.addColorStop(0.0, 'rgba(251, 191, 36, 0)');
+      hGrad.addColorStop(0.28, 'rgba(253, 224, 71, 0.24)');
+      hGrad.addColorStop(0.5, 'rgba(255, 255, 245, 0.72)');
+      hGrad.addColorStop(0.72, 'rgba(253, 224, 71, 0.24)');
+      hGrad.addColorStop(1.0, 'rgba(251, 191, 36, 0)');
+    } else {
+      hGrad.addColorStop(0.0, 'rgba(56, 189, 248, 0)');
+      hGrad.addColorStop(0.22, 'rgba(251, 191, 36, 0.25)');
+      hGrad.addColorStop(0.42, 'rgba(255, 238, 185, 0.68)');
+      hGrad.addColorStop(0.5, 'rgba(255, 255, 255, 0.98)');
+      hGrad.addColorStop(0.58, 'rgba(255, 238, 185, 0.68)');
+      hGrad.addColorStop(0.78, 'rgba(251, 191, 36, 0.25)');
+      hGrad.addColorStop(1.0, 'rgba(56, 189, 248, 0)');
+    }
+    ctx.fillStyle = hGrad;
+    ctx.fillRect(0, 0, w, h);
+
+    ctx.globalCompositeOperation = 'destination-in';
+    const vGrad = ctx.createLinearGradient(0, 0, 0, h);
+    vGrad.addColorStop(0.0, 'rgba(255,255,255,0)');
+    vGrad.addColorStop(0.36, 'rgba(255,255,255,0.62)');
+    vGrad.addColorStop(0.5, 'rgba(255,255,255,1)');
+    vGrad.addColorStop(0.64, 'rgba(255,255,255,0.62)');
+    vGrad.addColorStop(1.0, 'rgba(255,255,255,0)');
+    ctx.fillStyle = vGrad;
+    ctx.fillRect(0, 0, w, h);
+    ctx.globalCompositeOperation = 'source-over';
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+/**
+ * Generates high-detail swirling trade-wind clouds & cyclone wisps around primordial blue Earth.
+ */
+function createPrimordialMistTexture(isLight: boolean, maxAnisotropy: number): THREE.CanvasTexture {
+  const w = 1024;
+  const h = 512;
   const canvas = document.createElement('canvas');
   canvas.width = w;
   canvas.height = h;
@@ -346,20 +579,23 @@ function createPrimordialMistTexture(): THREE.CanvasTexture {
   const rand = seededRand(4242);
   if (ctx) {
     ctx.clearRect(0, 0, w, h);
-    for (let i = 0; i < 110; i++) {
+    const rgb = isLight ? '255, 255, 255' : '224, 242, 254';
+    // Equatorial trade-wind bands & atmospheric cyclone swirls
+    for (let i = 0; i < 230; i++) {
       const cx = rand() * w;
-      const cy = 24 + rand() * (h - 48);
-      const rx = 20 + rand() * 58;
-      const ry = 4 + rand() * 11;
-      const alpha = 0.055 + rand() * 0.09;
+      const cy = 32 + rand() * (h - 64);
+      const rx = 30 + rand() * 104;
+      const ry = 5 + rand() * 18;
+      const alpha = (isLight ? 0.14 : 0.11) + rand() * 0.15;
+      const tilt = (rand() - 0.5) * 0.34;
       const draw = (ox: number) => {
         const g = ctx.createRadialGradient(ox, cy, 1, ox, cy, rx);
-        g.addColorStop(0, `rgba(186, 230, 253, ${alpha.toFixed(3)})`);
-        g.addColorStop(0.55, `rgba(125, 211, 252, ${(alpha * 0.42).toFixed(3)})`);
-        g.addColorStop(1, 'rgba(125, 211, 252, 0)');
+        g.addColorStop(0, `rgba(${rgb}, ${alpha.toFixed(3)})`);
+        g.addColorStop(0.52, `rgba(${rgb}, ${(alpha * 0.45).toFixed(3)})`);
+        g.addColorStop(1, `rgba(${rgb}, 0)`);
         ctx.save();
         ctx.translate(ox, cy);
-        ctx.rotate((rand() - 0.5) * 0.25);
+        ctx.rotate(tilt);
         ctx.scale(1, ry / rx);
         ctx.fillStyle = g;
         ctx.beginPath();
@@ -376,14 +612,15 @@ function createPrimordialMistTexture(): THREE.CanvasTexture {
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.ClampToEdgeWrapping;
+  tex.anisotropy = Math.min(8, maxAnisotropy);
   tex.needsUpdate = true;
   return tex;
 }
 
 /**
- * Generates a crisp pinpoint star sprite.
+ * Generates a crisp pinpoint star / celestial dust sprite.
  */
-function createStarTexture(): THREE.CanvasTexture {
+function createStarTexture(isLight: boolean): THREE.CanvasTexture {
   const size = 32;
   const canvas = document.createElement('canvas');
   canvas.width = size;
@@ -392,9 +629,16 @@ function createStarTexture(): THREE.CanvasTexture {
   if (ctx) {
     const c = size * 0.5;
     const g = ctx.createRadialGradient(c, c, 0, c, c, c);
-    g.addColorStop(0, 'rgba(255,255,255,1)');
-    g.addColorStop(0.32, 'rgba(224,242,254,0.82)');
-    g.addColorStop(1, 'rgba(224,242,254,0)');
+    if (isLight) {
+      g.addColorStop(0, 'rgba(51, 65, 85, 0.88)');
+      g.addColorStop(0.35, 'rgba(2, 132, 199, 0.45)');
+      g.addColorStop(1, 'rgba(2, 132, 199, 0)');
+    } else {
+      g.addColorStop(0, 'rgba(255,255,255,1)');
+      g.addColorStop(0.28, 'rgba(224,242,254,0.86)');
+      g.addColorStop(0.6, 'rgba(186,230,253,0.22)');
+      g.addColorStop(1, 'rgba(186,230,253,0)');
+    }
     ctx.fillStyle = g;
     ctx.fillRect(0, 0, size, size);
   }
@@ -405,9 +649,9 @@ function createStarTexture(): THREE.CanvasTexture {
 }
 
 /**
- * Generates a tapered glowing hyperdrive warp streak texture (bright starlight head -> electric cyan tail).
+ * Generates a tapered glowing flight-stream ribbon texture calibrated for Light or Dark mode.
  */
-function createWarpStreakTexture(): THREE.CanvasTexture {
+function createWarpStreakTexture(isLight: boolean): THREE.CanvasTexture {
   const w = 16;
   const h = 128;
   const canvas = document.createElement('canvas');
@@ -415,17 +659,23 @@ function createWarpStreakTexture(): THREE.CanvasTexture {
   canvas.height = h;
   const ctx = canvas.getContext('2d');
   if (ctx) {
-    // Horizontal cross-section glow (bright core tapering to edges)
     const lenGrad = ctx.createLinearGradient(0, 0, 0, h);
-    lenGrad.addColorStop(0.0, 'rgba(255, 255, 255, 0.0)');
-    lenGrad.addColorStop(0.08, 'rgba(255, 255, 255, 1.0)');
-    lenGrad.addColorStop(0.28, 'rgba(186, 230, 253, 0.92)');
-    lenGrad.addColorStop(0.65, 'rgba(56, 189, 248, 0.36)');
-    lenGrad.addColorStop(1.0, 'rgba(14, 165, 233, 0.0)');
+    if (isLight) {
+      lenGrad.addColorStop(0.0, 'rgba(2, 132, 199, 0.0)');
+      lenGrad.addColorStop(0.1, 'rgba(2, 132, 199, 0.78)');
+      lenGrad.addColorStop(0.35, 'rgba(56, 189, 248, 0.52)');
+      lenGrad.addColorStop(0.75, 'rgba(125, 211, 252, 0.18)');
+      lenGrad.addColorStop(1.0, 'rgba(125, 211, 252, 0.0)');
+    } else {
+      lenGrad.addColorStop(0.0, 'rgba(255, 255, 255, 0.0)');
+      lenGrad.addColorStop(0.08, 'rgba(255, 255, 255, 1.0)');
+      lenGrad.addColorStop(0.28, 'rgba(186, 230, 253, 0.94)');
+      lenGrad.addColorStop(0.65, 'rgba(56, 189, 248, 0.38)');
+      lenGrad.addColorStop(1.0, 'rgba(14, 165, 233, 0.0)');
+    }
     ctx.fillStyle = lenGrad;
     ctx.fillRect(0, 0, w, h);
 
-    // Mask edges horizontally so streaks have silky feathered sides
     ctx.globalCompositeOperation = 'destination-in';
     const sideGrad = ctx.createLinearGradient(0, 0, w, 0);
     sideGrad.addColorStop(0.0, 'rgba(255,255,255,0)');
@@ -444,9 +694,9 @@ function createWarpStreakTexture(): THREE.CanvasTexture {
 }
 
 /**
- * Soft glowing radial beacon halo for Earth in the distant solar system view.
+ * Crisp luminous locator ring for Earth in the distant solar system view.
  */
-function createEarthBeaconTexture(): THREE.CanvasTexture {
+function createEarthBeaconTexture(isLight: boolean): THREE.CanvasTexture {
   const size = 128;
   const canvas = document.createElement('canvas');
   canvas.width = size;
@@ -454,12 +704,20 @@ function createEarthBeaconTexture(): THREE.CanvasTexture {
   const ctx = canvas.getContext('2d');
   if (ctx) {
     const c = size * 0.5;
-    const g = ctx.createRadialGradient(c, c, c * 0.45, c, c, c);
-    g.addColorStop(0.0, 'rgba(56, 189, 248, 0.0)');
-    g.addColorStop(0.55, 'rgba(56, 189, 248, 0.34)');
-    g.addColorStop(0.74, 'rgba(125, 211, 252, 0.55)');
-    g.addColorStop(0.88, 'rgba(56, 189, 248, 0.14)');
-    g.addColorStop(1.0, 'rgba(56, 189, 248, 0.0)');
+    const g = ctx.createRadialGradient(c, c, c * 0.34, c, c, c);
+    if (isLight) {
+      g.addColorStop(0.0, 'rgba(2, 132, 199, 0.0)');
+      g.addColorStop(0.52, 'rgba(2, 132, 199, 0.38)');
+      g.addColorStop(0.70, 'rgba(14, 165, 233, 0.68)');
+      g.addColorStop(0.86, 'rgba(56, 189, 248, 0.20)');
+      g.addColorStop(1.0, 'rgba(56, 189, 248, 0.0)');
+    } else {
+      g.addColorStop(0.0, 'rgba(56, 189, 248, 0.0)');
+      g.addColorStop(0.54, 'rgba(56, 189, 248, 0.42)');
+      g.addColorStop(0.72, 'rgba(125, 211, 252, 0.78)');
+      g.addColorStop(0.86, 'rgba(56, 189, 248, 0.22)');
+      g.addColorStop(1.0, 'rgba(56, 189, 248, 0.0)');
+    }
     ctx.fillStyle = g;
     ctx.fillRect(0, 0, size, size);
   }
@@ -472,7 +730,7 @@ function createEarthBeaconTexture(): THREE.CanvasTexture {
 /**
  * Builds a circular/inclined 3D orbital path LineLoop for a planet.
  */
-function createOrbitLoopGeometry(planet: SolarPlanetSpec, segments = 128): THREE.BufferGeometry {
+function createOrbitLoopGeometry(planet: SolarPlanetSpec, segments = 144): THREE.BufferGeometry {
   const positions = new Float32Array(segments * 3);
   const sinInc = Math.sin(planet.inclinationRad);
   const cosInc = Math.cos(planet.inclinationRad);
@@ -490,10 +748,86 @@ function createOrbitLoopGeometry(planet: SolarPlanetSpec, segments = 128): THREE
 }
 
 /**
- * Full-screen 3D Solar System -> Warp-Speed Fly-In -> Spinning Blue Earth opening experience.
- * Renders the Sun and all 9 orbiting planets from deep space, blasts into Earth at warp speed
- * with FOV stretch & hyperdrive star streaks, arrives at a pure spinning blue ocean sphere
- * pixel-aligned to the Atlas 3D globe, and seamlessly hands off to GlobeAssemblyCanvas.
+ * Builds a luminous trailing orbital comet-arc Line behind a planet that fades gracefully along its wake.
+ */
+function createOrbitalCometTrail(
+  planet: SolarPlanetSpec,
+  palette: SolarIntroThemePalette
+): {
+  line: THREE.Line;
+  geo: THREE.BufferGeometry;
+  mat: THREE.LineBasicMaterial;
+  positions: Float32Array;
+} {
+  const positions = new Float32Array(TRAIL_SEGMENTS * 3);
+  const colors = new Float32Array(TRAIL_SEGMENTS * 3);
+  const tailCol = new THREE.Color(planet.trailColor);
+  const bgFade = new THREE.Color(palette.bgStartHex);
+  const c = new THREE.Color();
+
+  for (let i = 0; i < TRAIL_SEGMENTS; i++) {
+    // u = 0 at planet head, u = 1 at faded tail end
+    const u = i / (TRAIL_SEGMENTS - 1);
+    const fade = Math.pow(1 - u, 1.8);
+    if (palette.isLight) {
+      c.copy(bgFade).lerp(tailCol, fade);
+    } else {
+      c.copy(tailCol).multiplyScalar(fade);
+    }
+    colors[i * 3] = c.r;
+    colors[i * 3 + 1] = c.g;
+    colors[i * 3 + 2] = c.b;
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+  geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+
+  const mat = new THREE.LineBasicMaterial({
+    vertexColors: true,
+    transparent: true,
+    opacity: planet.isEarth ? 0.92 : 0.62,
+    depthWrite: false,
+    blending: palette.isLight ? THREE.NormalBlending : THREE.AdditiveBlending,
+  });
+
+  const line = new THREE.Line(geo, mat);
+  line.frustumCulled = false;
+  return { line, geo, mat, positions };
+}
+
+function updateOrbitalCometTrail(
+  positions: Float32Array,
+  geo: THREE.BufferGeometry,
+  planet: SolarPlanetSpec,
+  progress: number,
+  extraSec: number
+) {
+  const effectiveT =
+    Math.max(0, progress) + Math.max(0, extraSec) / (SOLAR_INTRO_DURATION_MS / 1000);
+  const headAngle = planet.initialAngle + planet.angularSpeed * effectiveT;
+  const arcLenRad = planet.isEarth ? 1.05 : 0.78;
+  const sinInc = Math.sin(planet.inclinationRad);
+  const cosInc = Math.cos(planet.inclinationRad);
+
+  for (let i = 0; i < TRAIL_SEGMENTS; i++) {
+    const u = i / (TRAIL_SEGMENTS - 1);
+    const a = headAngle - u * arcLenRad;
+    const x = Math.cos(a) * planet.orbitRadius;
+    const zFlat = Math.sin(a) * planet.orbitRadius;
+    positions[i * 3] = x;
+    positions[i * 3 + 1] = zFlat * sinInc;
+    positions[i * 3 + 2] = zFlat * cosInc;
+  }
+  geo.attributes.position.needsUpdate = true;
+}
+
+/**
+ * Full-screen 3D Solar System -> Smooth Banked Elastic Fly-In -> Naturally Rotating Blue Earth experience.
+ * Features a panoramic procedural Milky Way / sunlit sky dome, animated granulated solar photosphere with
+ * anamorphic lens flare, instanced 340-rock Asteroid Belt, glowing planetary comet-trails, cratered orbiting
+ * Moon, PBR bathymetric ocean Earth with drifting clouds and Rayleigh terminator atmosphere, and seamless
+ * rotation handoff into GlobeAssemblyCanvas.
  */
 export function SolarSystemIntroCanvas({
   width,
@@ -509,6 +843,7 @@ export function SolarSystemIntroCanvas({
 }: SolarSystemIntroCanvasProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const mountRef = useRef<HTMLDivElement>(null);
+  const initialPalette = getSolarIntroThemePalette(visualTheme);
 
   const propsRef = useRef({
     width,
@@ -535,7 +870,6 @@ export function SolarSystemIntroCanvas({
     onSkip,
   };
 
-  // Escape key lets users skip the intro cleanly
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
@@ -550,6 +884,8 @@ export function SolarSystemIntroCanvas({
     const mount = mountRef.current;
     const outer = containerRef.current;
     if (!mount || !outer) return;
+
+    const palette = getSolarIntroThemePalette(propsRef.current.visualTheme);
 
     let disposed = false;
     let frameId = 0;
@@ -575,7 +911,7 @@ export function SolarSystemIntroCanvas({
         })
       : null;
 
-    // Lightweight 2D Canvas fallback if WebGL2 is unavailable
+    // Theme-aware 2D Canvas fallback if WebGL2 is unavailable
     if (!glContext) {
       mount.innerHTML = '';
       mount.appendChild(canvas);
@@ -588,6 +924,7 @@ export function SolarSystemIntroCanvas({
 
       const draw2dFallback = (progress: number, extraSec: number) => {
         const p = propsRef.current;
+        const activePalette = getSolarIntroThemePalette(p.visualTheme);
         const w = Math.max(1, p.width);
         const h = Math.max(1, p.height);
         const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
@@ -613,33 +950,34 @@ export function SolarSystemIntroCanvas({
           p.onPhaseChange?.(state.phase);
         }
 
-        ctx2d.fillStyle = '#03060E';
+        ctx2d.fillStyle = activePalette.bgEndHex;
         ctx2d.fillRect(0, 0, w, h);
 
-        const cx = w * 0.5;
-        const cy = h * 0.5;
-        if (state.phase !== 'earth-spin') {
-          const sunScale = 1 + state.warpIntensity * 0.4;
-          const sunGrad = ctx2d.createRadialGradient(cx, cy, 4, cx, cy, 70 * sunScale);
-          sunGrad.addColorStop(0, '#FFFBE6');
-          sunGrad.addColorStop(0.28, '#FBBF24');
-          sunGrad.addColorStop(1, 'rgba(234,88,12,0)');
-          ctx2d.fillStyle = sunGrad;
-          ctx2d.beginPath();
-          ctx2d.arc(cx, cy, 70 * sunScale, 0, Math.PI * 2);
-          ctx2d.fill();
+        const cx = w * 0.5 + (p.globeCenterOffset?.x ?? 0);
+        const cy = h * 0.5 * 1.01 + (p.globeCenterOffset?.y ?? 0);
+        const dist = Math.hypot(
+          state.cameraPos.x - state.earthPos.x,
+          state.cameraPos.y - state.earthPos.y,
+          state.cameraPos.z - state.earthPos.z
+        );
+        const halfFovRad = (state.fovDeg * Math.PI) / 360;
+        const R = EARTH_PLANET_SPEC.radius;
+        const tanAlpha = R / Math.sqrt(Math.max(0.01, dist * dist - R * R));
+        const r = Math.max(6, (tanAlpha / Math.tan(halfFovRad)) * (h * 0.5));
 
-          const scale = Math.min(w, h) / 230;
+        if (state.orbitLinesOpacity > 0.02) {
+          ctx2d.save();
+          ctx2d.globalAlpha = state.orbitLinesOpacity;
+          const scale = Math.min(w, h) / 240;
           for (const planet of SOLAR_SYSTEM_PLANETS) {
-            const pos = computePlanetPosition(planet, progress, extraSec);
             ctx2d.strokeStyle = planet.isEarth
-              ? 'rgba(56,189,248,0.28)'
-              : 'rgba(148,163,184,0.14)';
+              ? activePalette.earthOrbitColorHex
+              : activePalette.orbitColorHex;
             ctx2d.lineWidth = 1;
             ctx2d.beginPath();
             ctx2d.ellipse(
-              cx,
-              cy,
+              w * 0.5,
+              h * 0.5,
               planet.orbitRadius * scale,
               planet.orbitRadius * scale * 0.42,
               0,
@@ -647,27 +985,31 @@ export function SolarSystemIntroCanvas({
               Math.PI * 2
             );
             ctx2d.stroke();
-
-            const px = cx + pos.x * scale;
-            const py = cy + pos.z * scale * 0.42;
-            ctx2d.fillStyle = planet.baseColor;
-            ctx2d.beginPath();
-            ctx2d.arc(px, py, Math.max(2.5, planet.radius * 2.2), 0, Math.PI * 2);
-            ctx2d.fill();
           }
+          ctx2d.restore();
+        }
+
+        const ocean = ctx2d.createRadialGradient(
+          cx - r * 0.28,
+          cy - r * 0.28,
+          r * 0.06,
+          cx,
+          cy,
+          r
+        );
+        if (activePalette.isLight) {
+          ocean.addColorStop(0, '#60B3F2');
+          ocean.addColorStop(0.6, '#2B7EC9');
+          ocean.addColorStop(1, '#1A5AA3');
         } else {
-          const r = Math.min(w, h) * 0.4 * Math.max(0.4, p.zoom3d);
-          const gx = cx + (p.globeCenterOffset?.x ?? 0);
-          const gy = h * 0.5 * 1.01 + (p.globeCenterOffset?.y ?? 0);
-          const ocean = ctx2d.createRadialGradient(gx - r * 0.28, gy - r * 0.28, r * 0.06, gx, gy, r);
           ocean.addColorStop(0, '#1964B4');
           ocean.addColorStop(0.6, '#0A1A36');
           ocean.addColorStop(1, '#050A15');
-          ctx2d.fillStyle = ocean;
-          ctx2d.beginPath();
-          ctx2d.arc(gx, gy, r, 0, Math.PI * 2);
-          ctx2d.fill();
         }
+        ctx2d.fillStyle = ocean;
+        ctx2d.beginPath();
+        ctx2d.arc(cx, cy, r, 0, Math.PI * 2);
+        ctx2d.fill();
       };
 
       const step2d = (now: number) => {
@@ -719,71 +1061,156 @@ export function SolarSystemIntroCanvas({
     });
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.12;
+    renderer.toneMappingExposure = palette.isLight ? 1.08 : 1.15;
     renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 2));
     renderer.setSize(initW, initH, false);
     renderer.shadowMap.enabled = false;
 
     const scene = new THREE.Scene();
-    const spaceColor = new THREE.Color('#03060E');
-    const lightAtlasBg = new THREE.Color('#DBE7F4');
-    const darkAtlasBg = new THREE.Color('#070B14');
+    const bgStartColor = new THREE.Color(palette.bgStartHex);
+    const bgEndColor = new THREE.Color(palette.bgEndHex);
     const scratchBgColor = new THREE.Color();
-    scene.background = spaceColor.clone();
+    scene.background = bgStartColor.clone();
 
-    // Subtle procedural environment (kept very low so space planets never show studio softbox reflections)
     const pmremGenerator = new THREE.PMREMGenerator(renderer);
     const envRT = pmremGenerator.fromScene(new RoomEnvironment(), 0.04);
     scene.environment = envRT.texture;
-    scene.environmentIntensity = 0.05;
+    scene.environmentIntensity = palette.isLight ? 0.16 : 0.07;
     pmremGenerator.dispose();
 
-    const camera = new THREE.PerspectiveCamera(BASE_CAMERA_FOV_DEG, initW / initH, 0.15, 1600);
+    const camera = new THREE.PerspectiveCamera(BASE_CAMERA_FOV_DEG, initW / initH, 0.15, 2200);
     scene.add(camera);
 
     const maxAnisotropy = renderer.capabilities.getMaxAnisotropy();
 
-    // ---- Lighting Rig ----
-    const sunPointLight = new THREE.PointLight(0xfff1d6, 3.6, 680, 0.2);
-    sunPointLight.position.set(0, 0, 0);
-    scene.add(sunPointLight);
-
-    // Clean upper-left directional sunlight matching GlobeAssemblyCanvas & ThreeEarthCanvas
-    const keyFillLight = new THREE.DirectionalLight(0xeef6ff, 1.05);
-    keyFillLight.position.set(-42, 34, 32);
-    scene.add(keyFillLight);
-
-    const cosmicHemi = new THREE.HemisphereLight(0x7cc4ff, 0x061024, 0.45);
-    scene.add(cosmicHemi);
-
-    // Track disposable resources
     const disposables: Array<{ dispose: () => void }> = [];
     const track = <T extends { dispose: () => void }>(res: T): T => {
       disposables.push(res);
       return res;
     };
 
-    // ---- 1. Deep-Space Starfield ----
+    // ---- 0. Panoramic Procedural Sky Dome (Milky Way in Dark / Painterly Sunlit Sky in Light) ----
+    const skyDomeGeo = track(new THREE.SphereGeometry(1220, 36, 24));
+    const skyDomeMat = track(
+      new THREE.ShaderMaterial({
+        uniforms: {
+          uZenith: { value: new THREE.Color(palette.skyZenithHex) },
+          uHorizon: { value: new THREE.Color(palette.skyHorizonHex) },
+          uNebulaA: { value: new THREE.Color(palette.skyNebulaPrimaryHex) },
+          uNebulaB: { value: new THREE.Color(palette.skyNebulaSecondaryHex) },
+          uEndBg: { value: new THREE.Color(palette.bgEndHex) },
+          uMilkyStrength: { value: palette.skyMilkyWayStrength },
+          uBlendToBg: { value: 0 },
+          uIsLight: { value: palette.isLight ? 1.0 : 0.0 },
+        },
+        vertexShader: `
+          varying vec3 vDir;
+          void main() {
+            vDir = normalize(position);
+            gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+          }
+        `,
+        fragmentShader: `
+          uniform vec3 uZenith;
+          uniform vec3 uHorizon;
+          uniform vec3 uNebulaA;
+          uniform vec3 uNebulaB;
+          uniform vec3 uEndBg;
+          uniform float uMilkyStrength;
+          uniform float uBlendToBg;
+          uniform float uIsLight;
+          varying vec3 vDir;
+
+          float hash3(vec3 p) {
+            p = fract(p * 0.3183099 + vec3(0.11, 0.23, 0.37));
+            p *= 17.0;
+            return fract(p.x * p.y * p.z * (p.x + p.y + p.z));
+          }
+          float noise3(vec3 x) {
+            vec3 i = floor(x);
+            vec3 f = fract(x);
+            f = f * f * (3.0 - 2.0 * f);
+            return mix(
+              mix(mix(hash3(i + vec3(0,0,0)), hash3(i + vec3(1,0,0)), f.x),
+                  mix(hash3(i + vec3(0,1,0)), hash3(i + vec3(1,1,0)), f.x), f.y),
+              mix(mix(hash3(i + vec3(0,0,1)), hash3(i + vec3(1,0,1)), f.x),
+                  mix(hash3(i + vec3(0,1,1)), hash3(i + vec3(1,1,1)), f.x), f.y),
+              f.z
+            );
+          }
+
+          void main() {
+            vec3 d = normalize(vDir);
+            float hGrad = clamp(1.0 - abs(d.y) * 1.15, 0.0, 1.0);
+            vec3 col = mix(uZenith, uHorizon, pow(hGrad, 1.4));
+
+            // Diagonal galactic Milky Way dust ribbon (or sunlit sky silk band in Light mode)
+            float galPlane = dot(d, normalize(vec3(0.32, 0.86, -0.39)));
+            float band = exp(-galPlane * galPlane * 12.5);
+            float n1 = noise3(d * 4.2);
+            float n2 = noise3(d * 9.6 + vec3(2.4, -1.7, 3.1));
+            float dust = smoothstep(0.30, 0.82, n1 * 0.65 + n2 * 0.35);
+
+            if (uIsLight > 0.5) {
+              // Soft airy solar radiance wash around the forward celestial horizon
+              col += uNebulaA * band * dust * 0.14 * uMilkyStrength;
+              col += uNebulaB * pow(max(0.0, dot(d, normalize(vec3(-0.2, 0.15, -0.95)))), 4.0) * 0.18;
+            } else {
+              // Deep sapphire & violet Milky Way cloud glow with dark dust rifts
+              float rift = smoothstep(0.42, 0.72, noise3(d * 14.0));
+              vec3 milky = mix(uNebulaA, uNebulaB, n2) * band * (0.45 + 0.55 * dust) * (1.0 - 0.38 * rift);
+              col += milky * 0.34 * uMilkyStrength;
+            }
+
+            // Smoothly harmonize sky dome to exact Atlas canvas color at handoff
+            col = mix(col, uEndBg, uBlendToBg);
+            gl_FragColor = vec4(col, 1.0);
+          }
+        `,
+        side: THREE.BackSide,
+        depthWrite: false,
+      })
+    );
+    const skyDomeMesh = new THREE.Mesh(skyDomeGeo, skyDomeMat);
+    skyDomeMesh.frustumCulled = false;
+    scene.add(skyDomeMesh);
+
+    // ---- Theme-Calibrated Lighting Rig ----
+    const sunPointLight = new THREE.PointLight(0xfff1d6, palette.sunPointIntensity, 740, 0.18);
+    sunPointLight.position.set(0, 0, 0);
+    scene.add(sunPointLight);
+
+    const keyFillLight = new THREE.DirectionalLight(0xeef6ff, palette.keyLightIntensity);
+    keyFillLight.position.set(-42, 34, 32);
+    scene.add(keyFillLight);
+
+    const cosmicHemi = new THREE.HemisphereLight(
+      palette.ambientSkyHex,
+      palette.ambientGroundHex,
+      palette.ambientIntensity
+    );
+    scene.add(cosmicHemi);
+
+    // ---- 1. Multi-Color Starfield / Celestial Motes ----
     const starPositions = new Float32Array(STAR_COUNT * 3);
     const starColors = new Float32Array(STAR_COUNT * 3);
     const starRand = seededRand(8801);
     const tmpColor = new THREE.Color();
     for (let i = 0; i < STAR_COUNT; i++) {
-      // Distribute across a vast celestial sphere, denser slightly near galactic plane
       const u = starRand() * 2 - 1;
-      const biasedU = i < STAR_COUNT * 0.35 ? u * 0.28 : u;
+      const biasedU = i < STAR_COUNT * 0.42 ? u * 0.24 : u;
       const theta = starRand() * Math.PI * 2;
-      const r = 420 + starRand() * 380;
+      const r = 420 + starRand() * 440;
       const sinPhi = Math.sqrt(Math.max(0, 1 - biasedU * biasedU));
       starPositions[i * 3] = r * sinPhi * Math.cos(theta);
       starPositions[i * 3 + 1] = r * biasedU;
       starPositions[i * 3 + 2] = r * sinPhi * Math.sin(theta);
 
       const tintRoll = starRand();
-      if (tintRoll < 0.28) tmpColor.set('#BAE6FD');
-      else if (tintRoll < 0.48) tmpColor.set('#FEF3C7');
-      else tmpColor.set('#F8FAFC');
-      const brightness = 0.45 + starRand() * 0.55;
+      if (tintRoll < 0.28) tmpColor.set(palette.starSecondaryHex);
+      else if (tintRoll < 0.48) tmpColor.set(palette.starTertiaryHex);
+      else tmpColor.set(palette.starPrimaryHex);
+      const brightness = palette.isLight ? 0.70 + starRand() * 0.30 : 0.42 + starRand() * 0.58;
       starColors[i * 3] = tmpColor.r * brightness;
       starColors[i * 3 + 1] = tmpColor.g * brightness;
       starColors[i * 3 + 2] = tmpColor.b * brightness;
@@ -791,16 +1218,16 @@ export function SolarSystemIntroCanvas({
     const starGeo = track(new THREE.BufferGeometry());
     starGeo.setAttribute('position', new THREE.BufferAttribute(starPositions, 3));
     starGeo.setAttribute('color', new THREE.BufferAttribute(starColors, 3));
-    const starTex = track(createStarTexture());
+    const starTex = track(createStarTexture(palette.isLight));
     const starMat = track(
       new THREE.PointsMaterial({
-        size: 2.6,
+        size: palette.isLight ? 2.1 : 2.75,
         map: starTex,
         vertexColors: true,
         transparent: true,
-        opacity: 0.92,
+        opacity: palette.starOpacity,
         depthWrite: false,
-        blending: THREE.AdditiveBlending,
+        blending: palette.starUseAdditive ? THREE.AdditiveBlending : THREE.NormalBlending,
         sizeAttenuation: true,
       })
     );
@@ -808,14 +1235,17 @@ export function SolarSystemIntroCanvas({
     starPoints.frustumCulled = false;
     scene.add(starPoints);
 
-    // ---- 2. The Sun (Composite Group: animated plasma photosphere + inner/outer corona sprites) ----
+    // ---- 2. The Sun (Animated Granulated Photosphere + Corona + Rays + Anamorphic Flare) ----
     const sunGroup = new THREE.Group();
-    const sunGeo = track(new THREE.SphereGeometry(SUN_RADIUS, 40, 32));
+    const sunGeo = track(new THREE.SphereGeometry(SUN_RADIUS, 44, 34));
     const sunPlasmaMat = track(
       new THREE.ShaderMaterial({
         uniforms: {
           uTime: { value: 0 },
+          uOpacity: { value: 1 },
         },
+        transparent: true,
+        depthWrite: true,
         vertexShader: `
           varying vec3 vNormal;
           varying vec3 vPos;
@@ -830,6 +1260,7 @@ export function SolarSystemIntroCanvas({
         `,
         fragmentShader: `
           uniform float uTime;
+          uniform float uOpacity;
           varying vec3 vNormal;
           varying vec3 vPos;
           varying vec3 vViewPos;
@@ -854,18 +1285,25 @@ export function SolarSystemIntroCanvas({
           }
 
           void main() {
-            vec3 q = vPos * 4.5 + vec3(uTime * 0.18, -uTime * 0.12, uTime * 0.14);
-            float n = noise3(q) * 0.62 + noise3(q * 2.2 - uTime * 0.24) * 0.38;
+            vec3 q = vPos * 4.8 + vec3(uTime * 0.22, -uTime * 0.14, uTime * 0.16);
+            float n1 = noise3(q);
+            float n2 = noise3(q * 2.35 - vec3(uTime * 0.28, uTime * 0.18, -uTime * 0.12));
+            float n3 = noise3(q * 5.2 + vec3(-uTime * 0.2, uTime * 0.26, uTime * 0.15));
+            float n = n1 * 0.50 + n2 * 0.32 + n3 * 0.18;
+
             vec3 viewDir = normalize(-vViewPos);
             float ndotv = clamp(dot(normalize(vNormal), viewDir), 0.0, 1.0);
+            float rim = pow(1.0 - ndotv, 2.2);
 
-            vec3 coreWhite = vec3(1.0, 0.98, 0.86);
-            vec3 gold = vec3(1.0, 0.74, 0.24);
-            vec3 deepOrange = vec3(0.95, 0.36, 0.08);
+            vec3 coreWhite = vec3(1.0, 0.99, 0.89);
+            vec3 gold = vec3(1.0, 0.76, 0.24);
+            vec3 deepOrange = vec3(0.96, 0.34, 0.07);
+            vec3 chromoRim = vec3(1.0, 0.54, 0.12);
 
-            vec3 surface = mix(deepOrange, gold, smoothstep(0.22, 0.78, n));
-            surface = mix(surface, coreWhite, smoothstep(0.45, 0.98, ndotv * 0.85 + n * 0.28));
-            gl_FragColor = vec4(surface * 1.15, 1.0);
+            vec3 surface = mix(deepOrange, gold, smoothstep(0.20, 0.78, n));
+            surface = mix(surface, coreWhite, smoothstep(0.42, 0.96, ndotv * 0.84 + n * 0.30));
+            surface += chromoRim * rim * 0.65;
+            gl_FragColor = vec4(surface * 1.15, clamp(uOpacity, 0.0, 1.0));
           }
         `,
       })
@@ -873,54 +1311,139 @@ export function SolarSystemIntroCanvas({
     const sunMesh = new THREE.Mesh(sunGeo, sunPlasmaMat);
     sunGroup.add(sunMesh);
 
-    const sunInnerGlowTex = track(createSunGlowTexture(false));
+    const sunInnerGlowTex = track(createSunGlowTexture(false, palette.isLight));
     const sunInnerMat = track(
       new THREE.SpriteMaterial({
         map: sunInnerGlowTex,
         color: 0xffefc2,
         transparent: true,
-        opacity: 0.95,
+        opacity: palette.sunCoronaOpacity,
         depthWrite: false,
-        blending: THREE.AdditiveBlending,
+        blending: palette.sunUseAdditive ? THREE.AdditiveBlending : THREE.NormalBlending,
       })
     );
     const sunInnerSprite = new THREE.Sprite(sunInnerMat);
-    sunInnerSprite.scale.setScalar(SUN_RADIUS * 4.8);
+    sunInnerSprite.scale.setScalar(SUN_RADIUS * (palette.isLight ? 4.4 : 5.2));
     sunGroup.add(sunInnerSprite);
 
-    const sunRaysTex = track(createSunGlowTexture(true));
+    const sunRaysTex = track(createSunGlowTexture(true, palette.isLight));
     const sunRaysMat = track(
       new THREE.SpriteMaterial({
         map: sunRaysTex,
         color: 0xffd27a,
         transparent: true,
-        opacity: 0.72,
+        opacity: palette.sunRaysOpacity,
         depthWrite: false,
-        blending: THREE.AdditiveBlending,
+        blending: palette.sunUseAdditive ? THREE.AdditiveBlending : THREE.NormalBlending,
       })
     );
     const sunRaysSprite = new THREE.Sprite(sunRaysMat);
-    sunRaysSprite.scale.setScalar(SUN_RADIUS * 8.2);
+    sunRaysSprite.scale.setScalar(SUN_RADIUS * (palette.isLight ? 7.2 : 8.8));
     sunGroup.add(sunRaysSprite);
+
+    const sunFlareTex = track(createAnamorphicFlareTexture(palette.isLight));
+    const sunFlareMat = track(
+      new THREE.SpriteMaterial({
+        map: sunFlareTex,
+        color: 0xfff4d6,
+        transparent: true,
+        opacity: palette.sunFlareOpacity,
+        depthWrite: false,
+        blending: palette.sunUseAdditive ? THREE.AdditiveBlending : THREE.NormalBlending,
+      })
+    );
+    const sunFlareSprite = new THREE.Sprite(sunFlareMat);
+    sunFlareSprite.scale.set(SUN_RADIUS * 14.5, SUN_RADIUS * 1.55, 1);
+    sunGroup.add(sunFlareSprite);
     scene.add(sunGroup);
 
-    // ---- 3. All 9 Orbiting Planets & Orbital Rings ----
-    const sharedUnitSphere = track(new THREE.SphereGeometry(1, 28, 22));
-    const earthSphereGeo = track(new THREE.SphereGeometry(EARTH_PLANET_SPEC.radius, 48, 36));
-    const earthMistGeo = track(new THREE.SphereGeometry(EARTH_PLANET_SPEC.radius * 1.012, 40, 28));
-    const earthInnerRimGeo = track(new THREE.SphereGeometry(EARTH_PLANET_SPEC.radius * 1.005, 40, 28));
-    const earthOuterHaloGeo = track(new THREE.SphereGeometry(EARTH_PLANET_SPEC.radius * 1.18, 40, 28));
+    // ---- 3. Instanced Asteroid Belt between Mars & Jupiter (340 rocks in 1 draw call) ----
+    const asteroidGeo = track(new THREE.DodecahedronGeometry(1, 0));
+    const asteroidMat = track(
+      new THREE.MeshStandardMaterial({
+        color: 0xffffff,
+        roughness: 0.88,
+        metalness: 0.08,
+        transparent: true,
+        opacity: 1,
+        depthWrite: true,
+        envMapIntensity: palette.isLight ? 0.14 : 0.06,
+      })
+    );
+    const asteroidMesh = new THREE.InstancedMesh(asteroidGeo, asteroidMat, ASTEROID_COUNT);
+    asteroidMesh.frustumCulled = false;
+
+    const beltRand = seededRand(5150);
+    const beltGroup = new THREE.Group();
+    const _aDummy = new THREE.Object3D();
+    const _aColor = new THREE.Color();
+    const _aBase = new THREE.Color(palette.asteroidColorHex);
+    const _aAccent = new THREE.Color(palette.asteroidAccentHex);
+
+    for (let i = 0; i < ASTEROID_COUNT; i++) {
+      const angle = beltRand() * Math.PI * 2;
+      const radius = 36.8 + beltRand() * 5.0;
+      const y = (beltRand() - 0.5) * 2.1;
+      _aDummy.position.set(Math.cos(angle) * radius, y, Math.sin(angle) * radius);
+      _aDummy.rotation.set(beltRand() * Math.PI, beltRand() * Math.PI, beltRand() * Math.PI);
+      const s = 0.08 + Math.pow(beltRand(), 2.2) * 0.24;
+      _aDummy.scale.set(s * (0.7 + beltRand() * 0.7), s * (0.65 + beltRand() * 0.65), s * (0.7 + beltRand() * 0.7));
+      _aDummy.updateMatrix();
+      asteroidMesh.setMatrixAt(i, _aDummy.matrix);
+
+      _aColor.copy(_aBase).lerp(_aAccent, beltRand());
+      asteroidMesh.setColorAt(i, _aColor);
+    }
+    asteroidMesh.instanceMatrix.needsUpdate = true;
+    if (asteroidMesh.instanceColor) asteroidMesh.instanceColor.needsUpdate = true;
+    beltGroup.add(asteroidMesh);
+    scene.add(beltGroup);
+
+    // ---- 4. All 9 Orbiting Planets, Orbital Guides, Glowing Comet-Trails & Earth's Moon ----
+    const sharedUnitSphere = track(new THREE.SphereGeometry(1, 30, 24));
+    const earthSphereGeo = track(new THREE.SphereGeometry(EARTH_PLANET_SPEC.radius, 64, 48));
+    const earthMistGeo = track(new THREE.SphereGeometry(EARTH_PLANET_SPEC.radius * 1.014, 48, 36));
+    const earthInnerRimGeo = track(
+      new THREE.SphereGeometry(EARTH_PLANET_SPEC.radius * 1.006, 48, 36)
+    );
+    const earthOuterHaloGeo = track(
+      new THREE.SphereGeometry(EARTH_PLANET_SPEC.radius * 1.19, 48, 36)
+    );
+    const moonSphereGeo = track(new THREE.SphereGeometry(MOON_RADIUS, 28, 22));
 
     const saturnRingTex = track(createPlanetRingTexture(true));
     const uranusRingTex = track(createPlanetRingTexture(false));
-    const earthBeaconTex = track(createEarthBeaconTexture());
+    const earthBeaconTex = track(createEarthBeaconTexture(palette.isLight));
+    const oceanBumpTex = track(createOceanBumpTexture(maxAnisotropy));
+    const moonTex = track(createMoonTexture(maxAnisotropy));
+
+    const moonMat = track(
+      new THREE.MeshStandardMaterial({
+        map: moonTex,
+        bumpMap: moonTex,
+        bumpScale: 0.02,
+        roughness: 0.92,
+        metalness: 0.0,
+        transparent: true,
+        opacity: 1,
+        depthWrite: true,
+        envMapIntensity: palette.isLight ? 0.10 : 0.04,
+      })
+    );
+    const moonMesh = new THREE.Mesh(moonSphereGeo, moonMat);
+    scene.add(moonMesh);
 
     interface PlanetRig {
       spec: SolarPlanetSpec;
       group: THREE.Group;
       spinMesh: THREE.Mesh;
+      planetMat?: THREE.MeshStandardMaterial;
+      ringMat?: THREE.MeshStandardMaterial;
+      baseRingOpacity?: number;
       orbitLineMat: THREE.LineBasicMaterial;
       baseOrbitOpacity: number;
+      trail: ReturnType<typeof createOrbitalCometTrail>;
+      baseTrailOpacity: number;
     }
 
     const planetRigs: PlanetRig[] = [];
@@ -930,15 +1453,14 @@ export function SolarSystemIntroCanvas({
     let earthHaloMat: THREE.ShaderMaterial | null = null;
     let earthBeaconMat: THREE.SpriteMaterial | null = null;
     let earthBeaconSprite: THREE.Sprite | null = null;
-    let earthOceanMat: THREE.MeshStandardMaterial | null = null;
+    let earthOceanMat: THREE.MeshPhysicalMaterial | null = null;
 
     for (const spec of SOLAR_SYSTEM_PLANETS) {
-      // Orbit loop ring around Sun
-      const orbitGeo = track(createOrbitLoopGeometry(spec, 144));
-      const baseOrbitOpacity = spec.isEarth ? 0.36 : 0.14;
+      const orbitGeo = track(createOrbitLoopGeometry(spec, 160));
+      const baseOrbitOpacity = spec.isEarth ? palette.earthOrbitOpacity : palette.orbitOpacity;
       const orbitLineMat = track(
         new THREE.LineBasicMaterial({
-          color: spec.isEarth ? 0x38bdf8 : 0x94a3b8,
+          color: new THREE.Color(spec.isEarth ? palette.earthOrbitColorHex : palette.orbitColorHex),
           transparent: true,
           opacity: baseOrbitOpacity,
           depthWrite: false,
@@ -947,22 +1469,33 @@ export function SolarSystemIntroCanvas({
       const orbitLoop = new THREE.LineLoop(orbitGeo, orbitLineMat);
       scene.add(orbitLoop);
 
-      // Planet group
+      const trail = createOrbitalCometTrail(spec, palette);
+      track(trail.geo);
+      track(trail.mat);
+      scene.add(trail.line);
+
       const group = new THREE.Group();
-      const tex = track(createPlanetTexture(spec, maxAnisotropy));
+      const tex = track(createPlanetTexture(spec, maxAnisotropy, palette));
 
       let spinMesh: THREE.Mesh;
+      let nonEarthMat: THREE.MeshStandardMaterial | undefined;
+      let nonEarthRingMat: THREE.MeshStandardMaterial | undefined;
+      let baseRingOpacity: number | undefined;
+
       if (spec.isEarth) {
-        // Hero Earth: pure primordial blue ocean ball — matte-satin ocean (zero studio softbox glare!)
         const oceanMat = track(
-          new THREE.MeshStandardMaterial({
+          new THREE.MeshPhysicalMaterial({
             map: tex,
-            color: 0xffffff,
-            roughness: 0.62,
-            metalness: 0.02,
-            envMapIntensity: 0.04,
-            emissive: new THREE.Color('#06152B'),
-            emissiveIntensity: 0.42,
+            bumpMap: oceanBumpTex,
+            bumpScale: 0.018,
+            color: new THREE.Color(palette.earthTintStartHex),
+            roughness: palette.isLight ? 0.46 : 0.50,
+            metalness: 0.04,
+            clearcoat: 0.44,
+            clearcoatRoughness: 0.34,
+            envMapIntensity: palette.isLight ? 0.16 : 0.08,
+            emissive: new THREE.Color(palette.earthEmissiveStartHex),
+            emissiveIntensity: palette.isLight ? 0.32 : 0.40,
           })
         );
         earthOceanMat = oceanMat;
@@ -970,16 +1503,15 @@ export function SolarSystemIntroCanvas({
         spinMesh.rotation.z = spec.axialTiltRad;
         group.add(spinMesh);
 
-        // Subtle wispy translucent ocean mist rotating slightly faster for unmistakable 3D spin
-        const mistTex = track(createPrimordialMistTexture());
+        const mistTex = track(createPrimordialMistTexture(palette.isLight, maxAnisotropy));
         const mistMat = track(
           new THREE.MeshStandardMaterial({
             map: mistTex,
             transparent: true,
-            opacity: 0.44,
-            roughness: 0.92,
+            opacity: palette.isLight ? 0.54 : 0.50,
+            roughness: 0.9,
             metalness: 0.0,
-            envMapIntensity: 0.02,
+            envMapIntensity: 0.03,
             depthWrite: false,
           })
         );
@@ -988,17 +1520,21 @@ export function SolarSystemIntroCanvas({
         earthMistMesh.rotation.z = spec.axialTiltRad;
         group.add(earthMistMesh);
 
-        // 1. Delicate surface-hugging Fresnel atmospheric limb sheen (FrontSide on R*1.005 — zero outer bubble!)
+        // Sun-direction-aware Rayleigh Fresnel Atmosphere with twilight terminator sheen
         earthAtmoMat = track(
           new THREE.ShaderMaterial({
             uniforms: {
-              uColor: { value: new THREE.Color('#38BDF8') },
-              uIntensity: { value: 0.44 },
+              uDayColor: { value: new THREE.Color(palette.earthAtmoHex) },
+              uTwilightColor: { value: new THREE.Color(palette.earthTwilightHex) },
+              uSunDir: { value: new THREE.Vector3(-0.7, 0.3, 0.6).normalize() },
+              uIntensity: { value: palette.earthAtmoIntensity },
             },
             vertexShader: `
+              varying vec3 vWorldNormal;
               varying vec3 vNormal;
               varying vec3 vViewPos;
               void main() {
+                vWorldNormal = normalize(mat3(modelMatrix) * normal);
                 vNormal = normalize(normalMatrix * normal);
                 vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
                 vViewPos = mvPos.xyz;
@@ -1006,32 +1542,39 @@ export function SolarSystemIntroCanvas({
               }
             `,
             fragmentShader: `
-              uniform vec3 uColor;
+              uniform vec3 uDayColor;
+              uniform vec3 uTwilightColor;
+              uniform vec3 uSunDir;
               uniform float uIntensity;
+              varying vec3 vWorldNormal;
               varying vec3 vNormal;
               varying vec3 vViewPos;
               void main() {
                 vec3 viewDir = normalize(-vViewPos);
                 float rim = 1.0 - max(0.0, dot(viewDir, normalize(vNormal)));
-                float glow = pow(rim, 3.4) * uIntensity;
-                gl_FragColor = vec4(uColor, clamp(glow, 0.0, 0.72));
+                float sunDot = dot(normalize(vWorldNormal), normalize(uSunDir));
+                float dayMask = smoothstep(-0.28, 0.55, sunDot);
+                float twilightBand = exp(-pow((sunDot + 0.04) * 3.4, 2.0));
+                vec3 scatterCol = mix(uDayColor, uTwilightColor, twilightBand * 0.38);
+                float glow = pow(rim, 2.9) * uIntensity * (0.36 + 0.64 * dayMask);
+                gl_FragColor = vec4(scatterCol, clamp(glow, 0.0, 0.78));
               }
             `,
             transparent: true,
             depthWrite: false,
-            blending: THREE.AdditiveBlending,
+            blending: palette.isLight ? THREE.NormalBlending : THREE.AdditiveBlending,
             side: THREE.FrontSide,
           })
         );
         const innerRimMesh = new THREE.Mesh(earthInnerRimGeo, earthAtmoMat);
         group.add(innerRimMesh);
 
-        // 2. Soft outer Rayleigh atmospheric scatter halo (BackSide fades smoothly to 0 at outer edge!)
+        // Soft outer Rayleigh atmospheric scatter halo
         earthHaloMat = track(
           new THREE.ShaderMaterial({
             uniforms: {
-              uColor: { value: new THREE.Color('#38BDF8') },
-              uIntensity: { value: 0.42 },
+              uColor: { value: new THREE.Color(palette.earthAtmoHex) },
+              uIntensity: { value: palette.earthHaloIntensity },
             },
             vertexShader: `
               varying vec3 vNormal;
@@ -1050,58 +1593,59 @@ export function SolarSystemIntroCanvas({
               varying vec3 vViewPos;
               void main() {
                 vec3 viewDir = normalize(-vViewPos);
-                // On BackSide, -vNormal faces viewer at center & goes to 0 smoothly at the outer silhouette
                 float radial = max(0.0, dot(viewDir, -normalize(vNormal)));
-                float glow = pow(radial, 3.8) * uIntensity;
-                gl_FragColor = vec4(uColor, clamp(glow, 0.0, 0.55));
+                float glow = pow(radial, 3.6) * uIntensity;
+                gl_FragColor = vec4(uColor, clamp(glow, 0.0, 0.58));
               }
             `,
             transparent: true,
             depthWrite: false,
-            blending: THREE.AdditiveBlending,
+            blending: palette.isLight ? THREE.NormalBlending : THREE.AdditiveBlending,
             side: THREE.BackSide,
           })
         );
         const outerHaloMesh = new THREE.Mesh(earthOuterHaloGeo, earthHaloMat);
         group.add(outerHaloMesh);
 
-        // Soft glowing sapphire locator halo around Earth during the distant solar system establishing view
+        // Glowing cerulean locator halo around distant tiny Earth so viewer tracks destination immediately
         earthBeaconMat = track(
           new THREE.SpriteMaterial({
             map: earthBeaconTex,
-            color: 0x7dd3fc,
+            color: new THREE.Color(palette.earthBeaconHex),
             transparent: true,
             opacity: 0.0,
             depthWrite: false,
-            blending: THREE.AdditiveBlending,
+            blending: palette.isLight ? THREE.NormalBlending : THREE.AdditiveBlending,
           })
         );
         earthBeaconSprite = new THREE.Sprite(earthBeaconMat);
-        earthBeaconSprite.scale.setScalar(spec.radius * 4.4);
+        earthBeaconSprite.scale.setScalar(spec.radius * 5.6);
         group.add(earthBeaconSprite);
       } else {
         const mat = track(
           new THREE.MeshStandardMaterial({
             map: tex,
             color: 0xffffff,
-            roughness: 0.78,
+            roughness: 0.76,
             metalness: 0.02,
-            envMapIntensity: 0.04,
+            transparent: true,
+            opacity: 1,
+            depthWrite: true,
+            envMapIntensity: palette.isLight ? 0.10 : 0.05,
             emissive: new THREE.Color(spec.secondaryColor),
-            emissiveIntensity: 0.18,
+            emissiveIntensity: palette.isLight ? 0.28 : 0.18,
           })
         );
+        nonEarthMat = mat;
         spinMesh = new THREE.Mesh(sharedUnitSphere, mat);
         spinMesh.scale.setScalar(spec.radius);
         spinMesh.rotation.z = spec.axialTiltRad;
         group.add(spinMesh);
 
-        // Iconic Saturn & Uranus ring systems
         if (spec.hasRings && spec.ringInnerFactor && spec.ringOuterFactor) {
           const innerR = spec.radius * spec.ringInnerFactor;
           const outerR = spec.radius * spec.ringOuterFactor;
-          const ringGeo = track(new THREE.RingGeometry(innerR, outerR, 64));
-          // Remap ring UVs radially from 0 (inner) -> 1 (outer) so radial band texture wraps cleanly
+          const ringGeo = track(new THREE.RingGeometry(innerR, outerR, 72));
           const posAttr = ringGeo.attributes.position;
           const uvAttr = ringGeo.attributes.uv;
           for (let i = 0; i < posAttr.count; i++) {
@@ -1113,19 +1657,22 @@ export function SolarSystemIntroCanvas({
           }
           uvAttr.needsUpdate = true;
 
+          const ringBaseOp = spec.id === 'saturn' ? 0.94 : 0.48;
           const ringMat = track(
             new THREE.MeshStandardMaterial({
               map: spec.id === 'saturn' ? saturnRingTex : uranusRingTex,
               color: 0xffffff,
               transparent: true,
-              opacity: spec.id === 'saturn' ? 0.92 : 0.45,
-              roughness: 0.8,
+              opacity: ringBaseOp,
+              roughness: 0.78,
               metalness: 0.02,
-              envMapIntensity: 0.04,
+              envMapIntensity: 0.05,
               side: THREE.DoubleSide,
               depthWrite: false,
             })
           );
+          nonEarthRingMat = ringMat;
+          baseRingOpacity = ringBaseOp;
           const ringMesh = new THREE.Mesh(ringGeo, ringMat);
           ringMesh.rotation.x = Math.PI * 0.5;
           ringMesh.rotation.y = spec.axialTiltRad;
@@ -1138,12 +1685,17 @@ export function SolarSystemIntroCanvas({
         spec,
         group,
         spinMesh,
+        planetMat: nonEarthMat,
+        ringMat: nonEarthRingMat,
+        baseRingOpacity,
         orbitLineMat,
         baseOrbitOpacity,
+        trail,
+        baseTrailOpacity: spec.isEarth ? 0.92 : 0.62,
       });
     }
 
-    // ---- 4. Camera-Space 3D Warp-Speed Hyperdrive Streak Ribbons (InstancedMesh) ----
+    // ---- 5. Camera-Space 3D Flight-Stream Ribbons (InstancedMesh) ----
     interface WarpStreakSeed {
       angle: number;
       radial: number;
@@ -1153,10 +1705,8 @@ export function SolarSystemIntroCanvas({
     }
     const warpRand = seededRand(9907);
     const warpSeeds: WarpStreakSeed[] = [];
-    const warpStreakTex = track(createWarpStreakTexture());
-    // Plane lies in YZ-like ribbon aligned along Z, rotated radially around camera forward axis (-Z)
+    const warpStreakTex = track(createWarpStreakTexture(palette.isLight));
     const warpQuadGeo = track(new THREE.PlaneGeometry(1, 1));
-    // Orient plane so local +Y maps along +Z (travel axis) and width faces radially inward toward camera center
     warpQuadGeo.rotateX(Math.PI * 0.5);
 
     const warpMat = track(
@@ -1167,7 +1717,7 @@ export function SolarSystemIntroCanvas({
         opacity: 0,
         depthWrite: false,
         side: THREE.DoubleSide,
-        blending: THREE.AdditiveBlending,
+        blending: palette.warpUseAdditive ? THREE.AdditiveBlending : THREE.NormalBlending,
       })
     );
     const warpInstanced = new THREE.InstancedMesh(warpQuadGeo, warpMat, WARP_STREAK_COUNT);
@@ -1177,36 +1727,33 @@ export function SolarSystemIntroCanvas({
     const _streakColor = new THREE.Color();
     for (let i = 0; i < WARP_STREAK_COUNT; i++) {
       const angle = warpRand() * Math.PI * 2;
-      // Ring tunnel around center so Earth stays unobstructed dead-center while hyperdrive streaks rocket past!
-      const radial = 3.8 + Math.pow(warpRand(), 0.75) * 24.0;
-      const z = -4.0 - warpRand() * 84.0;
-      const speed = 0.78 + warpRand() * 0.85;
-      const thickness = 0.14 + warpRand() * 0.22;
+      const radial = 4.2 + Math.pow(warpRand(), 0.76) * 25.0;
+      const z = -4.0 - warpRand() * 88.0;
+      const speed = 0.70 + warpRand() * 0.85;
+      const thickness = 0.11 + warpRand() * 0.19;
       warpSeeds.push({ angle, radial, z, speed, thickness });
 
       const roll = warpRand();
-      if (roll < 0.52) _streakColor.set('#BAE6FD');
-      else if (roll < 0.82) _streakColor.set('#FFFFFF');
-      else _streakColor.set('#38BDF8');
+      if (roll < 0.5) _streakColor.set(palette.warpStreakColors[0]);
+      else if (roll < 0.8) _streakColor.set(palette.warpStreakColors[1]);
+      else _streakColor.set(palette.warpStreakColors[2]);
       warpInstanced.setColorAt(i, _streakColor);
     }
     if (warpInstanced.instanceColor) warpInstanced.instanceColor.needsUpdate = true;
     camera.add(warpInstanced);
 
-    // Pre-allocated scratch helpers (zero GC inside animation loop)
     const _lookTarget = new THREE.Vector3();
     const _dummyPos = new THREE.Vector3();
     const _dummyScale = new THREE.Vector3();
     const _dummyQuat = new THREE.Quaternion();
     const _dummyMat = new THREE.Matrix4();
     const _zAxis = new THREE.Vector3(0, 0, 1);
+    const _sunDirFromEarth = new THREE.Vector3();
 
-    const _lightEarthTint = new THREE.Color('#CBE1F6');
-    const _darkEarthBaseTint = new THREE.Color('#FFFFFF');
-    const _darkAtlasHandoffTint = new THREE.Color('#7FA0C6');
-    const _lightEmissive = new THREE.Color('#5A92C6');
-    const _darkEmissive = new THREE.Color('#06152B');
-    const _darkHandoffEmissive = new THREE.Color('#081326');
+    const _earthTintStart = new THREE.Color(palette.earthTintStartHex);
+    const _earthTintEnd = new THREE.Color(palette.earthTintEndHex);
+    const _earthEmissiveStart = new THREE.Color(palette.earthEmissiveStartHex);
+    const _earthEmissiveEnd = new THREE.Color(palette.earthEmissiveEndHex);
 
     let lastW = initW;
     let lastH = initH;
@@ -1262,43 +1809,94 @@ export function SolarSystemIntroCanvas({
 
       const elapsedSec = (progress * SOLAR_INTRO_DURATION_MS) / 1000 + extraSec;
 
-      // Animate Sun plasma & gentle corona spin
+      // Animate Sun photosphere, corona, rays, and lens flare — dissolving smoothly as gaze locks onto Earth
+      const sunFade = state.sunOpacity;
+      sunGroup.visible = sunFade > 0.004;
       sunPlasmaMat.uniforms.uTime.value = elapsedSec;
-      sunRaysMat.rotation = elapsedSec * 0.08;
+      sunPlasmaMat.uniforms.uOpacity.value = sunFade;
+      sunPlasmaMat.depthWrite = sunFade > 0.92;
+      sunInnerMat.opacity = palette.sunCoronaOpacity * sunFade;
+      sunRaysMat.rotation = elapsedSec * 0.085;
+      sunRaysMat.opacity = palette.sunRaysOpacity * sunFade;
+      sunFlareMat.opacity =
+        palette.sunFlareOpacity *
+        (0.86 + 0.14 * Math.sin(elapsedSec * 2.1)) *
+        sunFade;
 
-      // Update all 9 orbiting planets
+      // Slowly revolve Asteroid Belt and melt it smoothly away as we sweep past Mars toward Earth
+      beltGroup.rotation.y = elapsedSec * 0.045;
+      const beltFade = state.asteroidBeltOpacity;
+      beltGroup.visible = beltFade > 0.004;
+      asteroidMat.opacity = beltFade;
+      asteroidMat.depthWrite = beltFade > 0.92;
+
+      // Update all 9 planets, rings & luminous trailing comet-arcs with smooth C² depth dissolve
+      const planetsFade = state.distantPlanetsOpacity;
       for (let i = 0; i < planetRigs.length; i++) {
         const rig = planetRigs[i];
         const pos = computePlanetPosition(rig.spec, progress, extraSec);
         rig.group.position.set(pos.x, pos.y, pos.z);
         rig.orbitLineMat.opacity = rig.baseOrbitOpacity * state.orbitLinesOpacity;
+        rig.trail.mat.opacity = rig.baseTrailOpacity * state.orbitLinesOpacity;
+
+        if (state.orbitLinesOpacity > 0.006) {
+          rig.trail.line.visible = true;
+          updateOrbitalCometTrail(rig.trail.positions, rig.trail.geo, rig.spec, progress, extraSec);
+        } else {
+          rig.trail.line.visible = false;
+        }
 
         if (rig.spec.isEarth) {
-          // Earth visibly spins on its axis when we arrive!
           rig.spinMesh.rotation.y = state.earthSpinRad;
           if (earthMistMesh) {
-            earthMistMesh.rotation.y = state.earthSpinRad * 1.18 + 0.4;
+            earthMistMesh.rotation.y = state.earthSpinRad * 1.15 + 0.35;
+          }
+          if (earthAtmoMat) {
+            _sunDirFromEarth.set(-pos.x, -pos.y, -pos.z).normalize();
+            earthAtmoMat.uniforms.uSunDir.value.copy(_sunDirFromEarth);
           }
         } else {
+          rig.group.visible = planetsFade > 0.004;
           rig.spinMesh.rotation.y = elapsedSec * rig.spec.spinSpeed;
+          if (rig.planetMat) {
+            rig.planetMat.opacity = planetsFade;
+            rig.planetMat.depthWrite = planetsFade > 0.92;
+          }
+          if (rig.ringMat && rig.baseRingOpacity !== undefined) {
+            rig.ringMat.opacity = rig.baseRingOpacity * planetsFade;
+          }
         }
       }
 
-      // Subtle glowing locator halo around Earth during the distant solar system establishing view
+      // Position & gently spin Earth's orbiting Moon with velvet C² fade & subtle orbital drift away from focus
+      const moonFade = state.moonOpacity;
+      const moonRecede = 1 + (1 - moonFade) * 0.28;
+      moonMesh.position.set(
+        state.earthPos.x + (state.moonPos.x - state.earthPos.x) * moonRecede,
+        state.earthPos.y + (state.moonPos.y - state.earthPos.y) * moonRecede,
+        state.earthPos.z + (state.moonPos.z - state.earthPos.z) * moonRecede
+      );
+      moonMesh.rotation.y = elapsedSec * 0.25;
+      moonMesh.visible = moonFade > 0.004;
+      moonMat.opacity = moonFade;
+      moonMat.depthWrite = moonFade > 0.92;
+
       if (earthBeaconSprite && earthBeaconMat) {
-        earthBeaconMat.opacity = state.earthBeaconOpacity * 0.62;
-        const pulseScale = EARTH_PLANET_SPEC.radius * (4.1 + Math.sin(elapsedSec * 3.8) * 0.25);
+        earthBeaconMat.opacity = state.earthBeaconOpacity * (palette.isLight ? 0.62 : 0.74);
+        const pulseScale = EARTH_PLANET_SPEC.radius * (4.8 + Math.sin(elapsedSec * 3.8) * 0.42);
         earthBeaconSprite.scale.setScalar(pulseScale);
       }
 
-      // Update camera position, target, warp FOV stretch, and exact pixel-center view offset for handoff
+      // Smooth banked camera flight position, gaze target, roll lean, FOV breath, and sub-pixel handoff offset
       camera.position.set(state.cameraPos.x, state.cameraPos.y, state.cameraPos.z);
       _lookTarget.set(state.cameraTarget.x, state.cameraTarget.y, state.cameraTarget.z);
       camera.lookAt(_lookTarget);
+      if (Math.abs(state.cameraRollRad) > 1e-4) {
+        camera.rotateZ(state.cameraRollRad);
+      }
       camera.fov = state.fovDeg;
 
-      // Blend exact viewport pixel center offset during earth-spin so handoff to GlobeAssemblyCanvas is sub-pixel exact
-      const offsetBlend = smootherStep(Math.max(0, Math.min(1, (progress - 0.70) / 0.16)));
+      const offsetBlend = smootherStep(Math.max(0, Math.min(1, (progress - 0.66) / 0.22)));
       const dxPx = (p.globeCenterOffset?.x ?? 0) * offsetBlend;
       const dyPx = (h * 0.005 + (p.globeCenterOffset?.y ?? 0)) * offsetBlend;
       if (Math.abs(dxPx) > 0.05 || Math.abs(dyPx) > 0.05) {
@@ -1308,26 +1906,28 @@ export function SolarSystemIntroCanvas({
       }
       camera.updateProjectionMatrix();
 
-      // Update camera-space 3D hyperdrive warp streak ribbons
-      if (state.warpIntensity > 0.005) {
+      // Update camera-space 3D flight-stream ribbons
+      if (state.warpIntensity > 0.006) {
         warpInstanced.visible = true;
-        warpMat.opacity = Math.min(0.95, Math.pow(state.warpIntensity, 0.7) * 0.96);
-        const travelSpeed = (58 + state.warpIntensity * 290) * Math.max(0.004, dtSec);
-        const streakLen = 3.5 + state.warpIntensity * 26.0;
+        warpMat.opacity = Math.min(
+          palette.warpOpacityMax,
+          Math.pow(state.warpIntensity, 0.78) * palette.warpOpacityMax
+        );
+        const travelSpeed = (48 + state.warpIntensity * 225) * Math.max(0.004, dtSec);
+        const streakLen = 2.8 + state.warpIntensity * 19.5;
 
         for (let i = 0; i < WARP_STREAK_COUNT; i++) {
           const seed = warpSeeds[i];
           seed.z += travelSpeed * seed.speed;
           if (seed.z > -0.8) {
-            seed.z = -84.0 - (seed.z % 14.0);
+            seed.z = -88.0 - (seed.z % 14.0);
           }
           const x = Math.cos(seed.angle) * seed.radial;
           const y = Math.sin(seed.angle) * seed.radial;
           const len = streakLen * seed.speed;
           _dummyPos.set(x, y, seed.z - len * 0.5);
-          // Rotate each ribbon around camera Z-axis so its broad face points tangentially toward viewer
           _dummyQuat.setFromAxisAngle(_zAxis, seed.angle + Math.PI * 0.5);
-          _dummyScale.set(seed.thickness * (0.7 + state.warpIntensity * 0.65), 1, len);
+          _dummyScale.set(seed.thickness * (0.65 + state.warpIntensity * 0.52), 1, len);
           _dummyMat.compose(_dummyPos, _dummyQuat, _dummyScale);
           warpInstanced.setMatrixAt(i, _dummyMat);
         }
@@ -1337,40 +1937,43 @@ export function SolarSystemIntroCanvas({
         warpMat.opacity = 0;
       }
 
-      // Smoothly match ocean luminance & backdrop near handoff so GlobeAssemblyCanvas crossfade is invisible
-      if (p.visualTheme === 'light') {
-        scratchBgColor.copy(spaceColor).lerp(lightAtlasBg, state.themeBackdropBlend);
-        scene.background = scratchBgColor;
-        starMat.opacity = 0.92 * (1 - state.themeBackdropBlend);
+      // Smoothly harmonize sky dome, backdrop & blue ocean luminance with GlobeAssemblyCanvas for invisible handoff
+      scratchBgColor.copy(bgStartColor).lerp(bgEndColor, state.themeBackdropBlend);
+      scene.background = scratchBgColor;
+      skyDomeMat.uniforms.uBlendToBg.value = state.themeBackdropBlend;
+
+      if (palette.isLight) {
+        starMat.opacity = palette.starOpacity * (1 - state.themeBackdropBlend * 0.85);
         if (earthOceanMat) {
-          earthOceanMat.color.copy(_darkEarthBaseTint).lerp(_lightEarthTint, state.themeBackdropBlend);
-          earthOceanMat.emissive.copy(_darkEmissive).lerp(_lightEmissive, state.themeBackdropBlend);
-          earthOceanMat.emissiveIntensity = 0.42 + state.themeBackdropBlend * 0.45;
+          earthOceanMat.color.copy(_earthTintStart).lerp(_earthTintEnd, state.themeBackdropBlend);
+          earthOceanMat.emissive
+            .copy(_earthEmissiveStart)
+            .lerp(_earthEmissiveEnd, state.themeBackdropBlend);
+          earthOceanMat.emissiveIntensity = 0.32 + state.themeBackdropBlend * 0.36;
         }
         if (earthMistMat) {
-          earthMistMat.opacity = 0.44 * (1 - state.themeBackdropBlend * 0.8);
+          earthMistMat.opacity = 0.54 * (1 - state.themeBackdropBlend * 0.82);
         }
         if (earthAtmoMat) {
-          earthAtmoMat.uniforms.uIntensity.value = 0.44 * (1 - state.themeBackdropBlend * 0.55);
+          earthAtmoMat.uniforms.uIntensity.value =
+            palette.earthAtmoIntensity * (1 - state.themeBackdropBlend * 0.42);
         }
         if (earthHaloMat) {
-          earthHaloMat.uniforms.uIntensity.value = 0.42 * (1 - state.themeBackdropBlend * 0.45);
+          earthHaloMat.uniforms.uIntensity.value =
+            palette.earthHaloIntensity * (1 - state.themeBackdropBlend * 0.35);
         }
       } else {
-        scratchBgColor.copy(spaceColor).lerp(darkAtlasBg, state.themeBackdropBlend * 0.9);
-        scene.background = scratchBgColor;
-        starMat.opacity = 0.92;
-        // Gently deepen ocean tone into GlobeAssemblyCanvas's dark nocturnal sapphire ocean (#132744 -> #0A162B)
+        starMat.opacity = palette.starOpacity;
         if (earthOceanMat) {
           earthOceanMat.color
-            .copy(_darkEarthBaseTint)
-            .lerp(_darkAtlasHandoffTint, state.themeBackdropBlend * 0.65);
+            .copy(_earthTintStart)
+            .lerp(_earthTintEnd, state.themeBackdropBlend * 0.62);
           earthOceanMat.emissive
-            .copy(_darkEmissive)
-            .lerp(_darkHandoffEmissive, state.themeBackdropBlend);
+            .copy(_earthEmissiveStart)
+            .lerp(_earthEmissiveEnd, state.themeBackdropBlend);
         }
         if (earthMistMat) {
-          earthMistMat.opacity = 0.44 * (1 - state.themeBackdropBlend * 0.72);
+          earthMistMat.opacity = 0.50 * (1 - state.themeBackdropBlend * 0.74);
         }
       }
 
@@ -1380,15 +1983,12 @@ export function SolarSystemIntroCanvas({
     function tick() {
       if (disposed) return;
       const now = performance.now();
-      // Clamp dt generously for software WebGL so animation progresses reliably without huge leaps
       const maxDtMs = isSoftwareGl ? 220 : 80;
       const dtMs = Math.min(maxDtMs, Math.max(8, now - lastNow));
       lastNow = now;
 
       const candidateProgress = Math.min(1, (elapsedMs + dtMs) / SOLAR_INTRO_DURATION_MS);
 
-      // If we reached handoff point while world GeoJSON is still downloading,
-      // keep Earth peacefully spinning as a bare blue ball until features arrive!
       if (candidateProgress >= HANDOFF_START_T && !propsRef.current.featuresReady) {
         extraSpinSec += dtMs / 1000;
         renderFrame(HANDOFF_START_T - 0.005, dtMs / 1000, extraSpinSec);
@@ -1415,7 +2015,6 @@ export function SolarSystemIntroCanvas({
       }
     }
 
-    // Draw initial establishing solar system vista immediately on mount
     renderFrame(0, 0.016, 0);
     if (isSoftwareGl) afterDraw(tick);
     else frameId = window.requestAnimationFrame(tick);
@@ -1435,17 +2034,22 @@ export function SolarSystemIntroCanvas({
         // Ignore context loss errors on cleanup
       }
     };
-  }, []);
+  }, [visualTheme]);
 
   return (
     <div
       ref={containerRef}
       data-testid="solar-system-intro"
+      data-solar-theme={visualTheme}
       data-solar-phase="orbiting"
       data-solar-progress="0.000"
       data-planet-count={String(SOLAR_SYSTEM_PLANETS.length)}
-      className="absolute inset-0 z-[28] overflow-hidden bg-[#03060E] will-change-[opacity]"
-      style={{ width: `${width}px`, height: `${height}px` }}
+      className="absolute inset-0 z-[28] overflow-hidden will-change-[opacity]"
+      style={{
+        width: `${width}px`,
+        height: `${height}px`,
+        backgroundColor: initialPalette.containerBg,
+      }}
     >
       <div ref={mountRef} aria-hidden="true" className="h-full w-full" />
 
@@ -1455,7 +2059,11 @@ export function SolarSystemIntroCanvas({
         onClick={onSkip}
         aria-label="Skip solar system intro"
         data-testid="skip-solar-intro"
-        className="fixed bottom-5 right-5 z-[32] flex items-center gap-1.5 rounded-full border border-white/15 bg-[#070B14]/80 px-3.5 py-1.5 text-xs font-medium tracking-wide text-slate-200 transition-colors hover:border-sky-400/50 hover:bg-[#0D1628]/90 hover:text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-400"
+        className={`fixed bottom-5 right-5 z-[32] flex items-center gap-1.5 rounded-full border px-3.5 py-1.5 text-xs font-medium tracking-wide transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 ${
+          initialPalette.isLight
+            ? 'border-slate-900/15 bg-white/88 text-slate-800 hover:border-sky-600/50 hover:bg-white hover:text-slate-950'
+            : 'border-white/15 bg-[#070B14]/82 text-slate-200 hover:border-sky-400/50 hover:bg-[#0D1628]/92 hover:text-white'
+        }`}
       >
         <span>Skip Intro</span>
       </button>

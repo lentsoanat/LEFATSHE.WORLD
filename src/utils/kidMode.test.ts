@@ -2,7 +2,13 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import type { CountryMetadata } from '../types/atlas';
 import {
+  buildKidCountryMiniQuiz,
   buildKidCountryProfile,
+  buildKidPackingItems,
+  computeKidContinentProgress,
+  computeKidPopulationScalePercent,
+  computeKidSizeScalePercent,
+  evaluateKidExplorerMissions,
   formatKidPopulationAnalogy,
   formatKidSizeAnalogy,
   formatKidWeatherTip,
@@ -59,13 +65,53 @@ const ICELAND: CountryMetadata = {
   demonym: 'Icelander',
 };
 
-describe('Kid Mode profile & rank helpers', () => {
-  it('returns curated greeting, fun fact, and kid-safe links for featured nations', () => {
+const KENYA: CountryMetadata = {
+  ...BOTSWANA,
+  cca3: 'KEN',
+  cca2: 'KE',
+  ccn3: '404',
+  name: 'Kenya',
+  officialName: 'Republic of Kenya',
+  capital: 'Nairobi',
+  region: 'Africa',
+  subregion: 'Eastern Africa',
+  africaSubregion: 'East Africa',
+  landlocked: false,
+  borders: ['ETH', 'SOM', 'SSD', 'TZA', 'UGA'],
+};
+
+const JAPAN: CountryMetadata = {
+  ...ICELAND,
+  cca3: 'JPN',
+  cca2: 'JP',
+  ccn3: '392',
+  name: 'Japan',
+  officialName: 'Japan',
+  capital: 'Tokyo',
+  region: 'Asia',
+  subregion: 'Eastern Asia',
+  borders: [],
+  latlng: [36, 138],
+};
+
+const WORLD_MAP: Record<string, CountryMetadata> = {
+  BWA: BOTSWANA,
+  ISL: ICELAND,
+  KEN: KENYA,
+  JPN: JAPAN,
+};
+
+describe('Kid Mode profile, quiz, missions & rank helpers', () => {
+  it('returns curated greeting, fun fact, wildlife, culture, packing gear, and kid-safe links for featured nations', () => {
     const profile = buildKidCountryProfile(BOTSWANA, undefined, 31, 0);
     assert.equal(profile.greeting, 'Dumela!');
     assert.ok(profile.funFact.includes('Okavango') || profile.funFact.includes('elephants'));
+    assert.ok(profile.wildlifeOrNature.length > 10);
+    assert.ok(profile.cultureNote.length > 10);
     assert.ok(profile.weatherTip.includes('sunglasses'));
+    assert.ok(profile.packingItems.length >= 2);
     assert.ok(profile.sizeAnalogy.includes('soccer fields'));
+    assert.ok(profile.sizeScalePercent >= 12 && profile.sizeScalePercent <= 100);
     assert.ok(profile.kidSafeLinks.length > 0);
     assert.ok(
       profile.kidSafeLinks.every((l) =>
@@ -78,17 +124,57 @@ describe('Kid Mode profile & rank helpers', () => {
     const profile = buildKidCountryProfile(ICELAND, undefined, 2, 73);
     assert.ok(profile.greeting.length > 0);
     assert.ok(profile.funFact.includes('Reykjavik'));
+    assert.ok(profile.wildlifeOrNature.toLowerCase().includes('island'));
     assert.ok(profile.weatherTip.includes('Snowy'));
     assert.ok(profile.readAloudScript.includes('Iceland'));
   });
 
-  it('formats size, population, and weather analogies across ranges', () => {
+  it('formats size, population, visual scales, and weather analogies across ranges', () => {
     assert.ok(formatKidSizeAnalogy(10_000_000).includes('billion'));
     assert.ok(formatKidSizeAnalogy(500).includes('thousand'));
     assert.ok(formatKidPopulationAnalogy(1_400_000_000).includes('billion'));
     assert.ok(formatKidPopulationAnalogy(55_000_000).includes('million'));
     assert.ok(formatKidWeatherTip(15, 61).includes('rain'));
     assert.ok(formatKidWeatherTip(4, 0).includes('Chilly'));
+    assert.ok(computeKidSizeScalePercent(17_000_000) > computeKidSizeScalePercent(1_000));
+    assert.ok(computeKidPopulationScalePercent(1_400_000_000) > computeKidPopulationScalePercent(50_000));
+    assert.ok(buildKidPackingItems(30, 0).some((item) => item.icon === 'sun'));
+    assert.ok(buildKidPackingItems(15, 61).some((item) => item.icon === 'rain'));
+  });
+
+  it('generates deterministic 3-option Country Mini-Quizzes with valid unique choices', () => {
+    const q1 = buildKidCountryMiniQuiz(BOTSWANA, WORLD_MAP);
+    const q2 = buildKidCountryMiniQuiz(BOTSWANA, WORLD_MAP);
+    assert.deepEqual(q1, q2);
+    assert.equal(q1.options.length, 3);
+    assert.equal(new Set(q1.options).size, 3);
+    assert.ok(q1.correctIndex >= 0 && q1.correctIndex < 3);
+    assert.ok(q1.explanation.includes(q1.options[q1.correctIndex]));
+
+    const qJapan = buildKidCountryMiniQuiz(JAPAN, WORLD_MAP);
+    assert.equal(qJapan.options.length, 3);
+    assert.equal(new Set(qJapan.options).size, 3);
+  });
+
+  it('evaluates live Explorer Missions and Continent Progress from stamps and quiz stars', () => {
+    const missionsStart = evaluateKidExplorerMissions([], WORLD_MAP, []);
+    assert.equal(missionsStart.length, 5);
+    assert.ok(missionsStart.every((m) => !m.completed));
+
+    const missionsActive = evaluateKidExplorerMissions(['BWA', 'KEN', 'ISL', 'JPN'], WORLD_MAP, ['BWA', 'JPN']);
+    const starter = missionsActive.find((m) => m.id === 'first-stamps')!;
+    const hopper = missionsActive.find((m) => m.id === 'continent-hopper')!;
+    const island = missionsActive.find((m) => m.id === 'island-seeker')!;
+    const quizWhiz = missionsActive.find((m) => m.id === 'quiz-whiz')!;
+    assert.equal(starter.completed, true);
+    assert.equal(hopper.completed, true);
+    assert.equal(island.completed, true);
+    assert.equal(quizWhiz.completed, true);
+
+    const contProgress = computeKidContinentProgress(['BWA', 'JPN'], WORLD_MAP);
+    assert.equal(contProgress.find((c) => c.region === 'Africa')?.visited, 1);
+    assert.equal(contProgress.find((c) => c.region === 'Asia')?.visited, 1);
+    assert.equal(contProgress.find((c) => c.region === 'Europe')?.visited, 0);
   });
 
   it('progresses Kid Explorer ranks cleanly by collected stamp count', () => {
@@ -99,3 +185,4 @@ describe('Kid Mode profile & rank helpers', () => {
     assert.equal(getKidExplorerRank(35).title, 'Planet Hero');
   });
 });
+

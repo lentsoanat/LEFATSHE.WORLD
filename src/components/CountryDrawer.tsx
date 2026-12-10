@@ -20,6 +20,7 @@ import {
   Landmark,
   Link2,
   Loader2,
+  MapPin,
   Maximize2,
   Minimize2,
   Pause,

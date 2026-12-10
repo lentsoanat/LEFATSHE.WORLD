@@ -1,20 +1,33 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Binoculars,
+  BookOpen,
   Brain,
-  CloudSun,
+  Check,
+  CheckCircle2,
+  CloudRain,
   Compass,
-  ExternalLink,
+  Droplets,
   Flag,
   Globe2,
+  Languages,
+  Leaf,
   MapPin,
   MessageCircleHeart,
+  RotateCcw,
   Ruler,
+  Shirt,
   Shuffle,
+  Snowflake,
   Sparkles,
   Stamp,
+  Star,
+  Sun,
+  Users,
   Volume2,
   VolumeX,
   X,
+  ArrowUpRight,
 } from 'lucide-react';
 import { motion } from 'motion/react';
 import type {
@@ -22,10 +35,17 @@ import type {
   CountryMetadata,
   CountryOverviewMetrics,
 } from '../types/atlas';
-import { buildKidCountryProfile } from '../utils/kidMode';
+import {
+  buildKidCountryMiniQuiz,
+  buildKidCountryProfile,
+  type KidPackingItem,
+} from '../utils/kidMode';
+import { openInAppLink } from '../utils/inAppWindowBus';
 import { drawerSlideVariants } from '../utils/motionPresets';
 import { selectPreferredFemaleVoice } from '../utils/speechVoice';
 import { CountryFlag } from './CountryFlag';
+
+type KidCardTab = 'discover' | 'compare' | 'explore';
 
 interface KidCountryCardProps {
   country: CountryMetadata;
@@ -34,6 +54,8 @@ interface KidCountryCardProps {
   countriesByIso3: Record<string, CountryMetadata>;
   isNewStamp: boolean;
   totalStamps: number;
+  hasQuizStar?: boolean;
+  onEarnQuizStar?: (iso3: string) => void;
   onSelectNeighbor: (country: CountryMetadata) => void;
   onSpinAnother: () => void;
   onOpenSprint: () => void;
@@ -41,9 +63,28 @@ interface KidCountryCardProps {
   onClose: () => void;
 }
 
+function PackingGearIcon({ icon }: { icon: KidPackingItem['icon'] }) {
+  switch (icon) {
+    case 'sun':
+      return <Sun className="h-4 w-4 text-amber-500" aria-hidden="true" />;
+    case 'rain':
+      return <CloudRain className="h-4 w-4 text-sky-500" aria-hidden="true" />;
+    case 'snow':
+      return <Snowflake className="h-4 w-4 text-cyan-500" aria-hidden="true" />;
+    case 'jacket':
+      return <Shirt className="h-4 w-4 text-indigo-500" aria-hidden="true" />;
+    case 'water':
+      return <Droplets className="h-4 w-4 text-teal-500" aria-hidden="true" />;
+    default:
+      return <Binoculars className="h-4 w-4 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />;
+  }
+}
+
 /**
- * Colourful, kid-friendly Storybook Country Card shown in place of the adult
- * macroeconomic CountryDrawer whenever Kid Mode is enabled.
+ * Interactive Storybook Field-Guide Country Card shown whenever Kid Mode is enabled.
+ * Uses progressive disclosure tabs (Discover / Compare & Pack / Explore More),
+ * voice narration, a built-in Quick Discovery Mini-Quiz, visual scale meters,
+ * an interactive explorer backpack checklist, and safe in-app learning links.
  */
 export function KidCountryCard({
   country,
@@ -52,13 +93,18 @@ export function KidCountryCard({
   countriesByIso3,
   isNewStamp,
   totalStamps,
+  hasQuizStar = false,
+  onEarnQuizStar,
   onSelectNeighbor,
   onSpinAnother,
   onOpenSprint,
   onOpenTrivia,
   onClose,
 }: KidCountryCardProps) {
+  const [activeTab, setActiveTab] = useState<KidCardTab>('discover');
   const [speaking, setSpeaking] = useState(false);
+  const [selectedQuizIdx, setSelectedQuizIdx] = useState<number | null>(null);
+  const [packedIds, setPackedIds] = useState<Record<string, boolean>>({});
   const voicesRef = useRef<SpeechSynthesisVoice[]>([]);
 
   const weatherTemp = dossier?.weather?.temperatureC ?? null;
@@ -69,12 +115,17 @@ export function KidCountryCard({
     [country, overview, weatherTemp, weatherCode]
   );
 
+  const miniQuiz = useMemo(
+    () => buildKidCountryMiniQuiz(country, countriesByIso3),
+    [country, countriesByIso3]
+  );
+
   const neighbors = useMemo(
     () =>
       country.borders
         .map((iso3) => countriesByIso3[iso3])
         .filter((c): c is CountryMetadata => Boolean(c))
-        .slice(0, 6),
+        .slice(0, 8),
     [country.borders, countriesByIso3]
   );
 
@@ -95,8 +146,12 @@ export function KidCountryCard({
     };
   }, [speechSupported]);
 
+  // Reset interactive per-country state whenever the child switches countries
   useEffect(() => {
     setSpeaking(false);
+    setSelectedQuizIdx(null);
+    setPackedIds({});
+    setActiveTab('discover');
     return () => {
       if (typeof window !== 'undefined' && typeof window.speechSynthesis !== 'undefined') {
         window.speechSynthesis.cancel();
@@ -122,13 +177,28 @@ export function KidCountryCard({
     } else {
       utterance.lang = 'en-US';
     }
-    utterance.rate = 0.96;
-    utterance.pitch = 1.06;
+    utterance.rate = 0.95;
+    utterance.pitch = 1.05;
     utterance.onend = () => setSpeaking(false);
     utterance.onerror = () => setSpeaking(false);
     setSpeaking(true);
     synth.speak(utterance);
   };
+
+  const handleChooseQuizOption = (idx: number) => {
+    setSelectedQuizIdx(idx);
+    if (idx === miniQuiz.correctIndex) {
+      onEarnQuizStar?.(country.cca3);
+    }
+  };
+
+  const togglePacked = (id: string) => {
+    setPackedIds((prev) => ({ ...prev, [id]: !prev[id] }));
+  };
+
+  const quizCorrect = selectedQuizIdx === miniQuiz.correctIndex;
+  const quizWrong = selectedQuizIdx !== null && selectedQuizIdx !== miniQuiz.correctIndex;
+  const packedCount = profile.packingItems.filter((item) => packedIds[item.id]).length;
 
   return (
     <motion.aside
@@ -139,15 +209,19 @@ export function KidCountryCard({
       exit="exit"
       aria-label={`${country.name} Kid Explorer Card`}
       data-testid="kid-country-card"
-      className="fixed inset-y-0 right-0 z-40 flex w-[min(100vw,450px)] flex-col overflow-hidden border-l-2 border-sky-400/60 bg-gradient-to-b from-[#fffef7] via-[#f0f9ff] to-[#fdf4ff] dark:from-[#1b1646] dark:via-[#14254c] dark:to-[#271546] shadow-2xl"
+      className="fixed inset-y-0 right-0 z-40 flex w-[min(100vw,460px)] flex-col overflow-hidden border-l border-slate-200/90 dark:border-white/12 bg-[#FFFDF8] dark:bg-[#0D1628] shadow-2xl"
     >
-      <div className="kid-rainbow-ring h-2 w-full shrink-0" aria-hidden="true" />
+      {/* Subtle sunlit top storybook rule */}
+      <div
+        className="h-1 w-full shrink-0 bg-gradient-to-r from-amber-400 via-sky-500 to-emerald-500"
+        aria-hidden="true"
+      />
 
-      {/* Header with Giant Flag & Greeting */}
-      <div className="relative border-b border-sky-200/80 dark:border-white/10 bg-white/75 dark:bg-white/[0.04] px-5 pt-4 pb-4">
+      {/* Editorial Country Hero Header */}
+      <div className="border-b border-slate-200/80 dark:border-white/10 bg-white/90 dark:bg-[#111D35]/90 px-5 pt-4 pb-3.5">
         <div className="flex items-start justify-between gap-3">
           <div className="flex items-center gap-3.5 min-w-0">
-            <div className="rounded-2xl border-2 border-amber-300/80 bg-white p-1.5 shadow-md shrink-0">
+            <div className="rounded-2xl border border-slate-200 dark:border-white/15 bg-white dark:bg-slate-900 p-1.5 shadow-sm shrink-0">
               <CountryFlag
                 svgUrl={country.flagSvg}
                 pngUrl={country.flagPng}
@@ -157,27 +231,37 @@ export function KidCountryCard({
               />
             </div>
             <div className="min-w-0">
-              <div className="flex flex-wrap items-center gap-1.5">
-                <span className="inline-flex items-center gap-1 rounded-full bg-sky-500/15 px-2.5 py-0.5 text-[11px] font-extrabold text-sky-800 dark:text-sky-200">
-                  <Globe2 className="h-3 w-3" aria-hidden="true" />
+              <div className="flex items-center gap-2 text-xs font-semibold text-sky-700 dark:text-sky-300">
+                <Globe2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                <span className="truncate">
                   {country.africaSubregion ?? country.subregion ?? country.region}
                 </span>
-                {isNewStamp && (
-                  <span
-                    data-testid="kid-new-stamp-badge"
-                    className="inline-flex items-center gap-1 rounded-full bg-gradient-to-r from-amber-400 to-orange-500 px-2.5 py-0.5 text-[11px] font-extrabold text-white shadow-sm"
-                  >
-                    <Stamp className="h-3 w-3" aria-hidden="true" />
-                    NEW STAMP!
+                {typeof weatherTemp === 'number' && Number.isFinite(weatherTemp) && (
+                  <span className="text-slate-400 dark:text-slate-500" aria-hidden="true">
+                    ·
+                  </span>
+                )}
+                {typeof weatherTemp === 'number' && Number.isFinite(weatherTemp) && (
+                  <span className="font-mono text-slate-700 dark:text-slate-200 tabular-nums shrink-0">
+                    {Math.round(weatherTemp)}°C
                   </span>
                 )}
               </div>
-              <h2 className="mt-1 font-display text-2xl font-black tracking-tight text-indigo-950 dark:text-white leading-tight">
+
+              <h2 className="mt-0.5 font-display text-2xl font-extrabold tracking-tight text-slate-950 dark:text-white leading-tight truncate">
                 {country.name}
               </h2>
-              <p className="mt-0.5 text-xs font-semibold text-indigo-700/80 dark:text-sky-200">
-                Passport Stamp #{totalStamps} collected
-              </p>
+
+              <div className="mt-1 flex items-center gap-2 text-xs font-medium text-slate-600 dark:text-slate-300">
+                <MapPin className="h-3.5 w-3.5 text-amber-500 shrink-0" aria-hidden="true" />
+                <span className="truncate">Capital: {country.capital || 'Heartland'}</span>
+                <span className="text-slate-300 dark:text-slate-600" aria-hidden="true">
+                  ·
+                </span>
+                <span className="shrink-0 text-amber-700 dark:text-amber-300 font-semibold">
+                  Stamp #{totalStamps}
+                </span>
+              </div>
             </div>
           </div>
 
@@ -186,16 +270,27 @@ export function KidCountryCard({
             onClick={onClose}
             aria-label="Close storybook country card"
             data-testid="kid-card-close-btn"
-            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-2xl border-2 border-indigo-200 dark:border-white/15 bg-white dark:bg-white/10 text-indigo-700 dark:text-white hover:bg-indigo-50"
+            className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-slate-200 dark:border-white/15 bg-white dark:bg-white/[0.06] text-slate-600 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-white/10 transition-colors"
           >
             <X className="h-4 w-4" />
           </button>
         </div>
 
-        {/* Read Aloud + Wonder Highlight Strip */}
-        <div className="mt-3 flex items-center justify-between gap-2">
-          <div className="inline-flex items-center gap-1.5 rounded-xl bg-amber-100/90 dark:bg-amber-400/20 px-3 py-1.5 text-xs font-extrabold text-amber-900 dark:text-amber-100 min-w-0">
-            <Sparkles className="h-3.5 w-3.5 text-amber-600 dark:text-amber-300 shrink-0" aria-hidden="true" />
+        {/* Celebratory New Stamp Banner (only shown on newly discovered countries) */}
+        {isNewStamp && (
+          <div
+            data-testid="kid-new-stamp-badge"
+            className="mt-3 flex items-center gap-2 rounded-xl border border-amber-300/80 dark:border-amber-400/30 bg-amber-50 dark:bg-amber-500/15 px-3 py-1.5 text-xs font-bold text-amber-900 dark:text-amber-200"
+          >
+            <Stamp className="h-3.5 w-3.5 text-amber-600 dark:text-amber-300 shrink-0" aria-hidden="true" />
+            <span>New Passport Stamp collected for {country.name}!</span>
+          </div>
+        )}
+
+        {/* Wonder Subtitle + Primary Voice Read-Aloud Action */}
+        <div className="mt-3 flex items-center justify-between gap-2.5">
+          <div className="flex items-center gap-1.5 min-w-0 text-xs font-semibold text-slate-700 dark:text-slate-200">
+            <Sparkles className="h-3.5 w-3.5 text-amber-500 shrink-0" aria-hidden="true" />
             <span className="truncate">{profile.wonderLabel}</span>
           </div>
 
@@ -204,16 +299,16 @@ export function KidCountryCard({
               type="button"
               data-testid="kid-read-aloud-btn"
               onClick={handleToggleSpeech}
-              className={`flex h-8 shrink-0 items-center gap-1.5 rounded-xl px-3 text-xs font-extrabold shadow-sm transition-transform active:scale-95 whitespace-nowrap ${
+              className={`flex h-9 shrink-0 items-center gap-1.5 rounded-xl px-3.5 text-xs font-bold shadow-sm transition-all active:scale-95 whitespace-nowrap ${
                 speaking
-                  ? 'bg-rose-500 text-white'
-                  : 'bg-gradient-to-r from-sky-500 to-indigo-500 text-white hover:brightness-105'
+                  ? 'bg-rose-600 text-white hover:bg-rose-700'
+                  : 'bg-sky-600 text-white hover:bg-sky-700'
               }`}
             >
               {speaking ? (
                 <>
                   <VolumeX className="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>Stop</span>
+                  <span>Stop Reading</span>
                 </>
               ) : (
                 <>
@@ -224,161 +319,384 @@ export function KidCountryCard({
             </button>
           )}
         </div>
+
+        {/* Progressive Disclosure Segmented Tabs */}
+        <div
+          role="tablist"
+          aria-label="Country discovery sections"
+          className="mt-3.5 grid grid-cols-3 gap-1 rounded-xl bg-slate-100 dark:bg-white/[0.06] p-1"
+        >
+          {(
+            [
+              { id: 'discover', label: 'Discover' },
+              { id: 'compare', label: 'Size & Pack' },
+              { id: 'explore', label: 'Explore More' },
+            ] as const
+          ).map((tab) => {
+            const active = activeTab === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                role="tab"
+                aria-selected={active}
+                data-testid={`kid-tab-${tab.id}`}
+                onClick={() => setActiveTab(tab.id)}
+                className={`h-9 rounded-lg text-xs font-bold transition-all ${
+                  active
+                    ? 'bg-white dark:bg-sky-500/20 text-slate-950 dark:text-white shadow-sm ring-1 ring-slate-200/80 dark:ring-sky-400/40'
+                    : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+                }`}
+              >
+                {tab.label}
+              </button>
+            );
+          })}
+        </div>
       </div>
 
-      {/* Scrollable Storybook Content */}
+      {/* Scrollable Tab Content */}
       <div className="flex-1 overflow-y-auto px-5 py-4 space-y-4 atlas-scroll">
-        {/* Big Fun Fact Spotlight */}
-        <div className="rounded-3xl border-2 border-amber-300/90 dark:border-amber-400/35 bg-gradient-to-br from-amber-50 via-yellow-50 to-orange-50 dark:from-amber-500/18 dark:to-orange-500/12 p-4 shadow-sm">
-          <div className="text-[11px] font-black uppercase tracking-wider text-orange-600 dark:text-amber-300">
-            Super Fun Fact
-          </div>
-          <p className="mt-1.5 text-sm font-semibold leading-relaxed text-amber-950 dark:text-amber-50">
-            {profile.funFact}
-          </p>
-        </div>
+        {activeTab === 'discover' && (
+          <>
+            {/* Super Fun Fact Editorial Spotlight */}
+            <section className="rounded-2xl border border-amber-200/90 dark:border-amber-400/25 bg-amber-50/75 dark:bg-amber-500/10 p-4">
+              <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-amber-800 dark:text-amber-300">
+                <BookOpen className="h-4 w-4 shrink-0" aria-hidden="true" />
+                <span>Did You Know?</span>
+              </div>
+              <p className="mt-2 text-[14.5px] font-medium leading-relaxed text-slate-900 dark:text-amber-50">
+                {profile.funFact}
+              </p>
+            </section>
 
-        {/* 4 Colourful Adventure Tiles */}
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-          {/* Say Hello */}
-          <div className="rounded-3xl border-2 border-pink-300/80 dark:border-pink-400/35 bg-gradient-to-br from-pink-50 to-rose-50 dark:from-pink-500/15 dark:to-rose-500/15 p-3.5">
-            <div className="flex items-center gap-1.5 text-xs font-extrabold text-pink-700 dark:text-pink-200">
-              <MessageCircleHeart className="h-4 w-4 shrink-0" aria-hidden="true" />
-              <span>Say Hello!</span>
-            </div>
-            <div className="mt-1.5 font-display text-xl font-black text-pink-950 dark:text-white">
-              {profile.greeting}
-            </div>
-            <div className="mt-0.5 text-[11px] font-semibold text-pink-800/80 dark:text-pink-200/85">
-              in {profile.greetingLanguage}
-            </div>
-          </div>
+            {/* Say Hello! + Wildlife & Nature */}
+            <div className="grid grid-cols-1 gap-3">
+              <div className="flex items-center justify-between gap-3 rounded-2xl border border-slate-200/90 dark:border-white/10 bg-white dark:bg-white/[0.04] p-4">
+                <div className="min-w-0">
+                  <div className="flex items-center gap-1.5 text-xs font-bold text-rose-600 dark:text-rose-300">
+                    <MessageCircleHeart className="h-4 w-4 shrink-0" aria-hidden="true" />
+                    <span>Say Hello in {profile.greetingLanguage}</span>
+                  </div>
+                  <div className="mt-1 font-display text-2xl font-extrabold text-slate-950 dark:text-white">
+                    {profile.greeting}
+                  </div>
+                </div>
+                <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-rose-50 dark:bg-rose-500/15 text-rose-600 dark:text-rose-300">
+                  <Languages className="h-5 w-5" aria-hidden="true" />
+                </span>
+              </div>
 
-          {/* Capital City */}
-          <div className="rounded-3xl border-2 border-sky-300/80 dark:border-sky-400/35 bg-gradient-to-br from-sky-50 to-cyan-50 dark:from-sky-500/15 dark:to-cyan-500/15 p-3.5">
-            <div className="flex items-center gap-1.5 text-xs font-extrabold text-sky-700 dark:text-sky-200">
-              <MapPin className="h-4 w-4 shrink-0" aria-hidden="true" />
-              <span>Capital City</span>
+              <div className="rounded-2xl border border-slate-200/90 dark:border-white/10 bg-white dark:bg-white/[0.04] p-4">
+                <div className="flex items-center gap-2 text-xs font-bold text-emerald-700 dark:text-emerald-300">
+                  <Leaf className="h-4 w-4 shrink-0" aria-hidden="true" />
+                  <span>Nature &amp; Wildlife</span>
+                </div>
+                <p className="mt-1.5 text-sm font-medium leading-relaxed text-slate-700 dark:text-slate-200">
+                  {profile.wildlifeOrNature}
+                </p>
+              </div>
             </div>
-            <div className="mt-1.5 font-display text-xl font-black text-sky-950 dark:text-white break-words">
-              {country.capital || 'Heartland'}
-            </div>
-            <div className="mt-0.5 text-[11px] font-semibold text-sky-800/80 dark:text-sky-200/85">
-              {country.region}
-            </div>
-          </div>
 
-          {/* Weather & Packing Tip */}
-          <div className="rounded-3xl border-2 border-emerald-300/80 dark:border-emerald-400/35 bg-gradient-to-br from-emerald-50 to-teal-50 dark:from-emerald-500/15 dark:to-teal-500/15 p-3.5 sm:col-span-2">
-            <div className="flex items-center gap-1.5 text-xs font-extrabold text-emerald-700 dark:text-emerald-200">
-              <CloudSun className="h-4 w-4 shrink-0" aria-hidden="true" />
-              <span>Explorer Packing Tip</span>
-            </div>
-            <p className="mt-1 text-xs font-bold leading-relaxed text-emerald-950 dark:text-emerald-50">
-              {profile.weatherTip}
-            </p>
-          </div>
+            {/* Interactive Country Mini-Quiz */}
+            <section
+              data-testid="kid-mini-quiz"
+              className="rounded-2xl border border-sky-200/90 dark:border-sky-400/25 bg-sky-50/60 dark:bg-sky-500/10 p-4"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-sky-800 dark:text-sky-300">
+                  <Star className="h-4 w-4 text-amber-500 shrink-0" aria-hidden="true" />
+                  <span>Quick Explorer Check</span>
+                </div>
+                {(hasQuizStar || quizCorrect) && (
+                  <span
+                    data-testid="kid-quiz-star-earned"
+                    className="inline-flex items-center gap-1 text-xs font-bold text-emerald-700 dark:text-emerald-300"
+                  >
+                    <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
+                    Star Earned
+                  </span>
+                )}
+              </div>
 
-          {/* Size & Population Kid Analogy */}
-          <div className="rounded-3xl border-2 border-violet-300/80 dark:border-violet-400/35 bg-gradient-to-br from-violet-50 to-fuchsia-50 dark:from-violet-500/15 dark:to-fuchsia-500/15 p-3.5 sm:col-span-2">
-            <div className="flex items-center gap-1.5 text-xs font-extrabold text-violet-700 dark:text-violet-200">
-              <Ruler className="h-4 w-4 shrink-0" aria-hidden="true" />
-              <span>How Big Is {country.name}?</span>
-            </div>
-            <p className="mt-1 text-xs font-bold text-violet-950 dark:text-violet-50">
-              {profile.sizeAnalogy}
-            </p>
-            <p className="mt-1 text-xs font-semibold text-violet-800/85 dark:text-violet-200/90">
-              {profile.populationAnalogy}
-            </p>
-          </div>
-        </div>
+              <p className="mt-2 text-sm font-bold text-slate-950 dark:text-white">
+                {miniQuiz.question}
+              </p>
 
-        {/* Neighboring Countries: Hop Across the Border! */}
-        {neighbors.length > 0 && (
-          <div className="rounded-3xl border-2 border-sky-200/90 dark:border-white/12 bg-white/85 dark:bg-white/[0.05] p-3.5">
-            <div className="flex items-center gap-1.5 text-xs font-extrabold text-indigo-900 dark:text-sky-200">
-              <Compass className="h-4 w-4 text-sky-500" aria-hidden="true" />
-              <span>Hop Across the Border!</span>
-            </div>
-            <div className="mt-2.5 flex flex-wrap gap-2">
-              {neighbors.map((neighbor) => (
-                <button
-                  key={neighbor.cca3}
-                  type="button"
-                  onClick={() => onSelectNeighbor(neighbor)}
-                  className="flex items-center gap-1.5 rounded-2xl border-2 border-sky-200/90 dark:border-sky-400/30 bg-sky-50/80 dark:bg-sky-500/15 px-2.5 py-1.5 text-xs font-bold text-indigo-950 dark:text-white transition-transform hover:-translate-y-0.5 hover:border-amber-400"
+              <div className="mt-3 space-y-2">
+                {miniQuiz.options.map((opt, idx) => {
+                  const isPicked = selectedQuizIdx === idx;
+                  const isCorrectOpt = idx === miniQuiz.correctIndex;
+                  const showRight = isPicked && isCorrectOpt;
+                  const showTryAgain = isPicked && !isCorrectOpt;
+                  return (
+                    <button
+                      key={opt}
+                      type="button"
+                      data-testid={`kid-quiz-option-${idx}`}
+                      onClick={() => handleChooseQuizOption(idx)}
+                      className={`flex min-h-[44px] w-full items-center justify-between gap-3 rounded-xl border px-3.5 py-2 text-left text-sm font-bold transition-all active:scale-[0.99] ${
+                        showRight
+                          ? 'border-emerald-500 bg-emerald-50 dark:bg-emerald-500/20 text-emerald-950 dark:text-emerald-100'
+                          : showTryAgain
+                            ? 'border-amber-400 bg-amber-50 dark:bg-amber-500/20 text-amber-950 dark:text-amber-100'
+                            : 'border-slate-200 dark:border-white/15 bg-white dark:bg-[#0D1628]/80 text-slate-800 dark:text-slate-100 hover:border-sky-400 hover:bg-sky-50/50 dark:hover:bg-white/10'
+                      }`}
+                    >
+                      <span className="flex items-center gap-2.5 min-w-0">
+                        <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md bg-slate-100 dark:bg-white/10 font-mono text-xs font-bold text-slate-600 dark:text-slate-300">
+                          {String.fromCharCode(65 + idx)}
+                        </span>
+                        <span className="truncate">{opt}</span>
+                      </span>
+                      {showRight && (
+                        <CheckCircle2 className="h-4 w-4 text-emerald-600 dark:text-emerald-300 shrink-0" aria-hidden="true" />
+                      )}
+                      {showTryAgain && (
+                        <RotateCcw className="h-4 w-4 text-amber-600 dark:text-amber-300 shrink-0" aria-hidden="true" />
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+
+              {quizCorrect && (
+                <p
+                  data-testid="kid-quiz-feedback"
+                  className="mt-3 flex items-start gap-2 rounded-xl bg-emerald-100/80 dark:bg-emerald-500/20 px-3 py-2 text-xs font-bold text-emerald-900 dark:text-emerald-100"
                 >
-                  <CountryFlag
-                    svgUrl={neighbor.flagSvg}
-                    pngUrl={neighbor.flagPng}
-                    alt={neighbor.flagAlt}
-                    iso2={neighbor.cca2}
-                    size="xs"
+                  <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-300" aria-hidden="true" />
+                  <span>{miniQuiz.explanation}</span>
+                </p>
+              )}
+              {quizWrong && (
+                <p
+                  data-testid="kid-quiz-feedback"
+                  className="mt-3 flex items-start gap-2 rounded-xl bg-amber-100/80 dark:bg-amber-500/20 px-3 py-2 text-xs font-bold text-amber-950 dark:text-amber-100"
+                >
+                  <RotateCcw className="mt-0.5 h-4 w-4 shrink-0 text-amber-600 dark:text-amber-300" aria-hidden="true" />
+                  <span>Good guess! Check the country card above and try another choice.</span>
+                </p>
+              )}
+            </section>
+          </>
+        )}
+
+        {activeTab === 'compare' && (
+          <>
+            {/* Visual Size & Population Scale Meters */}
+            <section className="rounded-2xl border border-slate-200/90 dark:border-white/10 bg-white dark:bg-white/[0.04] p-4 space-y-4">
+              <div>
+                <div className="flex items-center justify-between gap-2 text-xs font-bold text-indigo-700 dark:text-sky-300">
+                  <span className="flex items-center gap-1.5">
+                    <Ruler className="h-4 w-4 shrink-0" aria-hidden="true" />
+                    <span>Land Size Comparison</span>
+                  </span>
+                  <span className="font-mono text-[11px] text-slate-500 dark:text-slate-400">
+                    {country.areaKm2 ? `${Math.round(country.areaKm2).toLocaleString()} km²` : 'Globe Scale'}
+                  </span>
+                </div>
+                <p className="mt-1.5 text-sm font-bold text-slate-900 dark:text-white">
+                  {profile.sizeAnalogy}
+                </p>
+                <div className="mt-2 h-2.5 w-full overflow-hidden rounded-full bg-slate-100 dark:bg-white/10">
+                  <div
+                    className="h-full rounded-full bg-gradient-to-r from-sky-500 to-indigo-500 transition-all duration-500"
+                    style={{ width: `${profile.sizeScalePercent}%` }}
                   />
-                  <span>{neighbor.name}</span>
-                </button>
-              ))}
-            </div>
-          </div>
+                </div>
+                <div className="mt-1 flex justify-between text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                  <span>Cozy Island</span>
+                  <span>Mid-Size</span>
+                  <span>Giant Nation</span>
+                </div>
+              </div>
+
+              <div className="border-t border-slate-100 dark:border-white/10 pt-4">
+                <div className="flex items-center justify-between gap-2 text-xs font-bold text-emerald-700 dark:text-emerald-300">
+                  <span className="flex items-center gap-1.5">
+                    <Users className="h-4 w-4 shrink-0" aria-hidden="true" />
+                    <span>How Many People Live Here?</span>
+                  </span>
+                </div>
+                <p className="mt-1.5 text-sm font-bold text-slate-900 dark:text-white">
+                  {profile.populationAnalogy}
+                </p>
+                <div className="mt-2 h-2.5 w-full overflow-hidden rounded-full bg-slate-100 dark:bg-white/10">
+                  <div
+                    className="h-full rounded-full bg-gradient-to-r from-emerald-500 to-teal-500 transition-all duration-500"
+                    style={{ width: `${profile.populationScalePercent}%` }}
+                  />
+                </div>
+                <div className="mt-1 flex justify-between text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                  <span>Small Town</span>
+                  <span>Millions</span>
+                  <span>Billion+</span>
+                </div>
+              </div>
+            </section>
+
+            {/* Interactive Explorer Backpack (Live Weather Packing Checklist) */}
+            <section className="rounded-2xl border border-slate-200/90 dark:border-white/10 bg-white dark:bg-white/[0.04] p-4">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-bold uppercase tracking-wider text-sky-700 dark:text-sky-300">
+                  Pack Your Explorer Backpack
+                </span>
+                <span className="font-mono text-xs font-bold text-emerald-700 dark:text-emerald-300">
+                  {packedCount}/{profile.packingItems.length} Packed
+                </span>
+              </div>
+              <p className="mt-1.5 text-sm font-medium leading-relaxed text-slate-700 dark:text-slate-200">
+                {profile.weatherTip}
+              </p>
+
+              <div className="mt-3 space-y-2">
+                {profile.packingItems.map((item) => {
+                  const isPacked = Boolean(packedIds[item.id]);
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => togglePacked(item.id)}
+                      aria-pressed={isPacked}
+                      className={`flex min-h-[44px] w-full items-center justify-between gap-3 rounded-xl border px-3.5 py-2 text-left text-sm font-semibold transition-colors ${
+                        isPacked
+                          ? 'border-emerald-500/80 bg-emerald-50 dark:bg-emerald-500/15 text-emerald-950 dark:text-emerald-100'
+                          : 'border-slate-200 dark:border-white/12 bg-slate-50/70 dark:bg-white/[0.03] text-slate-800 dark:text-slate-100 hover:border-sky-400'
+                      }`}
+                    >
+                      <span className="flex items-center gap-2.5">
+                        <PackingGearIcon icon={item.icon} />
+                        <span className={isPacked ? 'line-through opacity-80' : ''}>{item.label}</span>
+                      </span>
+                      <span
+                        className={`flex h-6 w-6 items-center justify-center rounded-lg border ${
+                          isPacked
+                            ? 'border-emerald-500 bg-emerald-500 text-white'
+                            : 'border-slate-300 dark:border-white/25 bg-white dark:bg-transparent'
+                        }`}
+                      >
+                        {isPacked && <Check className="h-3.5 w-3.5" aria-hidden="true" />}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </section>
+
+            {/* Culture & Traditions Note */}
+            <section className="rounded-2xl border border-slate-200/90 dark:border-white/10 bg-white dark:bg-white/[0.04] p-4">
+              <div className="text-xs font-bold uppercase tracking-wider text-amber-700 dark:text-amber-300">
+                Culture &amp; Daily Life
+              </div>
+              <p className="mt-1.5 text-sm font-medium leading-relaxed text-slate-700 dark:text-slate-200">
+                {profile.cultureNote}
+              </p>
+            </section>
+          </>
         )}
 
-        {/* Kid-Safe Culture, Heritage & Encyclopedia Links */}
-        {profile.kidSafeLinks.length > 0 && (
-          <div className="rounded-3xl border-2 border-teal-200/90 dark:border-white/12 bg-white/85 dark:bg-white/[0.05] p-3.5">
-            <div className="text-xs font-extrabold text-teal-900 dark:text-teal-200">
-              Explore Culture, Heritage &amp; Wonders
-            </div>
-            <div className="mt-2 grid grid-cols-1 gap-1.5 sm:grid-cols-2">
-              {profile.kidSafeLinks.map((link) => (
-                <a
-                  key={link.id}
-                  href={link.url}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="flex items-center justify-between gap-2 rounded-2xl border border-teal-200/80 dark:border-white/10 bg-teal-50/60 dark:bg-white/[0.04] px-3 py-2 text-xs font-bold text-teal-950 dark:text-teal-100 hover:border-teal-400 hover:bg-teal-100/70"
-                >
-                  <span className="truncate">{link.name}</span>
-                  <ExternalLink className="h-3.5 w-3.5 shrink-0 text-teal-600 dark:text-teal-300" aria-hidden="true" />
-                </a>
-              ))}
-            </div>
-          </div>
+        {activeTab === 'explore' && (
+          <>
+            {/* Neighboring Countries: Hop Across the Border */}
+            <section className="rounded-2xl border border-slate-200/90 dark:border-white/10 bg-white dark:bg-white/[0.04] p-4">
+              <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-sky-700 dark:text-sky-300">
+                <Compass className="h-4 w-4 shrink-0" aria-hidden="true" />
+                <span>Hop Across the Border</span>
+              </div>
+
+              {neighbors.length > 0 ? (
+                <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-2">
+                  {neighbors.map((neighbor) => (
+                    <button
+                      key={neighbor.cca3}
+                      type="button"
+                      onClick={() => onSelectNeighbor(neighbor)}
+                      className="flex min-h-[44px] items-center gap-2.5 rounded-xl border border-slate-200 dark:border-white/12 bg-slate-50/70 dark:bg-white/[0.03] px-3 py-2 text-left text-xs font-bold text-slate-900 dark:text-white transition-all hover:border-sky-400 hover:bg-sky-50/70 dark:hover:bg-sky-500/15"
+                    >
+                      <CountryFlag
+                        svgUrl={neighbor.flagSvg}
+                        pngUrl={neighbor.flagPng}
+                        alt={neighbor.flagAlt}
+                        iso2={neighbor.cca2}
+                        size="xs"
+                      />
+                      <span className="truncate">{neighbor.name}</span>
+                    </button>
+                  ))}
+                </div>
+              ) : (
+                <p className="mt-2 text-sm font-medium leading-relaxed text-slate-700 dark:text-slate-200">
+                  {country.name} has no land borders — it is surrounded by ocean waves! Tap &ldquo;Next Country&rdquo; below to fly across the sea.
+                </p>
+              )}
+            </section>
+
+            {/* Kid-Safe Culture, Heritage & Encyclopedia Portals (Opens INSIDE the App!) */}
+            {profile.kidSafeLinks.length > 0 && (
+              <section className="rounded-2xl border border-slate-200/90 dark:border-white/10 bg-white dark:bg-white/[0.04] p-4">
+                <div className="text-xs font-bold uppercase tracking-wider text-emerald-700 dark:text-emerald-300">
+                  Safe Discovery Reading (Opens Inside App)
+                </div>
+                <div className="mt-3 grid grid-cols-1 gap-2">
+                  {profile.kidSafeLinks.map((link) => (
+                    <button
+                      key={link.id}
+                      type="button"
+                      onClick={() =>
+                        openInAppLink({
+                          url: link.url,
+                          title: `${country.name} — ${link.name}`,
+                        })
+                      }
+                      className="flex min-h-[44px] w-full items-center justify-between gap-3 rounded-xl border border-slate-200 dark:border-white/12 bg-slate-50/70 dark:bg-white/[0.03] px-3.5 py-2 text-left text-xs font-bold text-slate-900 dark:text-slate-100 transition-colors hover:border-emerald-400 hover:bg-emerald-50/60 dark:hover:bg-emerald-500/15"
+                    >
+                      <span className="truncate">{link.name}</span>
+                      <ArrowUpRight className="h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-300" aria-hidden="true" />
+                    </button>
+                  ))}
+                </div>
+              </section>
+            )}
+          </>
         )}
+
         {/* Trusted Sources Note */}
         <p
           data-testid="kid-sources-note"
-          className="text-center text-[11px] font-semibold text-indigo-700/75 dark:text-sky-200/75"
+          className="pb-1 text-center text-[11px] font-medium text-slate-500 dark:text-slate-400"
         >
           Verified live facts from World Bank, Open-Meteo &amp; UNESCO
         </p>
       </div>
 
-      {/* Playful Footer Actions */}
-      <div className="border-t border-sky-200/80 dark:border-white/10 bg-white/85 dark:bg-indigo-950/90 px-4 py-3">
-        <div className="grid grid-cols-3 gap-2">
+      {/* Clear Hierarchy Footer: 1 Primary CTA + 2 Clean Secondary Game Shortcuts */}
+      <div className="border-t border-slate-200/80 dark:border-white/10 bg-white/95 dark:bg-[#0B1222]/95 px-4 py-3">
+        <div className="flex items-center gap-2">
           <button
             type="button"
             onClick={onSpinAnother}
-            className="flex h-10 items-center justify-center gap-1.5 rounded-2xl bg-gradient-to-r from-emerald-500 to-teal-500 px-2.5 text-xs font-extrabold text-white shadow-sm hover:brightness-105 active:scale-95 whitespace-nowrap"
+            className="flex h-11 flex-1 items-center justify-center gap-2 rounded-xl bg-emerald-600 px-4 text-sm font-bold text-white shadow-sm hover:bg-emerald-700 active:scale-[0.98] transition-all whitespace-nowrap"
           >
-            <Shuffle className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-            <span>Spin Next</span>
+            <Shuffle className="h-4 w-4 shrink-0" aria-hidden="true" />
+            <span>Next Country</span>
           </button>
+
           <button
             type="button"
             onClick={onOpenSprint}
-            className="flex h-10 items-center justify-center gap-1.5 rounded-2xl bg-gradient-to-r from-orange-500 to-rose-500 px-2.5 text-xs font-extrabold text-white shadow-sm hover:brightness-105 active:scale-95 whitespace-nowrap"
+            className="flex h-11 items-center justify-center gap-1.5 rounded-xl border border-slate-200 dark:border-white/15 bg-slate-50 dark:bg-white/[0.06] px-3.5 text-xs font-bold text-slate-800 dark:text-slate-100 hover:border-amber-400 hover:bg-amber-50/70 dark:hover:bg-white/10 active:scale-[0.98] transition-all whitespace-nowrap"
           >
-            <Flag className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-            <span>Flag Sprint</span>
+            <Flag className="h-4 w-4 text-orange-500 shrink-0" aria-hidden="true" />
+            <span>Flags</span>
           </button>
+
           <button
             type="button"
             onClick={onOpenTrivia}
-            className="flex h-10 items-center justify-center gap-1.5 rounded-2xl bg-gradient-to-r from-violet-500 to-fuchsia-500 px-2.5 text-xs font-extrabold text-white shadow-sm hover:brightness-105 active:scale-95 whitespace-nowrap"
+            className="flex h-11 items-center justify-center gap-1.5 rounded-xl border border-slate-200 dark:border-white/15 bg-slate-50 dark:bg-white/[0.06] px-3.5 text-xs font-bold text-slate-800 dark:text-slate-100 hover:border-sky-400 hover:bg-sky-50/70 dark:hover:bg-white/10 active:scale-[0.98] transition-all whitespace-nowrap"
           >
-            <Brain className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+            <Brain className="h-4 w-4 text-violet-500 shrink-0" aria-hidden="true" />
             <span>Trivia</span>
           </button>
         </div>

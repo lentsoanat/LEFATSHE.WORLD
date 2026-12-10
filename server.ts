@@ -6,7 +6,6 @@ import { lookup as dnsLookup } from 'node:dns/promises';
 import { Readable } from 'node:stream';
 import type { ReadableStream as NodeWebReadableStream } from 'node:stream/web';
 import { fileURLToPath } from 'node:url';
-import { GoogleGenAI, ThinkingLevel } from '@google/genai';
 import {
   loadCountryFullIndicatorsFromUpstream,
   loadWorldBankIndustrySnapshotsFromUpstream,
@@ -44,7 +43,6 @@ import {
   deriveOceanTurmoilFromDisruptions,
   extractOceanTurmoilFromRssItems,
   mergeOceanTurmoilEvents,
-  normalizeNewsTurmoilEvents,
 } from './src/utils/oceanTurmoil.ts';
 import {
   classifyFeedHeadlineTarget,
@@ -108,13 +106,6 @@ interface BriefingRequestBody {
   gdpGrowthDisplay?: unknown;
 }
 
-interface GroundingWebChunk {
-  web?: {
-    uri?: string;
-    title?: string;
-  };
-}
-
 function sanitizeShortString(value: unknown, maxLength: number): string {
   if (typeof value !== 'string') return '';
   return value.replace(/[\r\n\t]+/g, ' ').trim().slice(0, maxLength);
@@ -126,46 +117,6 @@ function isSafeHttpUrl(uri: string): boolean {
     return parsed.protocol === 'https:' || parsed.protocol === 'http:';
   } catch {
     return false;
-  }
-}
-
-function extractGroundingSources(response: {
-  candidates?: Array<{ groundingMetadata?: { groundingChunks?: unknown[] } }>;
-}): Array<{ title: string; uri: string }> {
-  const rawChunks = (response.candidates?.[0]?.groundingMetadata?.groundingChunks ??
-    []) as GroundingWebChunk[];
-  const seenUris = new Set<string>();
-  const sources: Array<{ title: string; uri: string }> = [];
-  for (const chunk of rawChunks) {
-    const uri = chunk.web?.uri?.trim();
-    if (!uri || !isSafeHttpUrl(uri) || seenUris.has(uri)) continue;
-    seenUris.add(uri);
-    const fallbackTitle = (() => {
-      try {
-        return new URL(uri).hostname.replace(/^www\./, '');
-      } catch {
-        return uri;
-      }
-    })();
-    sources.push({
-      title: chunk.web?.title?.trim() || fallbackTitle,
-      uri,
-    });
-  }
-  return sources;
-}
-
-function extractJsonObject<T>(rawText: string): T | null {
-  const trimmed = rawText.trim();
-  const fencedMatch = trimmed.match(/```(?:json)?\s*([\s\S]*?)```/i);
-  const candidate = fencedMatch ? fencedMatch[1].trim() : trimmed;
-  const firstBrace = candidate.indexOf('{');
-  const lastBrace = candidate.lastIndexOf('}');
-  if (firstBrace === -1 || lastBrace === -1 || lastBrace <= firstBrace) return null;
-  try {
-    return JSON.parse(candidate.slice(firstBrace, lastBrace + 1)) as T;
-  } catch {
-    return null;
   }
 }
 
@@ -446,19 +397,6 @@ function buildTechTrendsFallback(params: {
 function clampNumber(val: unknown, min: number, max: number): number | null {
   if (typeof val !== 'number' || !Number.isFinite(val)) return null;
   return Math.max(min, Math.min(max, val));
-}
-
-function getGeminiClient(): GoogleGenAI | null {
-  const apiKey = process.env.GEMINI_API_KEY?.trim();
-  if (!apiKey) return null;
-  return new GoogleGenAI({
-    apiKey,
-    httpOptions: {
-      headers: {
-        'User-Agent': 'aistudio-build',
-      },
-    },
-  });
 }
 
 // Bounded LRU server cache helper to prevent unbounded memory growth on long-running instances
@@ -804,82 +742,10 @@ async function fetchLiveWeatherDisruptions() {
 }
 
 const OCEAN_TURMOIL_TTL = 1000 * 60 * 10; // 10 minutes
-const GEMINI_QUOTA_COOLDOWN_MS = 1000 * 60 * 5; // 5-minute global backoff if both models hit 429
 let oceanTurmoilCache: { data: unknown; ts: number } | null = null;
-let geminiGlobalQuotaCooldownUntil = 0;
-
-class GeminiQuotaExhaustedError extends Error {
-  constructor(message = 'Gemini API quota reached (429 RESOURCE_EXHAUSTED).') {
-    super(message);
-    this.name = 'GeminiQuotaExhaustedError';
-  }
-}
-
-function isGeminiQuotaError(err: unknown): boolean {
-  if (err instanceof GeminiQuotaExhaustedError) return true;
-  const msg = err instanceof Error ? err.message : String(err ?? '');
-  const status =
-    (err as { status?: number; code?: number } | null)?.status ??
-    (err as { status?: number; code?: number } | null)?.code;
-  return (
-    status === 429 ||
-    msg.includes('RESOURCE_EXHAUSTED') ||
-    msg.includes('"code":429') ||
-    msg.includes('exceeded your current quota')
-  );
-}
-
-/**
- * Shared Gemini caller across all TerraPulse / LEFATSHE.WORLD endpoints:
- * - Uses ThinkingLevel.LOW on gemini-4-hydrogen to conserve token quota
- * - Automatically falls back to gemini-3.1-flash-lite on 429 RESOURCE_EXHAUSTED
- * - Engages a short global cooldown if both models report quota exhaustion
- */
-async function generateGeminiGroundedContent(
-  ai: GoogleGenAI,
-  params: {
-    contents: string;
-    systemInstruction: string;
-    useSearch?: boolean;
-  }
-) {
-  if (Date.now() < geminiGlobalQuotaCooldownUntil) {
-    throw new GeminiQuotaExhaustedError();
-  }
-
-  const candidateModels: Array<{ model: string; thinkingLevel: ThinkingLevel }> = [
-    { model: 'gemini-4-hydrogen', thinkingLevel: ThinkingLevel.LOW },
-    { model: 'gemini-3.1-flash-lite', thinkingLevel: ThinkingLevel.MINIMAL },
-  ];
-
-  for (let i = 0; i < candidateModels.length; i++) {
-    const { model, thinkingLevel } = candidateModels[i];
-    try {
-      return await ai.models.generateContent({
-        model,
-        contents: params.contents,
-        config: {
-          systemInstruction: params.systemInstruction,
-          ...(params.useSearch !== false ? { tools: [{ googleSearch: {} }] } : {}),
-          thinkingConfig: { thinkingLevel },
-        },
-      });
-    } catch (err) {
-      if (isGeminiQuotaError(err)) {
-        if (i < candidateModels.length - 1) continue;
-        geminiGlobalQuotaCooldownUntil = Date.now() + GEMINI_QUOTA_COOLDOWN_MS;
-        throw new GeminiQuotaExhaustedError();
-      }
-      throw err;
-    }
-  }
-
-  throw new GeminiQuotaExhaustedError();
-}
 
 async function fetchLiveOceanTurmoil() {
   const now = new Date();
-  const todayIso = now.toISOString().slice(0, 10);
   const windowHours = 48;
 
   // 1. Live telemetry (NASA EONET + GDACS TC/TS/FL + USGS M5.2+ 48h ocean/coastal)
@@ -896,96 +762,14 @@ async function fetchLiveOceanTurmoil() {
           return d;
         });
 
-  // 2. Live 24–48h Global Maritime / Ocean Turmoil News via Gemini Google Search Grounding
-  const ai = getGeminiClient();
-  const geminiNewsPromise = (async () => {
-    if (!ai) return null;
-
-    const prompt = [
-      `Today is ${todayIso} (UTC ${now.toISOString()}).`,
-      `Search the web for VERIFIED real-world oceanic, marine, and coastal turmoil events that occurred or remained actively reported in the news within the LAST 24 TO 48 HOURS worldwide.`,
-      `Specifically look for:`,
-      `1. Tsunami warnings, tsunami advisories, or offshore tsunami-generating earthquakes`,
-      `2. Active tropical cyclones, hurricanes, typhoons, or severe tropical storms over ocean basins`,
-      `3. Major coastal storm surges, severe marine gale/high-surf warnings, or destructive coastal wave flooding`,
-      `4. Submarine volcanic eruptions or strong offshore sea earthquakes (M5.5+)`,
-      `ONLY report REAL events verified in the last 24–48 hours. If global seas are largely calm with few or zero major marine events, return only the real ones (or an empty array if truly none). NEVER fabricate or recycle old historical storms.`,
-      `Return ONLY a valid JSON object matching this exact schema (no prose outside the JSON):`,
-      `{`,
-      `  "briefSummary": "One crisp factual sentence summarizing real global ocean and coastal turmoil conditions over the last 24–48 hours.",`,
-      `  "events": [`,
-      `    {`,
-      `      "title": "Short event name (e.g., Tropical Cyclone X or Japan Tsunami Advisory)",`,
-      `      "kind": "tsunami | cyclone | storm_surge | marine_gale | seismic_sea",`,
-      `      "lon": 141.5,`,
-      `      "lat": 37.2,`,
-      `      "radiusDeg": 12,`,
-      `      "intensity": 0.85,`,
-      `      "headline": "Concise factual news headline from the last 24–48h",`,
-      `      "summary": "1–2 sentence factual summary of sea conditions and coastal impact.",`,
-      `      "region": "Ocean basin or affected coastline",`,
-      `      "hoursAgo": 6,`,
-      `      "sourceName": "News outlet or meteorological agency"`,
-      `    }`,
-      `  ]`,
-      `}`,
-    ].join('\n');
-
-    try {
-      const response = await generateGeminiGroundedContent(ai, {
-        contents: prompt,
-        systemInstruction:
-          'You are a marine meteorologist and ocean-hazards news desk analyst. Use Google Search to verify strictly factual oceanic and coastal events from the last 24 to 48 hours. Output strict JSON only. Never invent fake tsunamis or cyclones.',
-      });
-
-      const parsed = extractJsonObject<{
-        briefSummary?: unknown;
-        events?: unknown[];
-      }>(response.text ?? '');
-      const groundingSources = extractGroundingSources(response);
-      const normalized = normalizeNewsTurmoilEvents(parsed?.events ?? [], now.getTime(), windowHours);
-
-      if (groundingSources.length > 0) {
-        normalized.forEach((ev, idx) => {
-          if (!ev.sourceUrl) {
-            const matched = groundingSources[idx % groundingSources.length];
-            if (matched) ev.sourceUrl = matched.uri;
-          }
-        });
-      }
-
-      return {
-        briefSummary:
-          typeof parsed?.briefSummary === 'string' && parsed.briefSummary.trim()
-            ? stripHtmlTags(parsed.briefSummary).slice(0, 260)
-            : '',
-        events: normalized,
-        sources: groundingSources,
-      };
-    } catch (err) {
-      if (isGeminiQuotaError(err)) {
-        console.warn(
-          '[LEFATSHE.WORLD /api/ocean-turmoil] Gemini search grounding temporarily paused due to API quota (429); continuing with live NASA EONET, GDACS, USGS, and 48h Maritime News RSS feeds.'
-        );
-        return null;
-      }
-      console.warn(
-        '[LEFATSHE.WORLD /api/ocean-turmoil] Gemini news grounding unavailable:',
-        err instanceof Error ? err.message : String(err)
-      );
-      return null;
-    }
-  })();
-
-  // 3. Live 48h Google News RSS maritime headlines for verified news-informed turmoil & citations
+  // 2. Live 48h Google News RSS maritime headlines for verified news-informed turmoil & citations
   const rssPromise = fetchGoogleNewsRss(
     '(tsunami OR cyclone OR typhoon OR hurricane OR "storm surge" OR "high surf warning") when:2d',
     12
   );
 
-  const [disruptionsRes, newsRes, rssRes] = await Promise.allSettled([
+  const [disruptionsRes, rssRes] = await Promise.allSettled([
     disruptionsPromise,
-    geminiNewsPromise,
     rssPromise,
   ]);
 
@@ -997,18 +781,12 @@ async function fetchLiveOceanTurmoil() {
     now.getTime()
   );
 
-  const newsData = newsRes.status === 'fulfilled' ? newsRes.value : null;
-  const geminiNewsEvents = newsData?.events ?? [];
   const rssItems = rssRes.status === 'fulfilled' ? rssRes.value : [];
   const rssNewsEvents = extractOceanTurmoilFromRssItems(rssItems, now.getTime(), windowHours);
 
-  const combinedNewsEvents = [...geminiNewsEvents, ...rssNewsEvents];
-  const merged = mergeOceanTurmoilEvents(combinedNewsEvents, telemetryTurmoil, 12);
+  const merged = mergeOceanTurmoilEvents(rssNewsEvents, telemetryTurmoil, 12);
 
   const sourcesUsed: string[] = [];
-  if (newsData && (newsData.sources.length > 0 || geminiNewsEvents.length > 0)) {
-    sourcesUsed.push('24–48h Global Marine News (Search Grounded)');
-  }
   if (rssItems.length > 0) {
     sourcesUsed.push('Google News Maritime Feed (48h)');
   }
@@ -1025,7 +803,6 @@ async function fetchLiveOceanTurmoil() {
     seenUris.add(uri);
     allSources.push({ title: title || 'Source', uri });
   };
-  for (const s of newsData?.sources ?? []) addSource(s.title, s.uri);
   for (const ev of merged) addSource(ev.sourceName, ev.sourceUrl);
   for (const r of rssItems.slice(0, 5)) addSource(r.sourceName, r.link);
 
@@ -1040,7 +817,7 @@ async function fetchLiveOceanTurmoil() {
 
   return {
     events: merged,
-    briefSummary: newsData?.briefSummary || fallbackBrief,
+    briefSummary: fallbackBrief,
     windowHours,
     sources: allSources.slice(0, 12),
     sourcesUsed,
@@ -1067,7 +844,7 @@ export async function createExpressApp(options?: {
         res.set('Retry-After', String(decision.retryAfterSec));
         res.status(429).json({
           error:
-            'Live AI briefings are temporarily rate-limited so the shared quota stays available. World Bank statistics, search, and compare keep working. Try again shortly.',
+            'Live briefings are temporarily rate-limited to keep public feeds responsive. World Bank statistics, search, and compare keep working. Try again shortly.',
           retryAfterSec: decision.retryAfterSec,
         });
         return;
@@ -1327,7 +1104,6 @@ export async function createExpressApp(options?: {
       status: 'ok',
       service: 'LEFATSHE.WORLD',
       timestamp: new Date().toISOString(),
-      geminiConfigured: Boolean(process.env.GEMINI_API_KEY?.trim()),
     });
   });
 
@@ -1901,33 +1677,9 @@ export async function createExpressApp(options?: {
       return;
 
     } catch (err) {
-      const rawMessage =
-        err instanceof Error ? err.message : 'Unable to generate live 2026 intelligence brief.';
-
-      if (isGeminiQuotaError(err)) {
-        console.warn('[TerraPulse /api/briefing] Gemini API quota reached (429).');
-        res.status(429).json({
-          error:
-            'Gemini API rate limit or quota has been reached. You can check quota limits or select a billing-enabled API key in Settings > Secrets, then retry.',
-        });
-        return;
-      }
       console.error('[TerraPulse /api/briefing error]', err);
-
-      if (
-        rawMessage.includes('PERMISSION_DENIED') ||
-        rawMessage.includes('API_KEY_INVALID') ||
-        rawMessage.includes('"code":403')
-      ) {
-        res.status(403).json({
-          error:
-            'Gemini API key is missing or unauthorized. Please verify your API key in Settings > Secrets.',
-        });
-        return;
-      }
-
       res.status(502).json({
-        error: 'Unable to complete the live 2026 web-grounded briefing right now. Please try again.',
+        error: 'Unable to complete the live public briefing right now. Please try again.',
       });
     }
   });
@@ -2098,33 +1850,9 @@ export async function createExpressApp(options?: {
       return;
 
     } catch (err) {
-      const rawMessage =
-        err instanceof Error ? err.message : 'Unable to generate live industry deep-dive.';
-
-      if (isGeminiQuotaError(err)) {
-        console.warn('[TerraPulse /api/sector-deep-dive] Gemini API quota reached (429).');
-        res.status(429).json({
-          error:
-            'Gemini API rate limit or quota has been reached. Check quota limits or select a billing-enabled API key in Settings > Secrets, then retry.',
-        });
-        return;
-      }
       console.error('[TerraPulse /api/sector-deep-dive error]', err);
-
-      if (
-        rawMessage.includes('PERMISSION_DENIED') ||
-        rawMessage.includes('API_KEY_INVALID') ||
-        rawMessage.includes('"code":403')
-      ) {
-        res.status(403).json({
-          error:
-            'Gemini API key is missing or unauthorized. Please verify your API key in Settings > Secrets.',
-        });
-        return;
-      }
-
       res.status(502).json({
-        error: 'Unable to complete the live search-grounded sector deep-dive right now. Please try again.',
+        error: 'Unable to complete the live sector deep-dive right now. Please try again.',
       });
     }
   });
@@ -2180,12 +1908,7 @@ export async function createExpressApp(options?: {
       return;
 
     } catch (err) {
-      const quotaHit = isGeminiQuotaError(err);
-      if (quotaHit) {
-        console.warn('[TerraPulse /api/ai-intelligence] Gemini API quota reached (429); serving verified Oxford Insights / ITU baseline.');
-      } else {
-        console.error('[TerraPulse /api/ai-intelligence error]', err);
-      }
+      console.error('[TerraPulse /api/ai-intelligence error]', err);
       const body = (req.body ?? {}) as {
         iso3?: unknown;
         countryName?: unknown;
@@ -2240,13 +1963,6 @@ export async function createExpressApp(options?: {
           generatedAt: new Date().toISOString(),
         };
         res.json(fallbackPayload);
-        return;
-      }
-      if (quotaHit) {
-        res.status(429).json({
-          error:
-            'Gemini API quota reached temporarily. You can select a billing-enabled API key in Settings > Secrets, then retry.',
-        });
         return;
       }
       res.status(502).json({ error: 'Unable to fetch live AI adoption intelligence right now.' });
@@ -2307,11 +2023,7 @@ export async function createExpressApp(options?: {
       return;
 
     } catch (err) {
-      if (isGeminiQuotaError(err)) {
-        console.warn('[TerraPulse /api/trends-sentiment] Gemini API quota reached (429); serving live Google News RSS feed.');
-      } else {
-        console.error('[TerraPulse /api/trends-sentiment error]', err);
-      }
+      console.error('[TerraPulse /api/trends-sentiment error]', err);
       const body = (req.body ?? {}) as {
         iso2?: unknown;
         iso3?: unknown;
@@ -2602,14 +2314,6 @@ export async function createExpressApp(options?: {
       return;
 
     } catch (err) {
-      if (isGeminiQuotaError(err)) {
-        console.warn('[TerraPulse /api/sector-workforce] Gemini API quota reached (429).');
-        res.status(429).json({
-          error:
-            'Gemini API rate limit or quota has been reached. You can select a billing-enabled API key in Settings > Secrets, then click Refresh.',
-        });
-        return;
-      }
       console.error('[TerraPulse /api/sector-workforce error]', err);
       res.status(502).json({ error: 'Unable to fetch live sector workforce intelligence right now.' });
     }
@@ -4056,6 +3760,114 @@ export async function createExpressApp(options?: {
         );
         res.status(502).json({ error: 'Unable to connect to live radio stream.' });
       }
+    }
+  });
+
+  // SSRF-hardened Reader View extractor for external links opened inside InAppLinkWindow
+  app.get('/api/link-reader', async (req, res) => {
+    const rawUrl = typeof req.query.url === 'string' ? req.query.url.trim() : '';
+    const validated = await validatePublicStreamTarget(rawUrl);
+    if (!validated) {
+      res.status(400).json({ error: 'Invalid or disallowed URL for reader view.' });
+      return;
+    }
+
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 9_000);
+    try {
+      let currentUrl = validated.toString();
+      let upstream: Response | null = null;
+      for (let hop = 0; hop < 4; hop++) {
+        const response = await fetch(currentUrl, {
+          signal: controller.signal,
+          redirect: 'manual',
+          headers: {
+            'User-Agent': 'LEFATSHE.WORLD/2.0 (in-app-reader)',
+            Accept: 'text/html, application/xhtml+xml;q=0.9, text/plain;q=0.8',
+          },
+        });
+        if (response.status >= 300 && response.status < 400) {
+          const location = response.headers.get('location');
+          response.body?.cancel().catch(() => {});
+          if (!location) {
+            upstream = response;
+            break;
+          }
+          const nextUrl = new URL(location, currentUrl).toString();
+          const nextValidated = await validatePublicStreamTarget(nextUrl);
+          if (!nextValidated) {
+            clearTimeout(timer);
+            res.status(403).json({ error: 'Blocked redirect to disallowed host.' });
+            return;
+          }
+          currentUrl = nextValidated.toString();
+          continue;
+        }
+        upstream = response;
+        break;
+      }
+      clearTimeout(timer);
+
+      if (!upstream || !upstream.ok) {
+        res.status(502).json({ error: 'Unable to retrieve readable text from this page.' });
+        return;
+      }
+
+      const html = (await upstream.text()).slice(0, 350_000);
+      const decodeEntities = (input: string) =>
+        input
+          .replace(/&nbsp;/gi, ' ')
+          .replace(/&amp;/gi, '&')
+          .replace(/&lt;/gi, '<')
+          .replace(/&gt;/gi, '>')
+          .replace(/&quot;/gi, '"')
+          .replace(/&#39;/gi, "'")
+          .replace(/&#(\d+);/g, (_m, n) => String.fromCharCode(Number(n)))
+          .replace(/\s+/g, ' ')
+          .trim();
+
+      const titleMatch = html.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
+      const descMatch =
+        html.match(/<meta[^>]+name=["']description["'][^>]+content=["']([^"']+)["']/i) ||
+        html.match(/<meta[^>]+content=["']([^"']+)["'][^>]+name=["']description["']/i) ||
+        html.match(/<meta[^>]+property=["']og:description["'][^>]+content=["']([^"']+)["']/i);
+      const siteMatch = html.match(
+        /<meta[^>]+property=["']og:site_name["'][^>]+content=["']([^"']+)["']/i
+      );
+
+      const cleanedHtml = html
+        .replace(/<script[\s\S]*?<\/script>/gi, ' ')
+        .replace(/<style[\s\S]*?<\/style>/gi, ' ')
+        .replace(/<noscript[\s\S]*?<\/noscript>/gi, ' ')
+        .replace(/<svg[\s\S]*?<\/svg>/gi, ' ');
+
+      const paragraphs: string[] = [];
+      const pRegex = /<p\b[^>]*>([\s\S]*?)<\/p>/gi;
+      let m: RegExpExecArray | null;
+      while ((m = pRegex.exec(cleanedHtml)) !== null && paragraphs.length < 32) {
+        const text = decodeEntities(m[1].replace(/<[^>]+>/g, ' '));
+        if (text.length >= 45 && !paragraphs.includes(text)) {
+          paragraphs.push(text);
+        }
+      }
+
+      const xfo = (upstream.headers.get('x-frame-options') || '').toLowerCase();
+      const csp = (upstream.headers.get('content-security-policy') || '').toLowerCase();
+      const frameBlockedHint =
+        xfo.includes('deny') || xfo.includes('sameorigin') || csp.includes('frame-ancestors');
+
+      res.setHeader('Cache-Control', 'public, max-age=300');
+      res.json({
+        url: currentUrl,
+        title: titleMatch ? decodeEntities(titleMatch[1]) : validated.hostname,
+        description: descMatch ? decodeEntities(descMatch[1]) : '',
+        siteName: siteMatch ? decodeEntities(siteMatch[1]) : validated.hostname.replace(/^www\./i, ''),
+        paragraphs,
+        frameBlockedHint,
+      });
+    } catch {
+      clearTimeout(timer);
+      res.status(502).json({ error: 'Timed out while loading reader view for this page.' });
     }
   });
 

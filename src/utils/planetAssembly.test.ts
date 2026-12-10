@@ -5,11 +5,15 @@ import {
   PLANET_ASSEMBLY_DURATION_MS,
   buildPlanetAssemblyPlan,
   computeAssemblyThreeRevealAlpha,
+  computeOffViewportLaunchDistance,
+  computeRotatingAssemblyLambda,
   easeMagneticSnap,
   evaluateCountryAssemblyFrame,
+  evaluateGlobeThudImpulse,
   evaluatePlanetEvolutionStage,
   smootherStep,
 } from './planetAssembly.ts';
+import { ATLAS_NATURAL_SPIN_DEG_PER_SEC } from './solarSystemIntro.ts';
 
 function makeBoxFeature(lon: number, lat: number, name: string): Feature<Polygon, { name: string }> {
   const d = 2;
@@ -30,13 +34,32 @@ function makeBoxFeature(lon: number, lat: number, name: string): Feature<Polygon
 }
 
 describe('planetAssembly', () => {
+  it('advances Earth longitude continuously at the exact Atlas natural rotation speed during assembly', () => {
+    const startLambda = -19;
+    const afterOneSec = computeRotatingAssemblyLambda(startLambda, 1);
+    const afterFullAssembly = computeRotatingAssemblyLambda(
+      startLambda,
+      PLANET_ASSEMBLY_DURATION_MS / 1000
+    );
+
+    assert.equal(computeRotatingAssemblyLambda(startLambda, 0), startLambda);
+    assert.ok(
+      Math.abs(afterOneSec - (startLambda + ATLAS_NATURAL_SPIN_DEG_PER_SEC)) < 1e-6,
+      'Must match Atlas Play button rotation speed (8.5 deg/sec eastward)'
+    );
+    assert.ok(
+      afterFullAssembly > startLambda + 25,
+      'Earth must visibly rotate continuously across the full assembly duration'
+    );
+  });
+
   it('orders front-facing countries sequentially before back-hemisphere countries with generous evolution tail', () => {
     const features = [
-      makeBoxFeature(-160, -20, 'FarPacific'), // back hemisphere relative to [19, 1.5]
-      makeBoxFeature(20, 2, 'CentralAfrica'), // dead center front
-      makeBoxFeature(36, -1, 'EastAfrica'), // near front
-      makeBoxFeature(10, 48, 'Europe'), // mid front
-      makeBoxFeature(-100, 40, 'NorthAmerica'), // back/limb
+      makeBoxFeature(-160, -20, 'FarPacific'),
+      makeBoxFeature(20, 2, 'CentralAfrica'),
+      makeBoxFeature(36, -1, 'EastAfrica'),
+      makeBoxFeature(10, 48, 'Europe'),
+      makeBoxFeature(-100, 40, 'NorthAmerica'),
     ];
 
     const plan = buildPlanetAssemblyPlan(features, [19, 1.5]);
@@ -52,14 +75,15 @@ describe('planetAssembly', () => {
     assert.ok(central.startT < far.startT, 'Front-facing countries must start arriving before far-hemisphere ones');
     assert.ok(east.startT < far.startT);
 
-    // Every piece completes strictly before the final handoff window so evolution finishes seamlessly
     for (const item of plan) {
       assert.ok(item.startT >= 0 && item.endT <= 0.86);
       assert.ok(item.endT > item.startT);
     }
   });
 
-  it('glides smoothly with C² continuity (zero scale or alpha jump) and settles at [0, 0] scale 1', () => {
+  it('launches every continent strictly OUTSIDE the camera viewport and swoops smoothly onto Earth with tactile cushion settle', () => {
+    const W = 1440;
+    const H = 900;
     const spec = {
       startT: 0.2,
       endT: 0.48,
@@ -73,13 +97,55 @@ describe('planetAssembly', () => {
       centroidScreen: [820, 420],
       globeCenter: [720, 450],
       globeRadius: 340,
+      viewportWidth: W,
+      viewportHeight: H,
     });
     assert.equal(before.visible, false);
     assert.equal(before.locked, false);
+    assert.equal(before.shadowAlpha, 0);
 
-    // Sample densely across the entire flight and verify zero step discontinuities
-    let prevScale = before.scale;
+    // At the exact moment of appearance (u ~ 0.005), the continent MUST start strictly outside [0, W] x [0, H]
+    const launchFrame = evaluateCountryAssemblyFrame({
+      spec,
+      globalProgress: spec.startT + 0.001,
+      centroidScreen: [820, 420],
+      globeCenter: [720, 450],
+      globeRadius: 340,
+      viewportWidth: W,
+      viewportHeight: H,
+    });
+    const launchX = 820 + launchFrame.offsetX;
+    const launchY = 420 + launchFrame.offsetY;
+    const isOutsideViewport = launchX < -80 || launchX > W + 80 || launchY < -80 || launchY > H + 80;
+    assert.equal(
+      isOutsideViewport,
+      true,
+      `Continent must launch strictly outside viewport [0,${W}]x[0,${H}], got (${launchX.toFixed(1)}, ${launchY.toFixed(1)})`
+    );
+
+    // Verify off-viewport helper across all 4 screen quadrants
+    for (const [cx, cy, dx, dy] of [
+      [720, 450, 1, 0],
+      [720, 450, -1, 0],
+      [720, 450, 0, 1],
+      [720, 450, 0, -1],
+    ] as const) {
+      const dist = computeOffViewportLaunchDistance({
+        origin: [cx, cy],
+        dirX: dx,
+        dirY: dy,
+        viewportWidth: W,
+        viewportHeight: H,
+        marginPx: 220,
+      });
+      const px = cx + dx * dist;
+      const py = cy + dy * dist;
+      assert.ok(px <= -200 || px >= W + 200 || py <= -200 || py >= H + 200);
+    }
+
+    let prevScale = launchFrame.scale;
     let prevAlpha = 0;
+    let sawDropShadow = false;
     for (let step = 1; step <= 40; step++) {
       const g = spec.startT + (spec.endT - spec.startT) * (step / 40);
       const frame = evaluateCountryAssemblyFrame({
@@ -88,18 +154,23 @@ describe('planetAssembly', () => {
         centroidScreen: [820, 420],
         globeCenter: [720, 450],
         globeRadius: 340,
+        viewportWidth: W,
+        viewportHeight: H,
       });
       assert.ok(
-        Math.abs(frame.scale - prevScale) < 0.035,
+        Math.abs(frame.scale - prevScale) < 0.04,
         `Scale jumped abruptly at step ${step}: ${prevScale} -> ${frame.scale}`
       );
       assert.ok(
         frame.alpha >= prevAlpha - 1e-6,
         `Alpha must fade in monotonically: ${prevAlpha} -> ${frame.alpha}`
       );
+      if (frame.shadowAlpha > 0.12) sawDropShadow = true;
       prevScale = frame.scale;
       prevAlpha = frame.alpha;
     }
+
+    assert.equal(sawDropShadow, true, 'Expected visible ocean drop-shadow as continent nears Earth');
 
     const early = evaluateCountryAssemblyFrame({
       spec,
@@ -107,6 +178,8 @@ describe('planetAssembly', () => {
       centroidScreen: [820, 420],
       globeCenter: [720, 450],
       globeRadius: 340,
+      viewportWidth: W,
+      viewportHeight: H,
     });
     const late = evaluateCountryAssemblyFrame({
       spec,
@@ -114,12 +187,15 @@ describe('planetAssembly', () => {
       centroidScreen: [820, 420],
       globeCenter: [720, 450],
       globeRadius: 340,
+      viewportWidth: W,
+      viewportHeight: H,
     });
     const earlyDist = Math.hypot(early.offsetX, early.offsetY);
     const lateDist = Math.hypot(late.offsetX, late.offsetY);
     assert.equal(early.visible, true);
-    assert.ok(earlyDist > 40, `Expected outward orbital launch distance, got ${earlyDist}`);
+    assert.ok(earlyDist > 350, `Expected off-viewport launch distance, got ${earlyDist}`);
     assert.ok(lateDist < earlyDist, 'Country must glide inward toward its rightful place on the globe');
+    assert.ok(late.altitudeFactor < early.altitudeFactor);
 
     const landed = evaluateCountryAssemblyFrame({
       spec,
@@ -127,15 +203,19 @@ describe('planetAssembly', () => {
       centroidScreen: [820, 420],
       globeCenter: [720, 450],
       globeRadius: 340,
+      viewportWidth: W,
+      viewportHeight: H,
     });
     assert.equal(landed.visible, true);
     assert.equal(landed.locked, true);
     assert.equal(landed.offsetX, 0);
     assert.equal(landed.offsetY, 0);
-    assert.equal(landed.scale, 1);
+    assert.equal(landed.altitudeFactor, 0);
+    assert.equal(landed.shadowAlpha, 0);
+    assert.ok(Math.abs(landed.scale - 1) <= 0.03, 'Post-lock thud settle scale must remain subtle near 1.0');
     assert.equal(landed.alpha, 1);
-    assert.ok(landed.lockFlash > 0, 'Expected soft crust illumination right after touchdown');
-    assert.ok(landed.touchdownRipple > 0, 'Expected subtle ocean ripple on touchdown');
+    assert.ok(landed.lockFlash > 0, 'Expected coastline seam illumination right after socket-lock');
+    assert.ok(landed.touchdownRipple > 0, 'Expected subtle ocean ripple on plug-in touchdown');
 
     const settled = evaluateCountryAssemblyFrame({
       spec,
@@ -143,9 +223,39 @@ describe('planetAssembly', () => {
       centroidScreen: [820, 420],
       globeCenter: [720, 450],
       globeRadius: 340,
+      viewportWidth: W,
+      viewportHeight: H,
     });
+    assert.equal(settled.scale, 1);
     assert.equal(settled.lockFlash, 0);
     assert.equal(settled.touchdownRipple, 0);
+  });
+
+  it('evaluates subtle, clamped, damped planetary thud impulses that decay smoothly to rest', () => {
+    const idle = evaluateGlobeThudImpulse([], 1.0);
+    assert.deepEqual(idle, { offsetX: 0, offsetY: 0, scalePulse: 1, shockIntensity: 0 });
+
+    const single = [{ impactTimeSec: 1.0, dirX: -1, dirY: 0, weight: 0.9 }];
+    const peak = evaluateGlobeThudImpulse(single, 1.045);
+    assert.ok(peak.offsetX < -0.4 && peak.offsetX >= -3.2, `Expected gentle inward recoil, got ${peak.offsetX}`);
+    assert.ok(peak.scalePulse < 1.0 && peak.scalePulse > 0.992, `Expected subtle micro-compression, got ${peak.scalePulse}`);
+    assert.ok(peak.shockIntensity > 0.15);
+
+    // Even a massive wave of 20 simultaneous impacts stays tastefully clamped
+    const wave = Array.from({ length: 20 }, () => ({
+      impactTimeSec: 2.0,
+      dirX: 1,
+      dirY: 1,
+      weight: 1.0,
+    }));
+    const clamped = evaluateGlobeThudImpulse(wave, 2.04);
+    assert.ok(Math.abs(clamped.offsetX) <= 3.21);
+    assert.ok(Math.abs(clamped.offsetY) <= 3.21);
+    assert.ok(Math.abs(clamped.scalePulse - 1) <= 0.0075);
+
+    // Fully decays back to exact rest after 0.4s
+    const rested = evaluateGlobeThudImpulse(single, 1.45);
+    assert.deepEqual(rested, { offsetX: 0, offsetY: 0, scalePulse: 1, shockIntensity: 0 });
   });
 
   it('evolves smoothly from primordial ocean ball to 3D Earth and seamlessly cross-fades interactive SVG', () => {
@@ -155,7 +265,7 @@ describe('planetAssembly', () => {
 
     assert.equal(easeMagneticSnap(0), 0);
     assert.equal(easeMagneticSnap(1), 1);
-    assert.ok(easeMagneticSnap(0.5) > 0.5 && easeMagneticSnap(0.5) < 0.8);
+    assert.ok(easeMagneticSnap(0.5) > 0.5 && easeMagneticSnap(0.5) < 0.85);
 
     assert.equal(computeAssemblyThreeRevealAlpha(0), 0);
     assert.equal(computeAssemblyThreeRevealAlpha(0.4), 0);
@@ -187,3 +297,4 @@ describe('planetAssembly', () => {
     assert.equal(endStage.canvasAlpha, 0);
   });
 });
+

@@ -503,8 +503,8 @@ function mountCanvas2DOrthographicGlobe(
         ctx.lineWidth = 0.9;
         ctx.stroke();
       }
-      // Periodic random orange country heatmap & border flashes (dark/light atlas themes only)
-      if (!isSat && !prefersReducedMotion && eligibleIndices.length > 0) {
+      // Periodic random orange country heatmap & border flashes across Dark, Light & Satellite views
+      if (!prefersReducedMotion && eligibleIndices.length > 0) {
         const stepped = stepHeatmapPulses(
           pulseState,
           now,
@@ -519,17 +519,17 @@ function mountCanvas2DOrthographicGlobe(
           if (alpha <= 0.01) continue;
           const feat = worldGeo.features[pulse.countryIndex];
           if (!feat) continue;
-          const colors = getHeatmapPulseColors(pulse.variant, alpha, isLight);
+          const colors = getHeatmapPulseColors(pulse.variant, alpha, isLight, isSat);
           ctx.beginPath();
           path(feat);
           ctx.fillStyle = colors.fill;
           ctx.fill();
           ctx.strokeStyle = colors.outerBorder;
-          ctx.lineWidth = 4.2;
+          ctx.lineWidth = isSat ? 4.6 : 4.2;
           ctx.lineJoin = 'round';
           ctx.stroke();
           ctx.strokeStyle = colors.innerBorder;
-          ctx.lineWidth = 1.7;
+          ctx.lineWidth = isSat ? 2.0 : 1.7;
           ctx.stroke();
         }
       }
@@ -766,7 +766,7 @@ export function LandingAtlasBackdrop({ theme }: { theme: VisualTheme }) {
     heatmapTex.needsUpdate = true;
 
     const heatmapGeo = new THREE.SphereGeometry(
-      GLOBE_RADIUS * 1.0038,
+      GLOBE_RADIUS * 1.0165,
       isSoftwareGl ? 48 : 64,
       isSoftwareGl ? 36 : 48
     );
@@ -777,6 +777,7 @@ export function LandingAtlasBackdrop({ theme }: { theme: VisualTheme }) {
       toneMapped: false,
     });
     const heatmapMesh = new THREE.Mesh(heatmapGeo, heatmapMat);
+    heatmapMesh.renderOrder = 2;
     globeGroup.add(heatmapMesh);
 
     // Subtle drifting cloud veil
@@ -915,10 +916,10 @@ export function LandingAtlasBackdrop({ theme }: { theme: VisualTheme }) {
       atmoUniforms.uIntensity.value = isLight ? 0.42 : isSat ? 0.96 : 0.76;
       cloudMat.opacity = isLight ? 0.32 : isSat ? 0.72 : 0.46;
 
-      // In Satellite mode, hide cartographic wire rings & neon orange flashes so Earth reads as authentic orbital imagery
+      // In Satellite mode, hide cartographic wire rings while keeping blinking country border flashes active
       ring1.visible = !isSat;
       ring2.visible = !isSat;
-      heatmapMesh.visible = !isSat;
+      heatmapMesh.visible = true;
       starfield.visible = isSat;
 
       ringMat1.color.setHex(isLight ? 0x0284c7 : 0x38bdf8);
@@ -1133,20 +1134,21 @@ export function LandingAtlasBackdrop({ theme }: { theme: VisualTheme }) {
           if (stepped.changed) {
             heatmapCtx.clearRect(0, 0, HEATMAP_TEX_W, HEATMAP_TEX_H);
             const isLightNow = themeRef.current === 'light';
+            const isSatNow = themeRef.current === 'photoreal';
             for (const pulse of heatmapPulseState.pulses) {
               const alpha = computeHeatmapPulseAlpha(pulse, nowMs);
               if (alpha <= 0.01) continue;
               const cachedPath = countryHeatmapPaths.get(pulse.countryIndex);
               if (!cachedPath) continue;
-              const colors = getHeatmapPulseColors(pulse.variant, alpha, isLightNow);
+              const colors = getHeatmapPulseColors(pulse.variant, alpha, isLightNow, isSatNow);
               heatmapCtx.fillStyle = colors.fill;
               heatmapCtx.fill(cachedPath);
               heatmapCtx.strokeStyle = colors.outerBorder;
-              heatmapCtx.lineWidth = 4.2;
+              heatmapCtx.lineWidth = isSatNow ? 4.8 : 4.2;
               heatmapCtx.lineJoin = 'round';
               heatmapCtx.stroke(cachedPath);
               heatmapCtx.strokeStyle = colors.innerBorder;
-              heatmapCtx.lineWidth = 1.7;
+              heatmapCtx.lineWidth = isSatNow ? 2.1 : 1.7;
               heatmapCtx.stroke(cachedPath);
             }
             heatmapTex.needsUpdate = true;

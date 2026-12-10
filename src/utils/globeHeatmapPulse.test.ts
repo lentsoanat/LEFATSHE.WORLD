@@ -76,4 +76,18 @@ test('getHeatmapPulseColors returns warm orange fill and glowing border rgba val
   assert.match(darkColors.outerBorder, /^rgba\(249, 115, 22,/);
   assert.match(lightColors.fill, /^rgba\(245, 158, 11,/);
   assert.match(lightColors.innerBorder, /^rgba\(253, 224, 71,/);
+
+  const satColors = getHeatmapPulseColors('orange', 0.85, false, true);
+  assert.match(satColors.fill, /^rgba\(249, 115, 22,/);
+  assert.match(satColors.outerBorder, /^rgba\(249, 115, 22,/);
+  assert.match(satColors.innerBorder, /^rgba\(255, 237, 213,/);
+  const parseAlpha = (rgba: string) => Number(rgba.split(',')[3]?.replace(')', '').trim());
+  assert.ok(
+    parseAlpha(satColors.fill) < parseAlpha(darkColors.fill),
+    'satellite mode should keep interior fill lighter to preserve terrain clarity'
+  );
+  assert.ok(
+    parseAlpha(satColors.outerBorder) > parseAlpha(darkColors.outerBorder),
+    'satellite mode should boost border visibility so blinking borders pop crisply'
+  );
 });
