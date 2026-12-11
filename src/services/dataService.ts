@@ -1267,3 +1267,31 @@ export async function fetchCountryRadioStations(
     throw err;
   }
 }
+
+const FX_RATES_CLIENT_TTL_MS = 1000 * 60 * 30;
+
+export async function fetchFxRates(
+  forceRefresh = false
+): Promise<import('../utils/dailyDesk').FxRatesSnapshot> {
+  const cacheKey = 'fx_rates_usd_v1';
+  if (!forceRefresh) {
+    const cached = readCache<import('../utils/dailyDesk').FxRatesSnapshot>(
+      cacheKey,
+      FX_RATES_CLIENT_TTL_MS
+    );
+    if (cached?.data?.rates) {
+      return cached.data;
+    }
+  }
+
+  const res = await fetch(`/api/fx-rates${forceRefresh ? '?refresh=1' : ''}`);
+  if (!res.ok) {
+    const stale = readCacheStale<import('../utils/dailyDesk').FxRatesSnapshot>(cacheKey);
+    if (stale?.data?.rates) return stale.data;
+    throw new Error(`FX rates request failed (${res.status})`);
+  }
+  const payload = (await res.json()) as import('../utils/dailyDesk').FxRatesSnapshot;
+  writeCache(cacheKey, payload);
+  return payload;
+}
+

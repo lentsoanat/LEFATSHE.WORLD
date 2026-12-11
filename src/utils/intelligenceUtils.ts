@@ -565,7 +565,8 @@ export function parseDeepLinkSearchParams(search: string): DeepLinkState {
     panel === 'weather' ||
     panel === 'tv' ||
     panel === 'radio' ||
-    panel === 'industries'
+    panel === 'industries' ||
+    panel === 'desk'
   ) {
     out.panel = panel;
   }

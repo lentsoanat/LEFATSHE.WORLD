@@ -3,6 +3,7 @@ import {
   ArrowRight,
   BarChart3,
   BookOpen,
+  Clock,
   CloudLightning,
   Compass,
   ExternalLink,
@@ -13,7 +14,6 @@ import {
   Newspaper,
   Radio,
   Satellite,
-  Ship,
   Sparkles,
   Sun,
 } from 'lucide-react';
@@ -106,6 +106,17 @@ const APP_FEATURES: FeatureCard[] = [
     accentLight: 'text-cyan-800 bg-cyan-500/12 border-cyan-600/25',
   },
   {
+    title: 'Everyday World Desk',
+    meta: 'World Clocks · Live ECB FX · Flights',
+    description:
+      'Pin your everyday countries to track live local times and shared working-hours overlap, convert currencies at live European Central Bank rates, and estimate nonstop flights and jet lag.',
+    query: 'panel=desk',
+    ctaLabel: 'Open World Desk',
+    Icon: Clock,
+    accentDark: 'text-emerald-300 bg-emerald-500/15 border-emerald-400/25',
+    accentLight: 'text-emerald-800 bg-emerald-500/12 border-emerald-600/25',
+  },
+  {
     title: 'Live World Radio Stations',
     meta: 'Up to 20 Live Broadcasts / Country',
     description:
@@ -117,10 +128,10 @@ const APP_FEATURES: FeatureCard[] = [
     accentLight: 'text-sky-800 bg-sky-500/12 border-sky-600/25',
   },
   {
-    title: '2D Flat Map & Interactive 3D Globe',
-    meta: '12 Live Data Layers · Offline Ready',
+    title: '2D Atlas, 3D Globe & 27 Map Types',
+    meta: '12 Live Data Layers · NASA Satellite',
     description:
-      'Switch effortlessly between a flat world atlas and a smooth 3D globe in Dark, Light, or NASA Satellite view—cached offline so base map geometry loads even without internet.',
+      'Switch effortlessly between a flat atlas, 27 cartographic modes, and a smooth 3D globe in Dark, Light, or NASA Satellite view—cached offline for instant loading.',
     query: 'projection=3d',
     ctaLabel: 'Launch the 3D globe',
     Icon: Globe2,
@@ -128,26 +139,15 @@ const APP_FEATURES: FeatureCard[] = [
     accentLight: 'text-teal-800 bg-teal-500/12 border-teal-600/25',
   },
   {
-    title: 'Side-by-Side Country Comparison',
-    meta: 'Compare up to 3 Nations',
+    title: 'Compare Nations & 16 Industries',
+    meta: '3-Nation Studio · Trade & Cables',
     description:
-      'Pick up to three countries anywhere in the world to compare economic performance, living standards, demographics, and workforce trends side by side on the exact same scale.',
+      'Compare up to three countries side by side on the exact same scale, explore top exporters across 16 sectors, and animate global shipping lanes and subsea cables.',
     query: 'panel=compare',
     ctaLabel: 'Open comparison studio',
     Icon: GitCompareArrows,
     accentDark: 'text-amber-300 bg-amber-500/15 border-amber-400/25',
     accentLight: 'text-amber-800 bg-amber-500/12 border-amber-600/25',
-  },
-  {
-    title: 'Industry Deep-Dives & Trade Cables',
-    meta: '16 Industries · 4 Global Networks',
-    description:
-      'Inspect leading exporters and factory output across 16 sectors, and animate global shipping lanes, air cargo routes, rail corridors, and subsea fiber-optic cables.',
-    query: 'shipping=1&cables=1',
-    ctaLabel: 'View trade & industries',
-    Icon: Ship,
-    accentDark: 'text-indigo-300 bg-indigo-500/15 border-indigo-400/25',
-    accentLight: 'text-indigo-800 bg-indigo-500/12 border-indigo-600/25',
   },
   {
     title: 'Live Weather Hazards & Regional TV',
@@ -215,9 +215,9 @@ const SOURCES = [
 
 const QUICK_HIGHLIGHTS = [
   { value: '195+', label: 'Countries & territories across every continent' },
-  { value: 'Live Radio', label: 'Public radio stations streaming from across the globe' },
-  { value: '2D & 3D', label: 'Flat world map, 3D globe & NASA satellite view' },
-  { value: 'Offline', label: 'Cached map boundaries & core metadata ready anytime' },
+  { value: 'World Desk', label: 'World clocks, live ECB rates & flight estimator' },
+  { value: '2D & 3D', label: '27 map types, 3D globe & NASA satellite view' },
+  { value: 'Live Radio', label: 'Public radio stations streaming worldwide' },
 ];
 
 function formatCount(value: number, money = false): string {
@@ -350,8 +350,8 @@ export default function LandingPage() {
   const primaryHref = atlasHref(theme);
   const kidModeHref = '/atlas?kid=1&theme=light';
   const globeHref = atlasHref(theme, 'projection=3d');
+  const deskHref = atlasHref(theme, 'panel=desk');
   const compareHref = atlasHref(theme, 'panel=compare');
-  const flowsHref = atlasHref(theme, 'shipping=1&cables=1');
   const radioHref = atlasHref(theme, 'country=KEN&tab=radio');
 
   return (
@@ -368,7 +368,7 @@ export default function LandingPage() {
         data-testid="landing-header"
         className="sticky top-0 inset-x-0 z-40 liquid-glass-nav pt-[var(--safe-top)] pl-[var(--safe-left)] pr-[var(--safe-right)] transition-colors"
       >
-        <div className="mx-auto flex w-full max-w-6xl items-center justify-between gap-2.5 px-3.5 py-2.5 sm:gap-6 sm:px-5 sm:py-3.5">
+        <div className="mx-auto flex w-full max-w-6xl items-center justify-between gap-4 px-3.5 py-2.5 sm:gap-8 sm:px-5 sm:py-3.5">
           <a
             href="/"
             onClick={handleSpaClick('/')}
@@ -390,7 +390,7 @@ export default function LandingPage() {
             </span>
           </a>
 
-          <nav aria-label="Page sections" className="hidden lg:flex items-center gap-1.5 text-sm font-medium">
+          <nav aria-label="Page sections" className="hidden lg:flex items-center gap-7 text-sm font-medium">
             {NAV_SECTIONS.map((item) => {
               const isActive = activeSection === item.id;
               return (
@@ -398,17 +398,23 @@ export default function LandingPage() {
                   key={item.id}
                   href={`#${item.id}`}
                   onClick={handleSectionAnchorClick(item.id)}
-                  className={`rounded-xl px-3.5 py-1.5 whitespace-nowrap shrink-0 transition-colors ${
+                  className={`relative py-1.5 whitespace-nowrap shrink-0 transition-colors ${
                     isActive
                       ? light
-                        ? 'bg-cyan-600/12 text-cyan-900 font-semibold'
-                        : 'bg-cyan-400/15 text-cyan-200 font-semibold'
+                        ? 'text-cyan-900 font-semibold'
+                        : 'text-white font-semibold'
                       : light
-                        ? 'text-slate-700 hover:bg-slate-900/[0.05] hover:text-slate-950'
-                        : 'text-slate-200/90 hover:bg-white/[0.08] hover:text-white'
+                        ? 'text-slate-600 hover:text-slate-950'
+                        : 'text-slate-300 hover:text-white'
                   }`}
                 >
-                  {item.label}
+                  <span>{item.label}</span>
+                  <span
+                    aria-hidden="true"
+                    className={`pointer-events-none absolute inset-x-0 -bottom-0.5 h-[2px] rounded-full transition-transform duration-200 origin-left ${
+                      light ? 'bg-cyan-600' : 'bg-cyan-300'
+                    } ${isActive ? 'scale-x-100' : 'scale-x-0'}`}
+                  />
                 </a>
               );
             })}
@@ -451,15 +457,15 @@ export default function LandingPage() {
                   light ? 'text-cyan-800' : 'text-cyan-300'
                 }`}
               >
-                Interactive World Data Atlas
+                World Data Atlas
                 <span aria-hidden="true" className="mx-2 opacity-60">·</span>
                 195+ Countries
                 <span aria-hidden="true" className="mx-2 opacity-60">·</span>
-                2D Map &amp; 3D Globe
+                2D &amp; 3D
               </p>
 
               <h1
-                className={`mt-4 font-display text-4xl font-bold leading-[1.08] tracking-tight sm:text-5xl lg:text-[3.6rem] ${
+                className={`mt-4 font-display text-4xl font-bold leading-[1.06] tracking-tight text-balance sm:text-5xl lg:text-[3.6rem] ${
                   light ? 'text-slate-950' : 'text-white'
                 }`}
               >
@@ -480,8 +486,8 @@ export default function LandingPage() {
                   light ? 'text-slate-800' : 'text-slate-100/95'
                 }`}
               >
-                See how every country compares at a glance. Explore economies, populations,
-                top 10 live world radio, industries, shipping routes, and weather hazards on one
+                See how every country compares at a glance. Explore economies, world clocks, live
+                ECB currency rates, world radio, industries, and weather hazards on one
                 interactive 2D map and 3D globe.
               </p>
 
@@ -673,9 +679,13 @@ export default function LandingPage() {
                     onClick={handleSpaClick(kidModeHref, 'kid')}
                     data-testid="landing-kid-mode-btn"
                     aria-label="Open Kid Mode Atlas"
-                    className="glass-interactive group inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-gradient-to-r from-amber-400 via-orange-400 to-rose-400 px-4 py-2 text-xs font-extrabold text-slate-950 shadow-[0_10px_24px_-6px_rgba(251,146,60,0.65)] ring-1 ring-white/55 hover:-translate-y-0.5 hover:from-amber-300 hover:via-orange-300 hover:to-rose-300 active:translate-y-0 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-300 whitespace-nowrap"
+                    className={`glass-interactive group inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border px-3.5 py-2 text-xs font-semibold transition-colors whitespace-nowrap focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-400 ${
+                      light
+                        ? 'border-amber-600/30 bg-amber-500/10 text-amber-950 hover:border-amber-600/50 hover:bg-amber-500/16'
+                        : 'border-amber-400/30 bg-amber-400/10 text-amber-200 hover:border-amber-300/55 hover:bg-amber-400/18'
+                    }`}
                   >
-                    <Sparkles className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                    <Sparkles className="h-3.5 w-3.5 shrink-0 text-amber-500 dark:text-amber-300" aria-hidden="true" />
                     <span>Kid Mode</span>
                     <ArrowRight
                       className="h-3.5 w-3.5 shrink-0 transition-transform duration-200 group-hover:translate-x-0.5"
@@ -688,10 +698,10 @@ export default function LandingPage() {
               <BuiltByCredit className="mt-5" onLight={light} />
             </div>
 
-            {/* Right Column: Liquid Glass Platform Summary Card + Direct Mode Launchers */}
+            {/* Right Column: Clean Single-Elevation Editorial Summary Card (Hairline Dividers — Zero Nested Card Boxes) */}
             <aside
               aria-label="Platform summary at a glance"
-              className="liquid-glass-card rounded-3xl p-6 transition-colors"
+              className="liquid-glass-card rounded-3xl p-6 sm:p-7 transition-colors"
             >
               <div className="flex items-center justify-between gap-2 text-xs font-semibold">
                 <span className={light ? 'text-cyan-800' : 'text-cyan-300'}>
@@ -703,18 +713,35 @@ export default function LandingPage() {
               </div>
 
               <h2
-                className={`mt-2.5 font-display text-xl font-bold leading-snug ${
+                className={`mt-2.5 font-display text-xl font-bold leading-snug text-balance ${
                   light ? 'text-slate-950' : 'text-white'
                 }`}
               >
-                One world atlas for economies, live radio, trade, and global events.
+                One world atlas for economies, everyday clocks, live radio, and global events.
               </h2>
 
-              <div className="mt-5 grid grid-cols-2 gap-3">
-                {QUICK_HIGHLIGHTS.map((stat) => (
+              {/* Hairline-divided 2x2 stat grid (zero nested rounded boxes) */}
+              <div
+                className={`mt-5 grid grid-cols-2 border-y ${
+                  light ? 'border-slate-900/10' : 'border-white/12'
+                }`}
+              >
+                {QUICK_HIGHLIGHTS.map((stat, idx) => (
                   <div
                     key={stat.value}
-                    className="glass-panel-subtle rounded-2xl p-3.5"
+                    className={`py-4 ${idx % 2 === 0 ? 'pr-4' : 'pl-4'} ${
+                      idx % 2 === 1
+                        ? light
+                          ? 'border-l border-slate-900/10'
+                          : 'border-l border-white/12'
+                        : ''
+                    } ${
+                      idx >= 2
+                        ? light
+                          ? 'border-t border-slate-900/10'
+                          : 'border-t border-white/12'
+                        : ''
+                    }`}
                   >
                     <div
                       className={`font-display text-lg font-bold tabular-nums ${
@@ -725,7 +752,7 @@ export default function LandingPage() {
                     </div>
                     <p
                       className={`mt-1 text-xs leading-snug ${
-                        light ? 'text-slate-700' : 'text-slate-200/90'
+                        light ? 'text-slate-700' : 'text-slate-300'
                       }`}
                     >
                       {stat.label}
@@ -734,66 +761,74 @@ export default function LandingPage() {
                 ))}
               </div>
 
-              <div
-                className={`mt-5 border-t pt-4 ${
-                  light ? 'border-slate-900/10' : 'border-white/12'
-                }`}
-              >
+              <div className="mt-5">
                 <p
                   className={`text-xs font-medium ${
                     light ? 'text-slate-700' : 'text-slate-300'
                   }`}
                 >
-                  Jump straight into a view:
+                  Jump straight into a view
                 </p>
-                <div className="mt-2.5 flex flex-wrap gap-2">
+                <div className="mt-2.5 grid grid-cols-2 gap-2">
                   <a
                     href={globeHref}
                     onClick={handleSpaClick(globeHref)}
-                    className={`glass-interactive inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border px-3.5 py-1.5 text-xs font-semibold whitespace-nowrap ${
+                    className={`glass-interactive inline-flex min-h-[40px] items-center justify-between gap-2 rounded-xl border px-3.5 py-2 text-xs font-semibold whitespace-nowrap ${
                       light
-                        ? 'border-slate-900/12 bg-white/80 text-slate-800 hover:border-cyan-600/45 hover:text-cyan-900'
-                        : 'border-white/15 bg-white/[0.07] text-slate-100 hover:border-cyan-300/45 hover:bg-white/[0.12]'
+                        ? 'border-slate-900/10 bg-white/65 text-slate-800 hover:border-cyan-600/45 hover:text-cyan-900'
+                        : 'border-white/12 bg-white/[0.04] text-slate-100 hover:border-cyan-300/45 hover:bg-white/[0.09]'
                     }`}
                   >
-                    <Globe2 className="h-3.5 w-3.5 text-cyan-500" aria-hidden="true" />
-                    <span>3D Globe</span>
+                    <span className="inline-flex items-center gap-2 min-w-0">
+                      <Globe2 className="h-3.5 w-3.5 shrink-0 text-cyan-500" aria-hidden="true" />
+                      <span className="truncate">3D Globe</span>
+                    </span>
+                    <ArrowRight className="h-3 w-3 shrink-0 opacity-50" aria-hidden="true" />
+                  </a>
+                  <a
+                    href={deskHref}
+                    onClick={handleSpaClick(deskHref)}
+                    className={`glass-interactive inline-flex min-h-[40px] items-center justify-between gap-2 rounded-xl border px-3.5 py-2 text-xs font-semibold whitespace-nowrap ${
+                      light
+                        ? 'border-slate-900/10 bg-white/65 text-slate-800 hover:border-emerald-600/45 hover:text-emerald-900'
+                        : 'border-white/12 bg-white/[0.04] text-slate-100 hover:border-emerald-300/45 hover:bg-white/[0.09]'
+                    }`}
+                  >
+                    <span className="inline-flex items-center gap-2 min-w-0">
+                      <Clock className="h-3.5 w-3.5 shrink-0 text-emerald-400" aria-hidden="true" />
+                      <span className="truncate">World Desk</span>
+                    </span>
+                    <ArrowRight className="h-3 w-3 shrink-0 opacity-50" aria-hidden="true" />
                   </a>
                   <a
                     href={radioHref}
                     onClick={handleSpaClick(radioHref)}
-                    className={`glass-interactive inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border px-3.5 py-1.5 text-xs font-semibold whitespace-nowrap ${
+                    className={`glass-interactive inline-flex min-h-[40px] items-center justify-between gap-2 rounded-xl border px-3.5 py-2 text-xs font-semibold whitespace-nowrap ${
                       light
-                        ? 'border-slate-900/12 bg-white/80 text-slate-800 hover:border-sky-600/45 hover:text-sky-900'
-                        : 'border-white/15 bg-white/[0.07] text-slate-100 hover:border-sky-300/45 hover:bg-white/[0.12]'
+                        ? 'border-slate-900/10 bg-white/65 text-slate-800 hover:border-sky-600/45 hover:text-sky-900'
+                        : 'border-white/12 bg-white/[0.04] text-slate-100 hover:border-sky-300/45 hover:bg-white/[0.09]'
                     }`}
                   >
-                    <Radio className="h-3.5 w-3.5 text-sky-400" aria-hidden="true" />
-                    <span>Top 10 Radio</span>
+                    <span className="inline-flex items-center gap-2 min-w-0">
+                      <Radio className="h-3.5 w-3.5 shrink-0 text-sky-400" aria-hidden="true" />
+                      <span className="truncate">Live Radio</span>
+                    </span>
+                    <ArrowRight className="h-3 w-3 shrink-0 opacity-50" aria-hidden="true" />
                   </a>
                   <a
                     href={compareHref}
                     onClick={handleSpaClick(compareHref)}
-                    className={`glass-interactive inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border px-3.5 py-1.5 text-xs font-semibold whitespace-nowrap ${
+                    className={`glass-interactive inline-flex min-h-[40px] items-center justify-between gap-2 rounded-xl border px-3.5 py-2 text-xs font-semibold whitespace-nowrap ${
                       light
-                        ? 'border-slate-900/12 bg-white/80 text-slate-800 hover:border-amber-600/45 hover:text-amber-900'
-                        : 'border-white/15 bg-white/[0.07] text-slate-100 hover:border-amber-300/45 hover:bg-white/[0.12]'
+                        ? 'border-slate-900/10 bg-white/65 text-slate-800 hover:border-amber-600/45 hover:text-amber-900'
+                        : 'border-white/12 bg-white/[0.04] text-slate-100 hover:border-amber-300/45 hover:bg-white/[0.09]'
                     }`}
                   >
-                    <GitCompareArrows className="h-3.5 w-3.5 text-amber-400" aria-hidden="true" />
-                    <span>Compare</span>
-                  </a>
-                  <a
-                    href={flowsHref}
-                    onClick={handleSpaClick(flowsHref)}
-                    className={`glass-interactive inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border px-3.5 py-1.5 text-xs font-semibold whitespace-nowrap ${
-                      light
-                        ? 'border-slate-900/12 bg-white/80 text-slate-800 hover:border-emerald-600/45 hover:text-emerald-900'
-                        : 'border-white/15 bg-white/[0.07] text-slate-100 hover:border-emerald-300/45 hover:bg-white/[0.12]'
-                    }`}
-                  >
-                    <Ship className="h-3.5 w-3.5 text-emerald-400" aria-hidden="true" />
-                    <span>Trade &amp; Cables</span>
+                    <span className="inline-flex items-center gap-2 min-w-0">
+                      <GitCompareArrows className="h-3.5 w-3.5 shrink-0 text-amber-400" aria-hidden="true" />
+                      <span className="truncate">Compare</span>
+                    </span>
+                    <ArrowRight className="h-3 w-3 shrink-0 opacity-50" aria-hidden="true" />
                   </a>
                 </div>
               </div>
@@ -820,7 +855,7 @@ export default function LandingPage() {
                   <span>Definition</span>
                 </p>
                 <h2
-                  className={`mt-2 font-display text-3xl font-bold tracking-tight sm:text-4xl ${
+                  className={`mt-2 text-balance font-display text-3xl font-bold tracking-tight sm:text-4xl ${
                     light ? 'text-slate-950' : 'text-white'
                   }`}
                 >
@@ -868,11 +903,18 @@ export default function LandingPage() {
                 </p>
               </div>
 
-              <div className="space-y-4">
-                {ATLAS_PILLARS.map((pillar) => (
+              {/* Hairline-divided editorial pillars (zero nested cards-within-cards) */}
+              <div
+                className={`divide-y lg:border-l lg:pl-8 ${
+                  light
+                    ? 'divide-slate-900/10 lg:border-slate-900/10'
+                    : 'divide-white/12 lg:border-white/12'
+                }`}
+              >
+                {ATLAS_PILLARS.map((pillar, idx) => (
                   <div
                     key={pillar.index}
-                    className="glass-panel-subtle rounded-2xl p-4 sm:p-5"
+                    className={idx === 0 ? 'pb-5' : idx === ATLAS_PILLARS.length - 1 ? 'pt-5' : 'py-5'}
                   >
                     <div className="flex items-baseline gap-3">
                       <span
@@ -892,7 +934,7 @@ export default function LandingPage() {
                     </div>
                     <p
                       className={`mt-1.5 pl-7 text-sm leading-relaxed ${
-                        light ? 'text-slate-700' : 'text-slate-200/90'
+                        light ? 'text-slate-700' : 'text-slate-300'
                       }`}
                     >
                       {pillar.body}
@@ -919,7 +961,7 @@ export default function LandingPage() {
               Everything in one place
             </p>
             <h2
-              className={`mt-2 font-display text-3xl font-bold tracking-tight sm:text-4xl ${
+              className={`mt-2 text-balance font-display text-3xl font-bold tracking-tight sm:text-4xl ${
                 light ? 'text-slate-950' : 'text-white'
               }`}
             >
@@ -1017,7 +1059,7 @@ export default function LandingPage() {
                   <span>Live data preview</span>
                 </span>
                 <h2
-                  className={`mt-1.5 font-display text-2xl font-bold sm:text-3xl ${
+                  className={`mt-1.5 text-balance font-display text-2xl font-bold sm:text-3xl ${
                     light ? 'text-slate-950' : 'text-white'
                   }`}
                 >
@@ -1029,9 +1071,16 @@ export default function LandingPage() {
               </p>
             </div>
 
-            <div className="mt-6 grid gap-4 md:grid-cols-3">
-              <article className="glass-panel-subtle rounded-2xl p-5">
-                <p className={`text-xs font-semibold ${light ? 'text-slate-600' : 'text-slate-300'}`}>
+            {/* Hairline-divided KPI strip (zero nested card boxes) */}
+            <div
+              className={`mt-6 grid divide-y md:grid-cols-3 md:divide-x md:divide-y-0 border-y ${
+                light
+                  ? 'divide-slate-900/10 border-slate-900/10'
+                  : 'divide-white/12 border-white/12'
+              }`}
+            >
+              <article className="py-5 md:pr-6">
+                <p className={`text-xs font-semibold ${light ? 'text-slate-600' : 'text-slate-400'}`}>
                   World Population
                 </p>
                 {pulse?.population ? (
@@ -1039,7 +1088,7 @@ export default function LandingPage() {
                     <p className={`mt-2 font-mono text-3xl font-bold tabular-nums ${light ? 'text-slate-950' : 'text-cyan-100'}`}>
                       {formatCount(pulse.population.value)}
                     </p>
-                    <p className={`mt-1.5 text-xs ${light ? 'text-slate-600' : 'text-slate-300'}`}>
+                    <p className={`mt-1.5 text-xs ${light ? 'text-slate-600' : 'text-slate-400'}`}>
                       Latest World Bank global total ({pulse.population.year})
                     </p>
                   </>
@@ -1048,8 +1097,8 @@ export default function LandingPage() {
                 )}
               </article>
 
-              <article className="glass-panel-subtle rounded-2xl p-5">
-                <p className={`text-xs font-semibold ${light ? 'text-slate-600' : 'text-slate-300'}`}>
+              <article className="py-5 md:px-6">
+                <p className={`text-xs font-semibold ${light ? 'text-slate-600' : 'text-slate-400'}`}>
                   Global Economic Output (GDP)
                 </p>
                 {pulse?.gdp ? (
@@ -1057,7 +1106,7 @@ export default function LandingPage() {
                     <p className={`mt-2 font-mono text-3xl font-bold tabular-nums ${light ? 'text-slate-950' : 'text-cyan-100'}`}>
                       {formatCount(pulse.gdp.value, true)}
                     </p>
-                    <p className={`mt-1.5 text-xs ${light ? 'text-slate-600' : 'text-slate-300'}`}>
+                    <p className={`mt-1.5 text-xs ${light ? 'text-slate-600' : 'text-slate-400'}`}>
                       Combined global GDP in US dollars ({pulse.gdp.year})
                     </p>
                   </>
@@ -1066,8 +1115,8 @@ export default function LandingPage() {
                 )}
               </article>
 
-              <article className="glass-panel-subtle rounded-2xl p-5">
-                <p className={`text-xs font-semibold ${light ? 'text-slate-600' : 'text-slate-300'}`}>
+              <article className="py-5 md:pl-6">
+                <p className={`text-xs font-semibold ${light ? 'text-slate-600' : 'text-slate-400'}`}>
                   Global Economy Headlines
                 </p>
                 {pulse ? (
@@ -1075,7 +1124,7 @@ export default function LandingPage() {
                     <p className={`mt-2 font-mono text-3xl font-bold tabular-nums ${light ? 'text-slate-950' : 'text-cyan-100'}`}>
                       {pulse.headlines.length} stories
                     </p>
-                    <p className={`mt-1.5 text-xs ${light ? 'text-slate-600' : 'text-slate-300'}`}>
+                    <p className={`mt-1.5 text-xs ${light ? 'text-slate-600' : 'text-slate-400'}`}>
                       Updated recently from international publishers
                     </p>
                   </>
@@ -1097,13 +1146,19 @@ export default function LandingPage() {
                     Latest headlines across world markets
                   </h3>
                 </div>
-                <ul className="grid gap-3 sm:grid-cols-2">
+                <ul
+                  className={`grid gap-x-8 sm:grid-cols-2 divide-y sm:divide-y-0 ${
+                    light ? 'divide-slate-900/10' : 'divide-white/10'
+                  }`}
+                >
                   {pulse.headlines.map((item) => {
                     const relDate = formatFriendlyDate(item.publishedAt);
                     return (
                       <li
                         key={item.title}
-                        className="glass-panel-subtle glass-interactive rounded-2xl p-3.5 hover:border-cyan-500/40"
+                        className={`py-3.5 sm:border-b ${
+                          light ? 'sm:border-slate-900/10' : 'sm:border-white/10'
+                        }`}
                       >
                         {item.link ? (
                           <a
@@ -1122,15 +1177,15 @@ export default function LandingPage() {
                               {item.title}
                             </p>
                             <div
-                              className={`mt-2 flex items-center justify-between gap-2 text-xs ${
-                                light ? 'text-slate-600' : 'text-slate-300'
+                              className={`mt-1.5 flex items-center justify-between gap-2 text-xs ${
+                                light ? 'text-slate-600' : 'text-slate-400'
                               }`}
                             >
                               <span className="truncate font-medium">
                                 {item.sourceName}
                                 {relDate ? ` · ${relDate}` : ''}
                               </span>
-                              <ExternalLink className="h-3 w-3 shrink-0 opacity-70" aria-hidden="true" />
+                              <ExternalLink className="h-3 w-3 shrink-0 opacity-60 transition-opacity group-hover:opacity-100" aria-hidden="true" />
                             </div>
                           </a>
                         ) : (
@@ -1138,7 +1193,7 @@ export default function LandingPage() {
                             <p className={`text-sm font-medium leading-snug ${light ? 'text-slate-900' : 'text-slate-100'}`}>
                               {item.title}
                             </p>
-                            <p className={`mt-2 text-xs ${light ? 'text-slate-600' : 'text-slate-300'}`}>
+                            <p className={`mt-1.5 text-xs ${light ? 'text-slate-600' : 'text-slate-400'}`}>
                               {item.sourceName}
                               {relDate ? ` · ${relDate}` : ''}
                             </p>
@@ -1168,7 +1223,7 @@ export default function LandingPage() {
               Transparent &amp; verifiable
             </p>
             <h2
-              className={`mt-2 font-display text-2xl font-bold sm:text-3xl ${
+              className={`mt-2 text-balance font-display text-2xl font-bold sm:text-3xl ${
                 light ? 'text-slate-950' : 'text-white'
               }`}
             >
@@ -1216,7 +1271,7 @@ export default function LandingPage() {
         <section className="mx-auto max-w-6xl px-5 pb-16" aria-label="Launch the interactive atlas">
           <div className="liquid-glass relative overflow-hidden rounded-3xl p-8 sm:p-12 text-center">
             <h2
-              className={`font-display text-2xl font-bold sm:text-4xl ${
+              className={`text-balance font-display text-2xl font-bold sm:text-4xl ${
                 light ? 'text-slate-950' : 'text-white'
               }`}
             >
@@ -1227,8 +1282,9 @@ export default function LandingPage() {
                 light ? 'text-slate-800' : 'text-slate-200/95'
               }`}
             >
-              Explore any continent or spin the 3D globe, listen to live top 10 radio stations per
-              country, compare economies side by side, and share any view with a single link.
+              Spin the 3D globe, check world clocks and ECB exchange rates in World Desk, listen
+              to live radio stations worldwide, compare economies side by side, and share any view
+              with a single link.
             </p>
             <div className="mt-7 flex justify-center">
               <a

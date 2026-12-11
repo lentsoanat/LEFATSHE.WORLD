@@ -514,8 +514,11 @@ export function MapControlsHud({
                                     {category}
                                   </div>
                                   <div className="grid grid-cols-2 gap-1">
-                                    {categoryMetrics.map((metric) => {
+                                    {categoryMetrics.map((metric, idx) => {
                                       const selected = metric.key === activeMetric;
+                                      const spanFull =
+                                        categoryMetrics.length % 2 === 1 &&
+                                        idx === categoryMetrics.length - 1;
                                       return (
                                         <button
                                           key={metric.key}
@@ -525,7 +528,9 @@ export function MapControlsHud({
                                           data-testid={`metric-radio-${metric.key}`}
                                           onClick={() => onChangeMetric(metric.key)}
                                           title={metric.label}
-                                          className={`glass-interactive flex items-center justify-between gap-1 rounded-xl px-2 py-1.5 text-left text-[11px] ${
+                                          className={`glass-interactive flex items-center justify-between gap-1 rounded-xl px-2.5 py-1.5 text-left text-[11px] ${
+                                            spanFull ? 'col-span-2' : ''
+                                          } ${
                                             selected
                                               ? 'bg-cyan-600/15 dark:bg-cyan-500/20 text-cyan-950 dark:text-cyan-50 font-semibold border border-cyan-600/35 dark:border-cyan-400/40 glow-cyan'
                                               : 'bg-slate-900/[0.03] dark:bg-white/[0.025] text-slate-700 dark:text-slate-300 hover:bg-slate-900/[0.07] dark:hover:bg-white/[0.06] border border-transparent'
@@ -1217,14 +1222,16 @@ export function MapControlsHud({
           >
             <AnimatePresence initial={false} mode="popLayout">
               {!studioOpen ? (
-                <div className="pointer-events-auto flex items-center gap-2">
+                <motion.div
+                  key="studio-tucked-group"
+                  variants={leftPanelVariants}
+                  initial="hidden"
+                  animate="visible"
+                  exit="exit"
+                  className="pointer-events-auto flex items-center gap-2"
+                >
                   {onToggleMapGallery && (
-                    <motion.button
-                      key="map-types-trigger"
-                      variants={leftPanelVariants}
-                      initial="hidden"
-                      animate="visible"
-                      exit="exit"
+                    <button
                       type="button"
                       data-testid="map-types-toggle"
                       onClick={onToggleMapGallery}
@@ -1250,15 +1257,10 @@ export function MapControlsHud({
                           <span key={`${hex}-${idx}`} className="flex-1" style={{ backgroundColor: hex }} />
                         ))}
                       </span>
-                    </motion.button>
+                    </button>
                   )}
 
-                  <motion.button
-                    key="studio-tucked"
-                    variants={leftPanelVariants}
-                    initial="hidden"
-                    animate="visible"
-                    exit="exit"
+                  <button
                     type="button"
                     data-testid="map-studio-toggle"
                     onClick={onToggleStudio}
@@ -1277,8 +1279,8 @@ export function MapControlsHud({
                       </span>
                     )}
                     <ChevronRight className="h-3.5 w-3.5 text-slate-400" aria-hidden="true" />
-                  </motion.button>
-                </div>
+                  </button>
+                </motion.div>
               ) : (
                 <motion.div
                   key="studio-expanded"
@@ -1290,7 +1292,7 @@ export function MapControlsHud({
                   style={{ maxHeight: topLeftMaxHeightCss }}
                   className="pointer-events-auto w-[300px] max-w-[calc(100vw-2rem)] flex flex-col overflow-hidden rounded-2xl liquid-glass modal-luminous-shell"
                 >
-                  {/* Studio Header with Clear X Close Button */}
+                  {/* Studio Header with 1-Click Maps Switch & Clear X Close Button */}
                   <div className="shrink-0 flex items-center justify-between gap-2 border-b border-slate-900/10 dark:border-white/10 px-3.5 py-2.5">
                     <div className="flex items-center gap-2">
                       <Layers className="h-3.5 w-3.5 text-cyan-600 dark:text-cyan-400" aria-hidden="true" />
@@ -1298,16 +1300,29 @@ export function MapControlsHud({
                         Map Layers
                       </span>
                     </div>
-                    <button
-                      type="button"
-                      data-testid="map-studio-tuck"
-                      onClick={onCloseStudio}
-                      aria-label="Close Map Layers"
-                      title="Close Map Layers"
-                      className="glass-interactive flex h-8 w-8 items-center justify-center rounded-lg text-slate-500 dark:text-slate-400 hover:bg-slate-900/10 dark:hover:bg-white/10 hover:text-slate-950 dark:hover:text-white"
-                    >
-                      <X className="h-4 w-4" aria-hidden="true" />
-                    </button>
+                    <div className="flex items-center gap-1">
+                      {onToggleMapGallery && (
+                        <button
+                          type="button"
+                          onClick={onToggleMapGallery}
+                          title="Switch to 27 Cartographic Map Types (Press M)"
+                          className="glass-interactive flex h-7 items-center gap-1 rounded-lg border border-slate-900/10 dark:border-white/10 bg-slate-900/[0.03] dark:bg-white/[0.04] px-2 text-[11px] font-medium text-slate-700 dark:text-slate-200 hover:border-sky-500/45 hover:text-sky-700 dark:hover:text-sky-300 whitespace-nowrap"
+                        >
+                          <Compass className="h-3 w-3 text-sky-500" aria-hidden="true" />
+                          <span>Maps</span>
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        data-testid="map-studio-tuck"
+                        onClick={onCloseStudio}
+                        aria-label="Close Map Layers"
+                        title="Close Map Layers"
+                        className="glass-interactive flex h-8 w-8 items-center justify-center rounded-lg text-slate-500 dark:text-slate-400 hover:bg-slate-900/10 dark:hover:bg-white/10 hover:text-slate-950 dark:hover:text-white"
+                      >
+                        <X className="h-4 w-4" aria-hidden="true" />
+                      </button>
+                    </div>
                   </div>
 
                   {/* 3-Tab Segmented Switcher: Data | Overlays | Views */}
@@ -1334,7 +1349,7 @@ export function MapControlsHud({
             animate="visible"
             exit="exit"
             aria-label="Map projection and zoom navigation"
-            className={`pointer-events-none fixed top-[var(--atlas-hud-top)] z-20 flex flex-col items-end gap-2 transition-[right] duration-200 ${
+            className={`pointer-events-none fixed top-[var(--atlas-hud-top)] z-20 flex flex-col items-end gap-2 ${
               drawerOpen
                 ? 'right-[calc(var(--safe-right)+0.75rem)] sm:right-[calc(var(--safe-right)+1rem)] lg:right-[616px]'
                 : 'right-[calc(var(--safe-right)+0.75rem)] sm:right-[calc(var(--safe-right)+1rem)]'

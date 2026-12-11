@@ -18,7 +18,7 @@
  *    open, and yields on tablet (< 1024px) whenever CountryDrawer is open.
  */
 
-export type TopBarPopoverId = 'none' | 'region' | 'display' | 'search';
+export type TopBarPopoverId = 'none' | 'region' | 'tools' | 'display' | 'search';
 
 export type MobileSheetId =
   | 'none'
@@ -290,8 +290,8 @@ export function shouldDimOrYieldSpatialHud(params: {
   mapGalleryOpen?: boolean;
   weatherOpen?: boolean;
 }): boolean {
-  // TopBar's right-aligned Display menu drops directly over the top-right spatial controls on all devices
-  if (params.topPopover === 'display') {
+  // TopBar's right-aligned Tools & Display menus drop directly over the top-right spatial controls
+  if (params.topPopover === 'display' || params.topPopover === 'tools') {
     return true;
   }
   if (params.isMobile) {

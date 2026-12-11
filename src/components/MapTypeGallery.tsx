@@ -15,7 +15,9 @@ import {
   MAP_TYPE_CATEGORIES,
   type MapTypeDefinition,
 } from '../data/mapTypes';
+import { AnimatePresence, motion } from 'motion/react';
 import { CHOROPLETH_METRICS } from '../data/africaConstants';
+import { leftPanelVariants } from '../utils/motionPresets';
 import { MobileBottomSheet } from './MobileBottomSheet';
 
 interface MapTypeGalleryProps {
@@ -393,10 +395,6 @@ export function MapTypeGallery({
 
   const activeDef = MAP_TYPE_BY_ID[activeMapType];
 
-  const panelSurface = isLight
-    ? 'bg-white/95 border-slate-200/90 text-slate-900 shadow-[0_24px_60px_rgba(15,23,42,0.16)]'
-    : 'bg-slate-950/94 border-white/12 text-slate-100 shadow-[0_24px_64px_rgba(0,0,0,0.68)]';
-
   const subtleBorder = isLight ? 'border-slate-200/80' : 'border-white/10';
   const mutedText = isLight ? 'text-slate-500' : 'text-slate-400';
 
@@ -527,14 +525,21 @@ export function MapTypeGallery({
     );
   }
 
-  if (!isOpen) return null;
-
   return (
-    <div
-      data-testid="map-type-gallery"
-      style={{ maxHeight: desktopMaxHeightCss }}
-      className={`pointer-events-auto fixed left-4 top-[7.5rem] z-[45] flex w-[420px] lg:w-[500px] max-w-[calc(100vw-2rem)] flex-col overflow-hidden rounded-2xl border backdrop-blur-xl ${panelSurface}`}
-    >
+    <AnimatePresence>
+      {isOpen && (
+        <motion.div
+          key="map-type-gallery-panel"
+          variants={leftPanelVariants}
+          initial="hidden"
+          animate="visible"
+          exit="exit"
+          data-testid="map-type-gallery"
+          style={{ maxHeight: desktopMaxHeightCss }}
+          className={`pointer-events-auto fixed left-[calc(var(--safe-left)+1rem)] top-[var(--atlas-hud-top-lower)] z-[45] flex w-[420px] lg:w-[500px] max-w-[calc(100vw-2rem)] flex-col overflow-hidden rounded-2xl liquid-glass modal-luminous-shell ${
+            isLight ? 'text-slate-900' : 'text-slate-100'
+          }`}
+        >
       {/* Header */}
       <div className={`flex items-center justify-between border-b px-4 py-3 ${subtleBorder}`}>
         <div className="min-w-0">
@@ -816,6 +821,8 @@ export function MapTypeGallery({
         </span>
         <span className="font-mono text-[10px]">Press M to toggle</span>
       </div>
-    </div>
+        </motion.div>
+      )}
+    </AnimatePresence>
   );
 }

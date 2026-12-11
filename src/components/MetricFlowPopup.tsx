@@ -209,7 +209,7 @@ export function MetricFlowPopup({
           aria-modal="true"
           aria-label={`${country.name} visual metric breakdown flow`}
           data-testid="metric-flow-popup"
-          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/55 dark:bg-[#030712]/72 p-3 backdrop-blur-[5px] sm:p-5"
+          className="fixed inset-0 z-50 flex items-center justify-center atlas-modal-scrim p-3 sm:p-5"
           onClick={(e) => {
             if (e.target === e.currentTarget) onClose();
           }}

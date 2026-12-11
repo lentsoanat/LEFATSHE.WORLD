@@ -100,6 +100,14 @@ import { TradeChannelInspector } from './components/TradeChannelInspector';
 import { ContinentalSummaryBar } from './components/ContinentalSummaryBar';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { GlobalRadioTuner } from './components/GlobalRadioTuner';
+import { DailyDeskModal } from './components/DailyDeskModal';
+import {
+  loadPinnedCountries,
+  loadRecentCountries,
+  recordRecentCountry,
+  savePinnedCountries,
+  togglePinnedCountry,
+} from './utils/dailyDesk';
 import { useOnlineStatus } from './hooks/useOnlineStatus';
 import { useRadioPlayer } from './hooks/useRadioPlayer';
 import {
@@ -403,6 +411,20 @@ export default function App() {
     readInitialViewVisibility
   );
   const [focusMode, setFocusMode] = useState(false);
+  const [dailyDeskOpen, setDailyDeskOpen] = useState(initialDeepLink.panel === 'desk');
+  const [pinnedIso3s, setPinnedIso3s] = useState<string[]>(() =>
+    typeof window !== 'undefined' ? loadPinnedCountries() : ['ZAF', 'GBR', 'USA', 'JPN']
+  );
+  const [recentIso3s, setRecentIso3s] = useState<string[]>(() =>
+    typeof window !== 'undefined' ? loadRecentCountries() : []
+  );
+  const handleTogglePinCountry = useCallback((iso3: string) => {
+    setPinnedIso3s((prev) => {
+      const next = togglePinnedCountry(prev, iso3);
+      savePinnedCountries(next);
+      return next;
+    });
+  }, []);
   const initialAutostartSkipRef = useRef<boolean>(
     typeof window !== 'undefined' &&
       new URLSearchParams(window.location.search).get('autostart') === '1'
@@ -1511,6 +1533,7 @@ export default function App() {
       const upper = country.cca3.toUpperCase();
       const presentation = resolveCountrySelectionPresentation();
       setSelectedIso3(country.cca3);
+      setRecentIso3s((prev) => recordRecentCountry(prev, upper));
       setActiveDrawerTab(targetTab);
       if (targetSector) {
         setActiveSectorId(targetSector);
@@ -1827,17 +1850,19 @@ export default function App() {
   const buildShareSearch = useCallback(() => {
     const camera = atlasMapRef.current?.getCameraState();
     const compare = compareSlots.filter((iso): iso is string => Boolean(iso));
-    const panel = industriesOpen
-      ? 'industries'
-      : compareOpen
-        ? 'compare'
-        : sourcesOpen
-          ? 'sources'
-          : weatherPanelOpen
-            ? 'weather'
-            : youtubeOpen
-              ? 'tv'
-              : undefined;
+    const panel = dailyDeskOpen
+      ? 'desk'
+      : industriesOpen
+        ? 'industries'
+        : compareOpen
+          ? 'compare'
+          : sourcesOpen
+            ? 'sources'
+            : weatherPanelOpen
+              ? 'weather'
+              : youtubeOpen
+                ? 'tv'
+                : undefined;
     return buildDeepLinkSearchParams({
       country: selectedIso3 ?? undefined,
       tab: drawerOpen ? activeDrawerTab : undefined,
@@ -1879,6 +1904,7 @@ export default function App() {
     particleLayers,
     subregion,
     compareSlots,
+    dailyDeskOpen,
     industriesOpen,
     compareOpen,
     sourcesOpen,
@@ -1941,6 +1967,7 @@ export default function App() {
       link.rotLambda !== undefined ||
       link.rotPhi !== undefined ||
       link.zoom3d !== undefined;
+    setDailyDeskOpen(link.panel === 'desk');
     setIndustriesOpen(link.panel === 'industries');
     setCompareOpen(link.panel === 'compare');
     setSourcesOpen(link.panel === 'sources');
@@ -2253,6 +2280,8 @@ export default function App() {
       }
       if (e.key === 'r' || e.key === 'R') {
         handleExploreRandom();
+      } else if (e.key === 'd' || e.key === 'D') {
+        setDailyDeskOpen((v) => !v);
       } else if (e.key === 'b' || e.key === 'B') {
         handleOpenLiveRadio();
       } else if (e.key === 'm' || e.key === 'M') {
@@ -2263,13 +2292,13 @@ export default function App() {
         }
       } else if (e.key === 'h' || e.key === 'H') {
         setFocusMode((v) => !v);
-      } else if ((e.key === '+' || e.key === '=') && !drawerOpen && !flowPopup.open && !compareOpen && !sourcesOpen) {
+      } else if ((e.key === '+' || e.key === '=') && !drawerOpen && !flowPopup.open && !compareOpen && !sourcesOpen && !dailyDeskOpen) {
         e.preventDefault();
         setZoomCommand((c) => ({ seq: c.seq + 1, type: 'in' }));
-      } else if (e.key === '-' && !drawerOpen && !flowPopup.open && !compareOpen && !sourcesOpen) {
+      } else if (e.key === '-' && !drawerOpen && !flowPopup.open && !compareOpen && !sourcesOpen && !dailyDeskOpen) {
         e.preventDefault();
         setZoomCommand((c) => ({ seq: c.seq + 1, type: 'out' }));
-      } else if (e.key === '0' && !drawerOpen && !flowPopup.open && !compareOpen && !sourcesOpen) {
+      } else if (e.key === '0' && !drawerOpen && !flowPopup.open && !compareOpen && !sourcesOpen && !dailyDeskOpen) {
         e.preventDefault();
         setZoomCommand((c) => ({ seq: c.seq + 1, type: 'reset' }));
       } else if (e.key === 'Escape' && mapGalleryOpen) {
@@ -2281,6 +2310,7 @@ export default function App() {
         !flowPopup.open &&
         !compareOpen &&
         !sourcesOpen &&
+        !dailyDeskOpen &&
         !researchWindow.open
       ) {
         setFocusMode(false);
@@ -2301,6 +2331,7 @@ export default function App() {
     flowPopup.open,
     compareOpen,
     sourcesOpen,
+    dailyDeskOpen,
     researchWindow.open,
   ]);
 
@@ -2580,6 +2611,22 @@ export default function App() {
     persistBookmarksList([], 'Cleared all bookmarks');
   }, [persistBookmarksList]);
 
+  const handleReplayIntro = useCallback(() => {
+    setOverlayState((prev) => dismissTransientOverlays(prev, isMobile));
+    setDrawerOpen(false);
+    setSelectedIso3(null);
+    setDailyDeskOpen(false);
+    setCompareOpen(false);
+    setIndustriesOpen(false);
+    setSourcesOpen(false);
+    setFocusMode(false);
+    setRegionFocus('global');
+    setSubregion('All');
+    setProjectionMode('3d');
+    setHudRevealReady(false);
+    setSolarIntroActive(true);
+  }, [isMobile]);
+
   return (
     <MotionConfig reducedMotion="user">
       <div
@@ -2660,6 +2707,14 @@ export default function App() {
               offlineCacheStatus={offlineCacheStatus}
               isWarmingOfflineCache={isWarmingOfflineCache}
               onWarmOfflineCache={() => void handleWarmOfflineCache()}
+              pinnedIso3s={pinnedIso3s}
+              recentIso3s={recentIso3s}
+              dailyDeskOpen={dailyDeskOpen}
+              onOpenDailyDesk={() => {
+                setOverlayState((prev) => dismissTransientOverlays(prev, isMobile));
+                setDailyDeskOpen(true);
+              }}
+              onReplayIntro={handleReplayIntro}
             />
           )}
         </AnimatePresence>
@@ -2692,7 +2747,7 @@ export default function App() {
         {deepLinkNotice && (
           <div
             role="status"
-            className="fixed left-1/2 top-[var(--atlas-hud-top)] z-30 flex max-w-[min(92vw,28rem)] -translate-x-1/2 items-center gap-3 rounded-xl border border-slate-400/40 bg-slate-50/95 px-4 py-2 text-xs text-slate-900 shadow-lg backdrop-blur-md dark:border-white/15 dark:bg-slate-950/90 dark:text-slate-100"
+            className="atlas-toast-bar fixed left-1/2 top-[var(--atlas-hud-top)] z-30 flex max-w-[min(92vw,28rem)] -translate-x-1/2 items-center gap-3 rounded-xl border border-slate-400/40 bg-slate-50/95 px-4 py-2 text-xs text-slate-900 shadow-lg dark:border-white/15 dark:bg-slate-950/90 dark:text-slate-100"
           >
             <span>{deepLinkNotice}</span>
             <button
@@ -2708,7 +2763,7 @@ export default function App() {
         {loadError && (
           <div
             role="alert"
-            className="fixed left-1/2 top-[var(--atlas-hud-top)] z-30 -translate-x-1/2 rounded-xl border border-amber-500/40 bg-amber-50/95 dark:bg-amber-950/90 px-4 py-2 text-xs text-amber-900 dark:text-amber-100 shadow-lg backdrop-blur-md"
+            className="atlas-toast-bar fixed left-1/2 top-[var(--atlas-hud-top)] z-30 -translate-x-1/2 rounded-xl border border-amber-500/40 bg-amber-50/95 dark:bg-amber-950/90 px-4 py-2 text-xs text-amber-900 dark:text-amber-100 shadow-lg"
           >
             <span>{loadError}</span>
             <button
@@ -2750,7 +2805,8 @@ export default function App() {
               !gamesModal.open &&
               !compareOpen &&
               !industriesOpen &&
-              !sourcesOpen
+              !sourcesOpen &&
+              !dailyDeskOpen
             }
             cinematicFlyover={cinematicFlyover}
             drawerOpen={drawerOpen && Boolean(selectedCountry)}
@@ -2786,6 +2842,14 @@ export default function App() {
             }}
             solarIntroActive={solarIntroActive}
             skipInitialAssembly={initialAutostartSkipRef.current}
+            pauseAmbientMotion={
+              dailyDeskOpen ||
+              compareOpen ||
+              industriesOpen ||
+              sourcesOpen ||
+              gamesModal.open ||
+              kidPlanetLabOpen
+            }
             onSolarIntroHandoff={() => setHudRevealReady(true)}
             onSolarIntroComplete={() => {
               setSolarIntroActive(false);
@@ -3052,6 +3116,9 @@ export default function App() {
             kidMode={kidMode}
             onToggleKidMode={handleToggleKidMode}
             onOpenGames={handleOpenGames}
+            pinnedCount={pinnedIso3s.length}
+            onOpenDailyDesk={() => setDailyDeskOpen(true)}
+            onReplayIntro={handleReplayIntro}
           />
         )}
 
@@ -3327,6 +3394,8 @@ export default function App() {
         onSelectNeighborCountry={handleSelectCountryInDrawer}
         onToggleCompare={handleToggleCompare}
         onOpenCompare={() => setCompareOpen(true)}
+        isPinnedToDesk={Boolean(selectedIso3 && pinnedIso3s.includes(selectedIso3.toUpperCase()))}
+        onTogglePinToDesk={handleTogglePinCountry}
         onOpenIndustryExplorer={(secId, subSecId) => {
           setActiveSectorId(secId);
           setActiveSubSectorId(subSecId ?? null);
@@ -3515,6 +3584,26 @@ export default function App() {
             <SourcesModal isOpen={sourcesOpen} onClose={() => setSourcesOpen(false)} />
           </Suspense>
         )}
+
+        {/* Everyday World Desk Modal (Live World Clocks · Overlap · Currency · Flights · Country of the Day) */}
+        <DailyDeskModal
+          open={dailyDeskOpen}
+          onClose={() => setDailyDeskOpen(false)}
+          countries={countries}
+          countriesByIso3={countriesByIso3}
+          overviewByIso3={overviewByIso3}
+          pinnedIso3s={pinnedIso3s}
+          onTogglePinCountry={handleTogglePinCountry}
+          selectedIso3={selectedIso3}
+          onSelectCountry={(iso3) => {
+            const target = countriesByIso3[iso3];
+            if (target) openCountryWithTarget(target, 'overview', 'all');
+          }}
+          onPlayCountryRadio={(iso3) => {
+            const target = countriesByIso3[iso3];
+            if (target) openCountryWithTarget(target, 'radio', 'all');
+          }}
+        />
       </div>
     </MotionConfig>
   );

@@ -508,7 +508,7 @@ export function IndustryExplorerModal({
       aria-modal="true"
       aria-label="Industry and Industrialization Deep-Dive Studio"
       data-testid="industry-explorer-modal"
-      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70 p-2 backdrop-blur-md sm:p-4"
+      className="atlas-modal-scrim fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4"
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}

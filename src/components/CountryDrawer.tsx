@@ -27,6 +27,7 @@ import {
   Play,
   Radio,
   Sparkles,
+  Star,
   Tv,
   Wind,
   X,
@@ -166,6 +167,8 @@ interface CountryDrawerProps {
   onSelectNeighborCountry: (country: CountryMetadata) => void;
   onToggleCompare: (iso3: string) => void;
   onOpenCompare: () => void;
+  isPinnedToDesk?: boolean;
+  onTogglePinToDesk?: (iso3: string) => void;
   onOpenIndustryExplorer?: (sectorId: IndustrySectorId, subSectorId?: string | null) => void;
   onStepCountry: (direction: -1 | 1) => void;
   onRefreshAi: () => void;
@@ -296,6 +299,8 @@ export function CountryDrawer({
   onSelectNeighborCountry,
   onToggleCompare,
   onOpenCompare,
+  isPinnedToDesk = false,
+  onTogglePinToDesk,
   onOpenIndustryExplorer,
   onStepCountry,
   onRefreshAi,
@@ -598,6 +603,24 @@ export function CountryDrawer({
                   <ChevronRight className="h-3.5 w-3.5" />
                 </button>
               </div>
+            )}
+
+            {onTogglePinToDesk && (
+              <button
+                type="button"
+                onClick={() => onTogglePinToDesk(country.cca3)}
+                data-testid="drawer-pin-desk-btn"
+                aria-pressed={isPinnedToDesk}
+                aria-label={isPinnedToDesk ? `Unpin ${country.name} from World Desk` : `Pin ${country.name} to World Desk`}
+                title={isPinnedToDesk ? 'Pinned to World Desk (click to unpin)' : 'Pin to World Desk (World Clock & Quick Search)'}
+                className={`glass-interactive flex h-8 w-8 items-center justify-center rounded-lg border transition-colors ${
+                  isPinnedToDesk
+                    ? 'border-amber-500/45 bg-amber-500/18 text-amber-600 dark:text-amber-300'
+                    : 'border-slate-900/12 dark:border-white/10 bg-white/70 dark:bg-white/[0.05] text-slate-600 dark:text-slate-300 hover:bg-slate-900/10 dark:hover:bg-white/10 hover:text-amber-600 dark:hover:text-amber-300'
+                }`}
+              >
+                <Star className={`h-3.5 w-3.5 ${isPinnedToDesk ? 'fill-current' : ''}`} />
+              </button>
             )}
 
             <button

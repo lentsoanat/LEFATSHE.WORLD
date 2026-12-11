@@ -109,7 +109,7 @@ export function ContinentalSummaryBar({
       animate="visible"
       exit="exit"
       aria-label="Regional economic summary and discovery dock"
-      className={`pointer-events-none fixed z-20 hidden transition-[bottom,left,right] duration-200 ${
+      className={`pointer-events-none fixed z-20 hidden ${
         drawerOpen
           ? 'left-4 right-[620px] xl:block'
           : 'inset-x-0 px-4 md:block'

@@ -815,6 +815,10 @@ export function SolarSystemIntroCanvas({
   const captionWrapRef = useRef<HTMLDivElement>(null);
   const captionEyebrowRef = useRef<HTMLSpanElement>(null);
   const captionTitleRef = useRef<HTMLSpanElement>(null);
+  const captionTelemetryRef = useRef<HTMLSpanElement>(null);
+  const progressBarRef = useRef<HTMLDivElement>(null);
+  const calloutRefs = useRef<Record<string, HTMLDivElement | null>>({});
+  const pointerTargetRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
   const initialPalette = getSolarIntroThemePalette(visualTheme);
 
   const propsRef = useRef({
@@ -848,8 +852,18 @@ export function SolarSystemIntroCanvas({
         propsRef.current.onSkip();
       }
     };
+    const onPointerMove = (e: PointerEvent) => {
+      const nx = (e.clientX / Math.max(1, window.innerWidth)) * 2 - 1;
+      const ny = (e.clientY / Math.max(1, window.innerHeight)) * 2 - 1;
+      pointerTargetRef.current.x = Math.max(-1, Math.min(1, nx));
+      pointerTargetRef.current.y = Math.max(-1, Math.min(1, ny));
+    };
     window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
+    window.addEventListener('pointermove', onPointerMove, { passive: true });
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('pointermove', onPointerMove);
+    };
   }, []);
 
   useEffect(() => {
@@ -1977,6 +1991,23 @@ export function SolarSystemIntroCanvas({
     }
 
     let lastCaptionKey = '';
+    let smoothPtrX = 0;
+    let smoothPtrY = 0;
+    const _projVec = new THREE.Vector3();
+    const FEATURED_CALLOUT_IDS = ['sun', 'earth', 'mars', 'jupiter', 'saturn'] as const;
+
+    function formatDistanceKm(progress: number): string {
+      // Smooth logarithmic approach from ~180,000,000 km down to low Earth orbit (~12,742 km)
+      const clamped = Math.max(0, Math.min(1, progress / 0.82));
+      const eased = smootherStep(clamped);
+      const logStart = Math.log10(184_000_000);
+      const logEnd = Math.log10(12_742);
+      const km = Math.pow(10, logStart + (logEnd - logStart) * eased);
+      if (km >= 1_000_000) {
+        return `DIST TO EARTH · ${(km / 1_000_000).toFixed(1)}M KM`;
+      }
+      return `DIST TO EARTH · ${Math.round(km).toLocaleString()} KM`;
+    }
 
     function renderFrame(progress: number, dtSec: number, extraSec: number) {
       const p = propsRef.current;
@@ -2017,19 +2048,20 @@ export function SolarSystemIntroCanvas({
         let eyebrow = '';
         let title = '';
         let capAlpha = 0;
-        if (progress >= 0.03 && progress < 0.28) {
+        if (progress < 0.28) {
           capKey = 'solar';
           eyebrow = 'SOLAR SYSTEM';
           title = 'Eight Worlds in Orbit';
+          const introIn = 0.62 + 0.38 * smootherStep(Math.min(1, progress / 0.05));
           capAlpha =
-            smootherStep(Math.min(1, (progress - 0.03) / 0.07)) *
+            introIn *
             (1 - smootherStep(Math.max(0, (progress - 0.22) / 0.06)));
-        } else if (progress >= 0.30 && progress < 0.65) {
+        } else if (progress >= 0.28 && progress < 0.65) {
           capKey = 'flight';
           eyebrow = 'APPROACHING';
           title = 'Third Planet · Earth';
           capAlpha =
-            smootherStep(Math.min(1, (progress - 0.30) / 0.08)) *
+            smootherStep(Math.min(1, (progress - 0.28) / 0.06)) *
             (1 - smootherStep(Math.max(0, (progress - 0.58) / 0.07)));
         } else if (progress >= 0.64 && progress < 0.80) {
           capKey = 'earth';
@@ -2046,7 +2078,14 @@ export function SolarSystemIntroCanvas({
         }
         const finalCapAlpha = capAlpha * state.canvasOpacity;
         capWrap.style.opacity = finalCapAlpha.toFixed(3);
-        capWrap.style.transform = `translate3d(0, ${((1 - capAlpha) * 8).toFixed(1)}px, 0)`;
+        capWrap.style.transform = `translate3d(0, ${((1 - capAlpha) * 6).toFixed(1)}px, 0)`;
+        if (captionTelemetryRef.current) {
+          captionTelemetryRef.current.textContent = formatDistanceKm(progress);
+        }
+        if (progressBarRef.current) {
+          const pct = Math.min(100, Math.max(0, (progress / 0.84) * 100));
+          progressBarRef.current.style.transform = `scaleX(${(pct / 100).toFixed(4)})`;
+        }
       }
 
       // Twinkle starfield & animate deep-space shooting comets
@@ -2164,8 +2203,22 @@ export function SolarSystemIntroCanvas({
         earthBeaconSprite.scale.setScalar(pulseScale);
       }
 
-      // Smooth banked camera flight position, gaze target, roll lean, FOV breath, and sub-pixel handoff offset
-      camera.position.set(state.cameraPos.x, state.cameraPos.y, state.cameraPos.z);
+      // Smooth banked camera flight position, gaze target, subtle interactive pointer parallax, roll lean & FOV
+      const ptrDamp = Math.min(1, dtSec * 5.2);
+      smoothPtrX += (pointerTargetRef.current.x - smoothPtrX) * ptrDamp;
+      smoothPtrY += (pointerTargetRef.current.y - smoothPtrY) * ptrDamp;
+      // Gently decay parallax to exact 0 well before Earth handoff so pixel alignment stays exact
+      const parallaxWeight =
+        (1 - smootherStep(Math.max(0, Math.min(1, (progress - 0.40) / 0.28)))) *
+        (1 - state.themeBackdropBlend);
+      const pOffX = smoothPtrX * 4.2 * parallaxWeight;
+      const pOffY = -smoothPtrY * 2.6 * parallaxWeight;
+
+      camera.position.set(
+        state.cameraPos.x + pOffX,
+        state.cameraPos.y + pOffY,
+        state.cameraPos.z
+      );
       _lookTarget.set(state.cameraTarget.x, state.cameraTarget.y, state.cameraTarget.z);
       camera.lookAt(_lookTarget);
       if (Math.abs(state.cameraRollRad) > 1e-4) {
@@ -2186,6 +2239,53 @@ export function SolarSystemIntroCanvas({
       // Keep the smooth single-softbox studio environment locked to camera screen space
       _invCamQuat.copy(camera.quaternion).invert();
       scene.environmentRotation.setFromQuaternion(_invCamQuat);
+
+      // Project live 3D minimalist planet callouts (zero React re-renders)
+      const calloutFadeIn = 0.45 + 0.55 * smootherStep(Math.max(0, Math.min(1, progress / 0.05)));
+      const distantCalloutAlpha =
+        calloutFadeIn *
+        (1 - smootherStep(Math.max(0, Math.min(1, (progress - 0.36) / 0.16)))) *
+        state.canvasOpacity;
+      const earthCalloutAlpha =
+        calloutFadeIn *
+        (1 - smootherStep(Math.max(0, Math.min(1, (progress - 0.60) / 0.12)))) *
+        state.canvasOpacity;
+
+      for (let c = 0; c < FEATURED_CALLOUT_IDS.length; c++) {
+        const cid = FEATURED_CALLOUT_IDS[c];
+        const el = calloutRefs.current[cid];
+        if (!el) continue;
+        const alpha = cid === 'earth' ? earthCalloutAlpha : distantCalloutAlpha;
+        if (alpha <= 0.015) {
+          el.style.opacity = '0';
+          continue;
+        }
+        if (cid === 'sun') {
+          _projVec.set(0, 6.2, 0);
+        } else {
+          const rig = planetRigs.find((r) => r.spec.id === cid);
+          if (!rig) {
+            el.style.opacity = '0';
+            continue;
+          }
+          _projVec.copy(rig.group.position);
+          _projVec.y += rig.spec.radius * 1.45 + 0.55;
+        }
+        _projVec.project(camera);
+        if (_projVec.z < -1 || _projVec.z > 1) {
+          el.style.opacity = '0';
+          continue;
+        }
+        const sx = (_projVec.x * 0.5 + 0.5) * w;
+        const sy = (-_projVec.y * 0.5 + 0.5) * h;
+        const margin = 44;
+        if (sx < margin || sx > w - margin || sy < margin || sy > h - margin) {
+          el.style.opacity = '0';
+          continue;
+        }
+        el.style.opacity = alpha.toFixed(3);
+        el.style.transform = `translate3d(${sx.toFixed(1)}px, ${sy.toFixed(1)}px, 0) translate(-50%, -100%)`;
+      }
 
       // Update camera-space 3D flight-stream ribbons
       if (state.warpIntensity > 0.006) {
@@ -2369,7 +2469,58 @@ export function SolarSystemIntroCanvas({
     >
       <div ref={mountRef} aria-hidden="true" className="h-full w-full" />
 
-      {/* Quiet, pill-free editorial journey caption (direct DOM ref updates — zero backdrop-blur) */}
+      {/* Live 3D-projected minimalist planet callouts (direct DOM ref transforms — zero React re-renders) */}
+      <div
+        aria-hidden="true"
+        data-testid="solar-planet-callouts"
+        className="pointer-events-none absolute inset-0 z-[29] overflow-hidden select-none"
+      >
+        {(
+          [
+            { id: 'sun', label: 'SUN', accent: false },
+            { id: 'earth', label: 'EARTH · TARGET', accent: true },
+            { id: 'mars', label: 'MARS', accent: false },
+            { id: 'jupiter', label: 'JUPITER', accent: false },
+            { id: 'saturn', label: 'SATURN', accent: false },
+          ] as const
+        ).map(({ id, label, accent }) => (
+          <div
+            key={id}
+            ref={(el) => {
+              calloutRefs.current[id] = el;
+            }}
+            style={{ opacity: 0 }}
+            className="absolute left-0 top-0 flex flex-col items-center gap-1 will-change-[transform,opacity]"
+          >
+            <span
+              className={`font-mono text-[9.5px] font-semibold tracking-[0.2em] whitespace-nowrap ${
+                accent
+                  ? initialPalette.isLight
+                    ? 'text-sky-800 drop-shadow-[0_1px_6px_rgba(255,255,255,0.95)]'
+                    : 'text-cyan-300 drop-shadow-[0_1px_10px_rgba(34,211,238,0.55)]'
+                  : initialPalette.isLight
+                    ? 'text-slate-700/90 drop-shadow-[0_1px_6px_rgba(255,255,255,0.9)]'
+                    : 'text-slate-200/80 drop-shadow-[0_1px_8px_rgba(0,0,0,0.8)]'
+              }`}
+            >
+              {label}
+            </span>
+            <span
+              className={`h-2.5 w-px ${
+                accent
+                  ? initialPalette.isLight
+                    ? 'bg-sky-600/75'
+                    : 'bg-cyan-400/80'
+                  : initialPalette.isLight
+                    ? 'bg-slate-600/45'
+                    : 'bg-white/35'
+              }`}
+            />
+          </div>
+        ))}
+      </div>
+
+      {/* Quiet, pill-free editorial journey caption + live distance telemetry */}
       <div
         ref={captionWrapRef}
         aria-hidden="true"
@@ -2395,6 +2546,27 @@ export function SolarSystemIntroCanvas({
         >
           Eight Worlds in Orbit
         </span>
+        <span
+          ref={captionTelemetryRef}
+          className={`mt-0.5 font-mono text-[10px] tracking-[0.14em] tabular-nums ${
+            initialPalette.isLight ? 'text-slate-700/80' : 'text-slate-300/80'
+          }`}
+        >
+          DIST TO EARTH · 184.0M KM
+        </span>
+        <div
+          className={`mt-1 h-[2px] w-36 overflow-hidden rounded-full ${
+            initialPalette.isLight ? 'bg-slate-900/12' : 'bg-white/15'
+          }`}
+        >
+          <div
+            ref={progressBarRef}
+            className={`h-full w-full origin-left ${
+              initialPalette.isLight ? 'bg-sky-600/80' : 'bg-cyan-400/85'
+            }`}
+            style={{ transform: 'scaleX(0)' }}
+          />
+        </div>
       </div>
 
       {/* Quiet, accessible Skip Intro button (solid translucent fill — zero backdrop-blur over WebGL) */}

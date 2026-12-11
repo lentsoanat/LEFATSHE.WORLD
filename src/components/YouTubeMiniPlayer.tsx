@@ -658,7 +658,7 @@ export function YouTubeMiniPlayer({
           aria-label={`Fullscreen YouTube news player for ${context.areaName}`}
           data-testid="youtube-mini-player"
           data-player-mode="fullscreen"
-          className="fixed inset-0 z-[60] flex items-center justify-center bg-slate-950/75 dark:bg-[#020617]/82 p-3 sm:p-6 backdrop-blur-md"
+          className="fixed inset-0 z-[60] flex items-center justify-center atlas-modal-scrim p-3 sm:p-6"
           onClick={(e) => {
             if (e.target === e.currentTarget) onClose();
           }}

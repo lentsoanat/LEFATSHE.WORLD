@@ -1,6 +1,7 @@
 import {
   BarChart3,
   Brain,
+  Clock,
   CloudLightning,
   Compass,
   EyeOff,
@@ -12,6 +13,7 @@ import {
   Link2,
   Map as MapIcon,
   MapPin,
+  Orbit,
   Radio,
   RefreshCw,
   Shuffle,
@@ -81,6 +83,9 @@ interface MobileCommandDockProps {
   kidMode?: boolean;
   onToggleKidMode?: () => void;
   onOpenGames?: (game: 'sprint' | 'trivia') => void;
+  pinnedCount?: number;
+  onOpenDailyDesk?: () => void;
+  onReplayIntro?: () => void;
 }
 
 /**
@@ -125,6 +130,9 @@ export function MobileCommandDock({
   kidMode = false,
   onToggleKidMode,
   onOpenGames,
+  pinnedCount = 0,
+  onOpenDailyDesk,
+  onReplayIntro,
 }: MobileCommandDockProps) {
   const scopeLabel =
     regionFocus !== 'global' && subregion !== 'All'
@@ -489,6 +497,30 @@ export function MobileCommandDock({
               </button>
             )}
 
+            {onOpenDailyDesk && (
+              <button
+                type="button"
+                data-testid="mobile-tool-daily-desk"
+                onClick={() => {
+                  onCloseSheet();
+                  onOpenDailyDesk();
+                }}
+                className="flex min-h-[54px] items-center justify-between gap-3 rounded-2xl border border-cyan-500/40 bg-cyan-500/[0.12] px-4 py-3 text-left"
+              >
+                <div className="flex items-center gap-3 min-w-0">
+                  <Clock className="h-5 w-5 shrink-0 text-cyan-600 dark:text-cyan-400" aria-hidden="true" />
+                  <div className="min-w-0">
+                    <div className="text-sm font-bold text-slate-950 dark:text-white">
+                      World Desk {pinnedCount > 0 ? `(${pinnedCount} pinned)` : ''}
+                    </div>
+                    <div className="truncate text-xs text-slate-600 dark:text-slate-300">
+                      Live clocks, meeting overlap, FX converter &amp; flights
+                    </div>
+                  </div>
+                </div>
+              </button>
+            )}
+
             <button
               type="button"
               data-testid="mobile-tool-radio"
@@ -658,6 +690,20 @@ export function MobileCommandDock({
               <Info className="h-4 w-4 text-cyan-600 dark:text-cyan-400" aria-hidden="true" />
               <span>Data Sources</span>
             </button>
+
+            {onReplayIntro && (
+              <button
+                type="button"
+                onClick={() => {
+                  onCloseSheet();
+                  onReplayIntro();
+                }}
+                className="col-span-2 flex min-h-[44px] items-center justify-center gap-2 rounded-xl border border-cyan-500/25 bg-cyan-500/[0.08] px-3 text-xs font-semibold text-cyan-900 dark:text-cyan-100"
+              >
+                <Orbit className="h-4 w-4 text-cyan-600 dark:text-cyan-400" aria-hidden="true" />
+                <span>Replay Solar System Intro</span>
+              </button>
+            )}
           </div>
 
           <PWAInstallButton variant="card" />

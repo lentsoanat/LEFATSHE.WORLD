@@ -481,7 +481,7 @@ export function AtlasGamesModal({
           aria-modal="true"
           aria-label="Atlas Arcade — Flag & Capital Sprint and World Trivia"
           data-testid="atlas-games-modal"
-          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 backdrop-blur-md p-3 sm:p-5"
+          className="atlas-modal-scrim fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-5"
           onClick={onClose}
         >
           <motion.div

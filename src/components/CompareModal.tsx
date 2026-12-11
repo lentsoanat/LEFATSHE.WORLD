@@ -402,7 +402,7 @@ export function CompareModal({
           aria-modal="true"
           aria-label="Side-by-side intelligence comparison"
           data-testid="compare-modal"
-          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 dark:bg-[#060911]/80 p-3 backdrop-blur-md sm:p-6"
+          className="atlas-modal-scrim fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-6"
           onClick={(e) => {
             if (e.target === e.currentTarget) onClose();
           }}

@@ -203,6 +203,7 @@ interface AtlasMapProps {
   onSelectCountry: (country: CountryMetadata) => void;
   solarIntroActive?: boolean;
   skipInitialAssembly?: boolean;
+  pauseAmbientMotion?: boolean;
   onSolarIntroHandoff?: () => void;
   onSolarIntroComplete?: () => void;
   onSolarIntroSkip?: () => void;
@@ -309,6 +310,7 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
     onSelectCountry,
     solarIntroActive = false,
     skipInitialAssembly = false,
+    pauseAmbientMotion = false,
     onSolarIntroHandoff,
     onSolarIntroComplete,
     onSolarIntroSkip,
@@ -2526,7 +2528,21 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
   // Trigger the sequential magnetic country-assembly entrance once on first arrival into the Atlas
   // (deferred while the Solar System warp intro is active, and bypassed when ?autostart=1 is set).
   useEffect(() => {
-    if (solarIntroActive) return;
+    if (solarIntroActive) {
+      assemblyPlayedRef.current = false;
+      setAssemblyActive(false);
+      setAssemblyFromSolar(false);
+      assemblyThreeOpacityRef.current = 0;
+      assemblySvgOpacityRef.current = 0;
+      if (threeRevealWrapRef.current) {
+        threeRevealWrapRef.current.style.opacity = '0';
+      }
+      if (svgRef.current) {
+        svgRef.current.style.opacity = '0';
+        svgRef.current.style.visibility = 'hidden';
+      }
+      return;
+    }
     if (assemblyPlayedRef.current || simplifiedMorphFeatures.length === 0) return;
     assemblyPlayedRef.current = true;
     const prefersReduced =
@@ -3122,7 +3138,13 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
           width={size.width}
           height={size.height}
           visualTheme={visualTheme}
-          enabled={showOceanWaves && viewVisibility.oceanContours && !hideLiveSurfaces && !assemblyActive}
+          enabled={
+            showOceanWaves &&
+            viewVisibility.oceanContours &&
+            !hideLiveSurfaces &&
+            !assemblyActive &&
+            !pauseAmbientMotion
+          }
           pan2d={pan2d}
           zoom2d={zoom2d}
           oceanTurmoil={oceanTurmoil}
@@ -4110,7 +4132,7 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
       </AnimatePresence>
 
       {/* 2D Animated 4-Modality Trade & Connectivity Particle Overlay */}
-      {projectionMode === '2d' && !isMorphing && (
+      {projectionMode === '2d' && !isMorphing && !pauseAmbientMotion && (
         <ParticleFlowsCanvas
           width={size.width}
           height={size.height}

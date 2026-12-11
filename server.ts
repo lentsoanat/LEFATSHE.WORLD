@@ -3871,6 +3871,86 @@ export async function createExpressApp(options?: {
     }
   });
 
+  // Live ECB foreign exchange rates (USD base) with 30-minute memory cache
+  let cachedFxPayload: {
+    base: string;
+    date: string;
+    rates: Record<string, number>;
+    source: 'ecb-live' | 'fallback';
+    fetchedAtMs: number;
+  } | null = null;
+
+  app.get('/api/fx-rates', async (req, res) => {
+    const forceRefresh = req.query.refresh === '1';
+    const FX_TTL_MS = 1000 * 60 * 30;
+    if (
+      !forceRefresh &&
+      cachedFxPayload &&
+      Date.now() - cachedFxPayload.fetchedAtMs < FX_TTL_MS
+    ) {
+      res.setHeader('Cache-Control', 'public, max-age=900');
+      res.json({
+        base: cachedFxPayload.base,
+        date: cachedFxPayload.date,
+        rates: cachedFxPayload.rates,
+        source: cachedFxPayload.source,
+      });
+      return;
+    }
+
+    try {
+      const upstream = await fetch('https://api.frankfurter.app/latest?from=USD', {
+        signal: AbortSignal.timeout(5000),
+        headers: { Accept: 'application/json' },
+      });
+      if (upstream.ok) {
+        const json = (await upstream.json()) as {
+          base?: string;
+          date?: string;
+          rates?: Record<string, number>;
+        };
+        if (json.rates && typeof json.rates === 'object' && Object.keys(json.rates).length > 5) {
+          cachedFxPayload = {
+            base: json.base || 'USD',
+            date: json.date || new Date().toISOString().slice(0, 10),
+            rates: { USD: 1, ...json.rates },
+            source: 'ecb-live',
+            fetchedAtMs: Date.now(),
+          };
+          res.setHeader('Cache-Control', 'public, max-age=900');
+          res.json({
+            base: cachedFxPayload.base,
+            date: cachedFxPayload.date,
+            rates: cachedFxPayload.rates,
+            source: cachedFxPayload.source,
+          });
+          return;
+        }
+      }
+    } catch {
+      // Fall through to cached or static fallback
+    }
+
+    if (cachedFxPayload) {
+      res.json({
+        base: cachedFxPayload.base,
+        date: cachedFxPayload.date,
+        rates: cachedFxPayload.rates,
+        source: cachedFxPayload.source,
+      });
+      return;
+    }
+
+    const { FALLBACK_FX_RATES_PER_USD } = await import('./src/utils/dailyDesk.ts');
+    res.setHeader('Cache-Control', 'public, max-age=300');
+    res.json({
+      base: 'USD',
+      date: new Date().toISOString().slice(0, 10),
+      rates: { ...FALLBACK_FX_RATES_PER_USD },
+      source: 'fallback',
+    });
+  });
+
   if (withFrontend) {
     if (!IS_PROD) {
       const { createServer: createViteServer } = await import('vite');
