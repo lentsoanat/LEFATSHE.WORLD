@@ -50,6 +50,7 @@ function MacroTile({
   value,
   year,
   code,
+  countryCode,
   sourceOverride,
   sourceUrl,
   tone = 'default',
@@ -59,6 +60,7 @@ function MacroTile({
   value: string;
   year?: number | null;
   code: WorldBankIndicatorCode | string;
+  countryCode?: string;
   sourceOverride?: string;
   sourceUrl?: string;
   tone?: 'default' | 'positive' | 'caution';
@@ -68,6 +70,11 @@ function MacroTile({
   const orgName =
     sourceOverride ??
     getIndicatorSourceMeta(code as WorldBankIndicatorCode).shortOrg;
+  const resolvedSourceUrl =
+    sourceUrl ??
+    `https://data.worldbank.org/indicator/${encodeURIComponent(code)}${
+      countryCode ? `?locations=${encodeURIComponent(countryCode.toUpperCase())}` : ''
+    }`;
   const valColor = isNA
     ? 'text-[11px] font-medium text-slate-500 dark:text-slate-400'
     : tone === 'positive'
@@ -114,17 +121,16 @@ function MacroTile({
         <span className="truncate" title={`${creditText} (${code})`}>
           {creditText}
         </span>
-        {sourceUrl && (
-          <a
-            href={sourceUrl}
-            target="_blank"
-            rel="noopener noreferrer"
-            aria-label={`Open official source for ${label}`}
-            className="shrink-0 text-cyan-700 dark:text-cyan-400 hover:text-cyan-900 dark:hover:text-cyan-200"
-          >
-            <ExternalLink className="h-2.5 w-2.5" aria-hidden="true" />
-          </a>
-        )}
+        <a
+          href={resolvedSourceUrl}
+          target="_blank"
+          rel="noopener noreferrer"
+          aria-label={`Open official series for ${label} (${code})`}
+          title={`View ${code} series`}
+          className="shrink-0 text-cyan-700 dark:text-cyan-400 hover:text-cyan-900 dark:hover:text-cyan-200"
+        >
+          <ExternalLink className="h-2.5 w-2.5" aria-hidden="true" />
+        </a>
       </motion.div>
     </motion.div>
   );
@@ -441,6 +447,7 @@ export function MacroSocietyTab({
             value={fmtPct(inflation)}
             year={inflation?.year}
             code="FP.CPI.TOTL.ZG"
+            countryCode={country.cca2}
             tone={inflation && inflation.value > 12 ? 'caution' : 'default'}
           />
           <MacroTile
@@ -449,6 +456,7 @@ export function MacroSocietyTab({
             value={fmtPct(exportsGdp)}
             year={exportsGdp?.year}
             code="NE.EXP.GNFS.ZS"
+            countryCode={country.cca2}
           />
           <MacroTile
             layoutId={macroSlots[2]}
@@ -456,6 +464,7 @@ export function MacroSocietyTab({
             value={fmtPct(importsGdp)}
             year={importsGdp?.year}
             code="NE.IMP.GNFS.ZS"
+            countryCode={country.cca2}
           />
           <MacroTile
             layoutId={macroSlots[3]}
@@ -463,6 +472,7 @@ export function MacroSocietyTab({
             value={fmtPct(fdiGdp, true)}
             year={fdiGdp?.year}
             code="BX.KLT.DINV.WD.GD.ZS"
+            countryCode={country.cca2}
             tone={fdiGdp && fdiGdp.value > 0 ? 'positive' : 'default'}
           />
           <MacroTile
@@ -470,12 +480,14 @@ export function MacroSocietyTab({
             value={fmtPct(taxRev)}
             year={taxRev?.year}
             code="GC.TAX.TOTL.GD.ZS"
+            countryCode={country.cca2}
           />
           <MacroTile
             label="Military Spend (% GDP)"
             value={fmtPct(military)}
             year={military?.year}
             code="MS.MIL.XPND.GD.ZS"
+            countryCode={country.cca2}
           />
         </motion.div>
 
@@ -605,18 +617,21 @@ export function MacroSocietyTab({
             value={fmtPct(healthExp)}
             year={healthExp?.year}
             code="SH.XPD.CHEX.GD.ZS"
+            countryCode={country.cca2}
           />
           <MacroTile
             label="Education Spend (% GDP)"
             value={fmtPct(eduExp)}
             year={eduExp?.year}
             code="SE.XPD.TOTL.GD.ZS"
+            countryCode={country.cca2}
           />
           <MacroTile
             label="Adult Literacy Rate"
             value={fmtPct(literacy)}
             year={literacy?.year}
             code="SE.ADT.LITR.ZS"
+            countryCode={country.cca2}
           />
           <MacroTile
             label="Fertility Rate"
@@ -627,12 +642,14 @@ export function MacroSocietyTab({
             }
             year={fertility?.year}
             code="SP.DYN.TFRT.IN"
+            countryCode={country.cca2}
           />
           <MacroTile
             label="Gini Inequality Index"
             value={gini && Number.isFinite(gini.value) ? gini.value.toFixed(1) : DATA_NA_LABEL}
             year={gini?.year}
             code="SI.POV.GINI"
+            countryCode={country.cca2}
           />
           <MacroTile
             label="Mobile Subs / 100 People"
@@ -641,12 +658,14 @@ export function MacroSocietyTab({
             }
             year={mobileSubs?.year}
             code="IT.CEL.SETS.P2"
+            countryCode={country.cca2}
           />
           <MacroTile
             label="Internet Adoption"
             value={fmtPct(internet)}
             year={internet?.year}
             code="IT.NET.USER.ZS"
+            countryCode={country.cca2}
           />
         </motion.div>
       </section>
@@ -673,6 +692,7 @@ export function MacroSocietyTab({
             }
             year={co2PerCap?.year}
             code="EN.GHG.CO2.PC.CE.AR5"
+            countryCode={country.cca2}
           />
           {whoPm25 && <OfficialMetricTile metric={whoPm25} />}
           <MacroTile
@@ -680,18 +700,21 @@ export function MacroSocietyTab({
             value={fmtPct(forestArea)}
             year={forestArea?.year}
             code="AG.LND.FRST.ZS"
+            countryCode={country.cca2}
           />
           <MacroTile
             label="Arable Land (% Land)"
             value={fmtPct(arableLand)}
             year={arableLand?.year}
             code="AG.LND.ARBL.ZS"
+            countryCode={country.cca2}
           />
           <MacroTile
             label="Renewable Energy"
             value={fmtPct(renewables)}
             year={renewables?.year}
             code="EG.FEC.RNEW.ZS"
+            countryCode={country.cca2}
           />
         </div>
 

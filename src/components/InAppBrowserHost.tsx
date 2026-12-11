@@ -39,10 +39,12 @@ export function InAppBrowserHost() {
     const handleDocumentClick = (e: MouseEvent) => {
       if (e.defaultPrevented) return;
       if (e.button !== 0) return;
+      if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
       const target = e.target as HTMLElement | null;
       const anchor = target?.closest('a[href]') as HTMLAnchorElement | null;
       if (!anchor) return;
       if (anchor.hasAttribute('download')) return;
+      if (anchor.hasAttribute('data-inapp-bypass')) return;
 
       const rawHref = anchor.getAttribute('href');
       if (!shouldInterceptExternalLink(rawHref, window.location.origin)) return;

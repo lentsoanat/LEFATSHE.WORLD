@@ -229,7 +229,11 @@ interface IndustryExplorerModalProps {
     forceRefresh?: boolean,
     subSector?: SubIndustryDefinition | null
   ) => void;
-  onOpenCountryOnMap: (country: CountryMetadata, sectorId: IndustrySectorId) => void;
+  onOpenCountryOnMap: (
+    country: CountryMetadata,
+    sectorId: IndustrySectorId,
+    subSectorId?: string | null
+  ) => void;
   onClose: () => void;
 }
 
@@ -289,6 +293,19 @@ export function IndustryExplorerModal({
       setInspectedIso3(initialCountryIso3);
     }
   }, [isOpen, initialCountryIso3]);
+
+  // Keep geographic ranking scope synchronized when reopening modal or inspecting a non-African nation
+  useEffect(() => {
+    if (!isOpen) return;
+    if (initialCountryIso3) {
+      const targetCountry = countriesByIso3[initialCountryIso3];
+      if (targetCountry && !targetCountry.isSovereignAfrica && initialRegionFocus === 'africa') {
+        setScopeRegion('global');
+        return;
+      }
+    }
+    setScopeRegion(initialRegionFocus);
+  }, [isOpen, initialRegionFocus, initialCountryIso3, countriesByIso3]);
 
   // Ensure global countries metadata is hydrated whenever the studio opens so Global standings
   // and Global Benchmark corporate flags/drill-downs work seamlessly even from Africa scope.
@@ -1520,27 +1537,40 @@ export function IndustryExplorerModal({
                           <span>Anchor Industrial Zones, Ports &amp; Production Corridors</span>
                         </h5>
                         <div className="grid gap-3 md:grid-cols-3">
-                          {filteredHubs.map((hub) => (
-                            <div
-                              key={hub.id}
-                              className="rounded-xl border border-slate-900/10 dark:border-white/10 bg-slate-50/80 dark:bg-white/[0.02] p-3.5"
-                            >
-                              <div className="flex items-center justify-between gap-2">
-                                <span className="font-display text-xs font-bold text-slate-950 dark:text-white">
-                                  {hub.name}
-                                </span>
-                                <span className="font-mono text-[10px] font-semibold text-cyan-700 dark:text-cyan-300">
-                                  {hub.countryName}
-                                </span>
-                              </div>
-                              <div className="mt-1 text-[11px] font-medium text-slate-700 dark:text-slate-300">
-                                {hub.specialization}
-                              </div>
-                              <p className="mt-1.5 text-[11px] leading-relaxed text-slate-600 dark:text-slate-400">
-                                {hub.whyItMatters}
-                              </p>
-                            </div>
-                          ))}
+                          {filteredHubs.map((hub) => {
+                            const hasCountry = Boolean(countriesByIso3[hub.iso3]);
+                            return (
+                              <button
+                                key={hub.id}
+                                type="button"
+                                disabled={!hasCountry}
+                                onClick={() => hasCountry && openCountryTruth(hub.iso3)}
+                                className={`group rounded-xl border border-slate-900/10 dark:border-white/10 bg-slate-50/80 dark:bg-white/[0.02] p-3.5 text-left transition-colors ${
+                                  hasCountry
+                                    ? 'hover:border-cyan-500/45 hover:bg-cyan-500/[0.05] cursor-pointer'
+                                    : 'cursor-default'
+                                }`}
+                              >
+                                <div className="flex items-center justify-between gap-2">
+                                  <span className="font-display text-xs font-bold text-slate-950 dark:text-white group-hover:text-cyan-700 dark:group-hover:text-cyan-300 transition-colors">
+                                    {hub.name}
+                                  </span>
+                                  <span className="inline-flex items-center gap-1 font-mono text-[10px] font-semibold text-cyan-700 dark:text-cyan-300 shrink-0">
+                                    <span>{hub.countryName}</span>
+                                    {hasCountry && (
+                                      <ArrowUpRight className="h-3 w-3 opacity-75 group-hover:translate-x-0.5 group-hover:-translate-y-0.5 transition-transform" />
+                                    )}
+                                  </span>
+                                </div>
+                                <div className="mt-1 text-[11px] font-medium text-slate-700 dark:text-slate-300">
+                                  {hub.specialization}
+                                </div>
+                                <p className="mt-1.5 text-[11px] leading-relaxed text-slate-600 dark:text-slate-400">
+                                  {hub.whyItMatters}
+                                </p>
+                              </button>
+                            );
+                          })}
                         </div>
                       </div>
                     )}
@@ -1551,6 +1581,27 @@ export function IndustryExplorerModal({
               {/* ========================================================= */}
               {/* TAB 3: COUNTRY STRUCTURAL TRUTH DRILL-DOWN                */}
               {/* ========================================================= */}
+              {activeView === 'country-truth' && (!inspectedCountry || !inspectedTruth || !inspectedMetrics) && (
+                <section className="rounded-2xl border border-slate-900/10 dark:border-white/10 bg-slate-50/80 dark:bg-white/[0.025] p-6 text-center space-y-3">
+                  <div className="text-sm font-semibold text-slate-900 dark:text-white">
+                    {loadingSnapshots
+                      ? 'Loading verified country industrial benchmarks…'
+                      : 'Select a country to inspect its structural sector truth'}
+                  </div>
+                  <p className="mx-auto max-w-md text-xs text-slate-600 dark:text-slate-400">
+                    Pick any country from the Best Performers table or switch back to the rankings tab to drill into sales, output, and value-chain readiness.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => setActiveView('performers')}
+                    className="inline-flex items-center gap-1.5 rounded-xl bg-cyan-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-cyan-500 transition-colors"
+                  >
+                    <span>Browse Best Performers</span>
+                    <ArrowRight className="h-3.5 w-3.5" />
+                  </button>
+                </section>
+              )}
+
               {activeView === 'country-truth' && inspectedCountry && inspectedTruth && inspectedMetrics && (
                 <>
                   {/* Country Switcher + Peer Rank Standing Header */}
@@ -1618,7 +1669,9 @@ export function IndustryExplorerModal({
 
                       <button
                         type="button"
-                        onClick={() => onOpenCountryOnMap(inspectedCountry, selectedSector)}
+                        onClick={() =>
+                          onOpenCountryOnMap(inspectedCountry, selectedSector, activeSubSectorId)
+                        }
                         className="flex items-center gap-1.5 rounded-xl bg-cyan-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-cyan-500 dark:bg-cyan-500 dark:text-slate-950 transition-colors"
                       >
                         <MapPin className="h-3.5 w-3.5" />

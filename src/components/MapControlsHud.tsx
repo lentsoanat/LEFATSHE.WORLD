@@ -415,7 +415,7 @@ export function MapControlsHud({
                           <div className="flex items-center justify-between gap-2 text-[11px]">
                             <span className="flex items-center gap-1.5 font-medium text-sky-900 dark:text-sky-100">
                               <Satellite className="h-3 w-3 text-sky-600 dark:text-sky-300" aria-hidden="true" />
-                              <span>Heatmap Blend</span>
+                              <span>Data Color Blend</span>
                             </span>
                             <span className="font-mono text-[10.5px] text-sky-700 dark:text-sky-200 tabular-nums">
                               {Math.round(photorealOverlayOpacity * 100)}%
@@ -491,7 +491,7 @@ export function MapControlsHud({
                       <div className={regionFocus !== 'global' ? 'border-t border-slate-900/10 dark:border-white/10 pt-3' : ''}>
                         <div className="mb-1.5 flex items-center justify-between text-[10.5px]">
                           <span className="font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
-                            Heatmap Metric ({CHOROPLETH_METRICS.length})
+                            Map Data Metric ({CHOROPLETH_METRICS.length})
                           </span>
                           <span className="font-mono text-[10px] text-slate-500 truncate max-w-[115px]">
                             {activeMeta.sourceCredit}
@@ -499,7 +499,7 @@ export function MapControlsHud({
                         </div>
                         <div
                           role="radiogroup"
-                          aria-label="Choropleth heatmap metric"
+                          aria-label="Map data metric"
                           className="space-y-2"
                         >
                           {(['Economy', 'Demographics', 'Digital & Energy', 'Labor'] as const).map(
@@ -588,7 +588,7 @@ export function MapControlsHud({
                               },
                               {
                                 id: 'telemetry' as const,
-                                label: 'Full Telemetry',
+                                label: 'All Live Layers',
                                 desc: 'Every live layer on',
                                 accent: 'from-emerald-500/25 to-indigo-500/20',
                               },
@@ -819,7 +819,7 @@ export function MapControlsHud({
                           <span className="font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
                             Atmosphere &amp; Ocean Live
                           </span>
-                          <span className="text-[10px] text-slate-500">24–48h telemetry</span>
+                          <span className="text-[10px] text-slate-500">Updated every 24–48 hrs</span>
                         </div>
                         <div className="grid grid-cols-1 gap-1.5">
                           <button
@@ -837,10 +837,10 @@ export function MapControlsHud({
                             <span className="flex items-center gap-2 min-w-0">
                               <Waves className="h-3.5 w-3.5 text-sky-500 shrink-0" aria-hidden="true" />
                               <span className="min-w-0 text-left">
-                                <span className="block truncate leading-tight">Ocean Wave Contours</span>
+                                <span className="block truncate leading-tight">Ocean Waves &amp; Swells</span>
                                 <span className="block truncate text-[10px] font-normal text-slate-500 dark:text-slate-400">
                                   {oceanTurmoilCount > 0
-                                    ? `${oceanTurmoilCount} active sea turmoil zones`
+                                    ? `${oceanTurmoilCount} active storm & rough sea zones`
                                     : 'Live coastal currents & swells'}
                                 </span>
                               </span>
@@ -924,14 +924,14 @@ export function MapControlsHud({
                       {/* Cartography Details */}
                       <div className="border-t border-slate-900/10 dark:border-white/10 pt-3">
                         <div className="mb-1.5 text-[10.5px] font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
-                          Cartography &amp; Surface
+                          Map Details
                         </div>
                         <div className="grid grid-cols-2 gap-1.5">
                           {(
                             [
-                              { key: 'heatmap' as const, label: 'Data Heatmap' },
+                              { key: 'heatmap' as const, label: 'Data Colors' },
                               { key: 'countryBorders' as const, label: 'Borders' },
-                              { key: 'graticule' as const, label: 'Lat/Lon Grid' },
+                              { key: 'graticule' as const, label: 'Map Grid Lines' },
                               { key: 'smallNationPins' as const, label: 'Island Pins' },
                               { key: 'atmosphereClouds' as const, label: '3D Clouds' },
                             ] as const
@@ -1023,7 +1023,7 @@ export function MapControlsHud({
                             No saved viewpoints yet
                           </p>
                           <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
-                            Snapshot your 2D/3D camera angle, active heatmap, and overlays to jump back anytime.
+                            Save your 2D/3D camera angle, active map style, and layers to jump back anytime.
                           </p>
                         </div>
                       ) : (
@@ -1236,7 +1236,7 @@ export function MapControlsHud({
                       data-testid="map-types-toggle"
                       onClick={onToggleMapGallery}
                       aria-expanded={mapGalleryOpen}
-                      title="Browse all 27 cartographic map types (Press M)"
+                      title="Browse all 27 map styles (Press M)"
                       className={`glass-interactive flex h-9 items-center gap-2 rounded-2xl liquid-glass px-3.5 text-xs font-medium whitespace-nowrap transition-colors ${
                         mapGalleryOpen
                           ? 'border-sky-500/60 bg-sky-500/15 text-sky-950 dark:text-sky-100'
@@ -1247,7 +1247,7 @@ export function MapControlsHud({
                       <span className="font-semibold">Maps</span>
                       <span aria-hidden="true" className="text-slate-400 dark:text-slate-500">·</span>
                       <span className="text-slate-600 dark:text-slate-300">
-                        {MAP_TYPE_BY_ID[activeMapType]?.shortName ?? 'Choropleth'}
+                        {MAP_TYPE_BY_ID[activeMapType]?.shortName ?? 'Data Shading'}
                       </span>
                       <span
                         aria-hidden="true"
@@ -1305,7 +1305,7 @@ export function MapControlsHud({
                         <button
                           type="button"
                           onClick={onToggleMapGallery}
-                          title="Switch to 27 Cartographic Map Types (Press M)"
+                          title="Browse all 27 world map styles (Press M)"
                           className="glass-interactive flex h-7 items-center gap-1 rounded-lg border border-slate-900/10 dark:border-white/10 bg-slate-900/[0.03] dark:bg-white/[0.04] px-2 text-[11px] font-medium text-slate-700 dark:text-slate-200 hover:border-sky-500/45 hover:text-sky-700 dark:hover:text-sky-300 whitespace-nowrap"
                         >
                           <Compass className="h-3 w-3 text-sky-500" aria-hidden="true" />

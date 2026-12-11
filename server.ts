@@ -2337,12 +2337,15 @@ export async function createExpressApp(options?: {
     iso3: string;
     id: string;
     code: string;
+    m49?: string | null;
     label: string;
     domain: OfficialStatMetric['domain'];
     unit: string;
     agency?: string;
     preferDim1?: string;
   }): Promise<OfficialStatMetric> {
+    const paddedM49 =
+      params.m49 && /^\d{1,3}$/.test(params.m49) ? params.m49.padStart(3, '0') : null;
     const baseMetric: OfficialStatMetric = {
       id: params.id,
       label: params.label,
@@ -2356,7 +2359,9 @@ export async function createExpressApp(options?: {
       agencyShort: params.agency ? params.agency.split('(')[0].trim() : 'WHO GHO',
       dataset: `WHO GHO (${params.code})`,
       indicatorCode: params.code,
-      sourceUrl: `https://www.who.int/data/gho/data/indicators/indicator-details/GHO/${params.code}`,
+      sourceUrl: paddedM49
+        ? `https://data.who.int/countries/${paddedM49}`
+        : 'https://www.who.int/data/gho/data/indicators',
     };
 
     try {
@@ -2621,6 +2626,7 @@ export async function createExpressApp(options?: {
       ] = await Promise.all([
         fetchWhoGhoMetric({
           iso3: rawIso3,
+          m49: m49Code,
           id: 'who_life_expectancy',
           code: 'WHOSIS_000001',
           label: 'Life Expectancy at Birth',
@@ -2630,6 +2636,7 @@ export async function createExpressApp(options?: {
         }),
         fetchWhoGhoMetric({
           iso3: rawIso3,
+          m49: m49Code,
           id: 'who_uhc_index',
           code: 'UHC_INDEX_REPORTED',
           label: 'Universal Health Coverage Index',
@@ -2638,6 +2645,7 @@ export async function createExpressApp(options?: {
         }),
         fetchWhoGhoMetric({
           iso3: rawIso3,
+          m49: m49Code,
           id: 'who_doctors_10k',
           code: 'HWF_0001',
           label: 'Medical Doctors (per 10k)',
@@ -2646,6 +2654,7 @@ export async function createExpressApp(options?: {
         }),
         fetchWhoGhoMetric({
           iso3: rawIso3,
+          m49: m49Code,
           id: 'who_maternal_mortality',
           code: 'MDG_0000000026',
           label: 'Maternal Mortality Ratio',
@@ -2655,6 +2664,7 @@ export async function createExpressApp(options?: {
         }),
         fetchWhoGhoMetric({
           iso3: rawIso3,
+          m49: m49Code,
           id: 'who_infant_mortality',
           code: 'MDG_0000000001',
           label: 'Infant Mortality Rate',
@@ -2665,6 +2675,7 @@ export async function createExpressApp(options?: {
         }),
         fetchWhoGhoMetric({
           iso3: rawIso3,
+          m49: m49Code,
           id: 'who_dtp3_immunization',
           code: 'WHS4_100',
           label: 'DTP3 Child Immunization',
@@ -2674,6 +2685,7 @@ export async function createExpressApp(options?: {
         }),
         fetchWhoGhoMetric({
           iso3: rawIso3,
+          m49: m49Code,
           id: 'who_pm25',
           code: 'SDGPM25',
           label: 'Ambient PM2.5 Air Pollution',
@@ -3772,18 +3784,23 @@ export async function createExpressApp(options?: {
       return;
     }
 
+    const requestedUrl = validated.toString();
+    const cleanHost = validated.hostname.replace(/^www\./i, '');
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 9_000);
+    const timer = setTimeout(() => controller.abort(), 10_000);
     try {
-      let currentUrl = validated.toString();
+      let currentUrl = requestedUrl;
       let upstream: Response | null = null;
-      for (let hop = 0; hop < 4; hop++) {
+      for (let hop = 0; hop < 6; hop++) {
         const response = await fetch(currentUrl, {
           signal: controller.signal,
           redirect: 'manual',
           headers: {
-            'User-Agent': 'LEFATSHE.WORLD/2.0 (in-app-reader)',
-            Accept: 'text/html, application/xhtml+xml;q=0.9, text/plain;q=0.8',
+            'User-Agent':
+              'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+            Accept:
+              'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+            'Accept-Language': 'en-US,en;q=0.9',
           },
         });
         if (response.status >= 300 && response.status < 400) {
@@ -3808,12 +3825,57 @@ export async function createExpressApp(options?: {
       }
       clearTimeout(timer);
 
+      const resolvedHost = (() => {
+        try {
+          return new URL(currentUrl).hostname.replace(/^www\./i, '');
+        } catch {
+          return cleanHost;
+        }
+      })();
+
       if (!upstream || !upstream.ok) {
-        res.status(502).json({ error: 'Unable to retrieve readable text from this page.' });
+        res.setHeader('Cache-Control', 'public, max-age=120');
+        res.json({
+          requestedUrl,
+          url: currentUrl,
+          title: resolvedHost,
+          description: '',
+          siteName: resolvedHost,
+          headings: [],
+          paragraphs: [],
+          frameBlockedHint: true,
+          partial: true,
+          statusCode: upstream?.status ?? 0,
+          blockedReason:
+            upstream && (upstream.status === 401 || upstream.status === 403 || upstream.status === 429)
+              ? `${resolvedHost} requires a direct browser session (HTTP ${upstream.status}). Use "Launch Full Portal in New Tab" below to open the live page directly.`
+              : `Live preview for ${resolvedHost} could not be fetched directly. Open it in a new browser tab for full access.`,
+        });
         return;
       }
 
-      const html = (await upstream.text()).slice(0, 350_000);
+      const contentType = (upstream.headers.get('content-type') || '').toLowerCase();
+      if (contentType && !contentType.includes('text/html') && !contentType.includes('application/xhtml') && !contentType.includes('text/plain')) {
+        upstream.body?.cancel().catch(() => {});
+        res.setHeader('Cache-Control', 'public, max-age=300');
+        res.json({
+          requestedUrl,
+          url: currentUrl,
+          title: resolvedHost,
+          description: `Direct document or structured feed (${contentType.split(';')[0]}).`,
+          siteName: resolvedHost,
+          headings: [],
+          paragraphs: [],
+          frameBlockedHint: false,
+          partial: true,
+          statusCode: upstream.status,
+          blockedReason:
+            'This link serves a downloadable file or structured data feed. Open it directly in a new tab to view or download.',
+        });
+        return;
+      }
+
+      const html = (await upstream.text()).slice(0, 400_000);
       const decodeEntities = (input: string) =>
         input
           .replace(/&nbsp;/gi, ' ')
@@ -3821,33 +3883,83 @@ export async function createExpressApp(options?: {
           .replace(/&lt;/gi, '<')
           .replace(/&gt;/gi, '>')
           .replace(/&quot;/gi, '"')
-          .replace(/&#39;/gi, "'")
+          .replace(/&#39;|&apos;/gi, "'")
+          .replace(/&#x([0-9a-f]+);/gi, (_m, hex) => String.fromCharCode(parseInt(hex, 16)))
           .replace(/&#(\d+);/g, (_m, n) => String.fromCharCode(Number(n)))
           .replace(/\s+/g, ' ')
           .trim();
 
-      const titleMatch = html.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
-      const descMatch =
-        html.match(/<meta[^>]+name=["']description["'][^>]+content=["']([^"']+)["']/i) ||
-        html.match(/<meta[^>]+content=["']([^"']+)["'][^>]+name=["']description["']/i) ||
-        html.match(/<meta[^>]+property=["']og:description["'][^>]+content=["']([^"']+)["']/i);
-      const siteMatch = html.match(
-        /<meta[^>]+property=["']og:site_name["'][^>]+content=["']([^"']+)["']/i
-      );
+      const extractMeta = (attr: 'name' | 'property', key: string): string => {
+        const re1 = new RegExp(
+          `<meta[^>]+${attr}=["']${key}["'][^>]+content=["']([^"']+)["']`,
+          'i'
+        );
+        const re2 = new RegExp(
+          `<meta[^>]+content=["']([^"']+)["'][^>]+${attr}=["']${key}["']`,
+          'i'
+        );
+        const m = html.match(re1) || html.match(re2);
+        return m ? decodeEntities(m[1]) : '';
+      };
+
+      const titleTagMatch = html.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
+      const title =
+        extractMeta('property', 'og:title') ||
+        extractMeta('name', 'twitter:title') ||
+        (titleTagMatch ? decodeEntities(titleTagMatch[1]) : '') ||
+        resolvedHost;
+
+      let description =
+        extractMeta('property', 'og:description') ||
+        extractMeta('name', 'description') ||
+        extractMeta('name', 'twitter:description');
+
+      if (!description) {
+        const ldMatch = html.match(/"description"\s*:\s*"([^"]{24,500})"/i);
+        if (ldMatch) {
+          description = decodeEntities(ldMatch[1].replace(/\\n/g, ' ').replace(/\\"/g, '"'));
+        }
+      }
+
+      const siteName = extractMeta('property', 'og:site_name') || resolvedHost;
 
       const cleanedHtml = html
         .replace(/<script[\s\S]*?<\/script>/gi, ' ')
         .replace(/<style[\s\S]*?<\/style>/gi, ' ')
         .replace(/<noscript[\s\S]*?<\/noscript>/gi, ' ')
-        .replace(/<svg[\s\S]*?<\/svg>/gi, ' ');
+        .replace(/<svg[\s\S]*?<\/svg>/gi, ' ')
+        .replace(/<nav[\s\S]*?<\/nav>/gi, ' ')
+        .replace(/<footer[\s\S]*?<\/footer>/gi, ' ');
+
+      const headings: string[] = [];
+      const hRegex = /<h[1-3]\b[^>]*>([\s\S]*?)<\/h[1-3]>/gi;
+      let hm: RegExpExecArray | null;
+      while ((hm = hRegex.exec(cleanedHtml)) !== null && headings.length < 10) {
+        const text = decodeEntities(hm[1].replace(/<[^>]+>/g, ' '));
+        if (text.length >= 6 && text.length <= 160 && text !== title && !headings.includes(text)) {
+          headings.push(text);
+        }
+      }
 
       const paragraphs: string[] = [];
       const pRegex = /<p\b[^>]*>([\s\S]*?)<\/p>/gi;
       let m: RegExpExecArray | null;
       while ((m = pRegex.exec(cleanedHtml)) !== null && paragraphs.length < 32) {
         const text = decodeEntities(m[1].replace(/<[^>]+>/g, ' '));
-        if (text.length >= 45 && !paragraphs.includes(text)) {
+        if (text.length >= 35 && !paragraphs.includes(text)) {
           paragraphs.push(text);
+        }
+      }
+
+      // Supplement with substantive list items if paragraph body is sparse (common on data portals)
+      if (paragraphs.length < 3) {
+        const liRegex = /<li\b[^>]*>([\s\S]*?)<\/li>/gi;
+        let lm: RegExpExecArray | null;
+        while ((lm = liRegex.exec(cleanedHtml)) !== null && paragraphs.length < 12) {
+          const text = decodeEntities(lm[1].replace(/<[^>]+>/g, ' '));
+          if (text.length >= 48 && text.length <= 360 && !paragraphs.includes(text)) {
+            paragraphs.push(text);
+          }
         }
       }
 
@@ -3856,18 +3968,41 @@ export async function createExpressApp(options?: {
       const frameBlockedHint =
         xfo.includes('deny') || xfo.includes('sameorigin') || csp.includes('frame-ancestors');
 
+      const partial = paragraphs.length === 0;
+      const blockedReason = partial
+        ? `${siteName} loads its interactive tables, charts, or search results dynamically in the browser. Open the official portal in a new tab to explore the full live view.`
+        : undefined;
+
       res.setHeader('Cache-Control', 'public, max-age=300');
       res.json({
+        requestedUrl,
         url: currentUrl,
-        title: titleMatch ? decodeEntities(titleMatch[1]) : validated.hostname,
-        description: descMatch ? decodeEntities(descMatch[1]) : '',
-        siteName: siteMatch ? decodeEntities(siteMatch[1]) : validated.hostname.replace(/^www\./i, ''),
+        title,
+        description,
+        siteName,
+        headings,
         paragraphs,
         frameBlockedHint,
+        partial,
+        statusCode: upstream.status,
+        blockedReason,
       });
     } catch {
       clearTimeout(timer);
-      res.status(502).json({ error: 'Timed out while loading reader view for this page.' });
+      res.setHeader('Cache-Control', 'public, max-age=60');
+      res.json({
+        requestedUrl,
+        url: requestedUrl,
+        title: cleanHost,
+        description: '',
+        siteName: cleanHost,
+        headings: [],
+        paragraphs: [],
+        frameBlockedHint: true,
+        partial: true,
+        statusCode: 0,
+        blockedReason: `Timed out while fetching a reader preview from ${cleanHost}. Open the official portal directly in a new tab.`,
+      });
     }
   });
 

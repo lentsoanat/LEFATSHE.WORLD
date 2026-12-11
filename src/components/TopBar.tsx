@@ -1305,7 +1305,7 @@ export function TopBar({
                       <div>
                         <div className="mb-2 flex items-center justify-between">
                           <span className="text-[11px] font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
-                            Atlas Surface Style
+                            Map Theme
                           </span>
                           <span className="hidden sm:inline font-mono text-[10px] text-slate-500">
                             Key: T
@@ -1469,7 +1469,7 @@ export function TopBar({
                         {/* Workspace & HUD Visibility */}
                         <div className="mb-2 flex items-center justify-between">
                           <span className="text-[11px] font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
-                            Screen &amp; HUD Panels
+                            Visible Panels
                           </span>
                           <div className="flex items-center gap-2.5">
                             <button
@@ -1533,7 +1533,7 @@ export function TopBar({
                             <span className="min-w-0">
                               <span className="block font-medium leading-tight">Summary Dock</span>
                               <span className="block text-[10px] text-slate-500 dark:text-slate-400">
-                                Bottom KPI bar, live radio &amp; TV controls
+                                Bottom summary bar, live radio &amp; TV controls
                               </span>
                             </span>
                             <span

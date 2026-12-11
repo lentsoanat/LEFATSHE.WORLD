@@ -3384,7 +3384,12 @@ export default function App() {
         activeTab={activeDrawerTab}
         onChangeTab={setActiveDrawerTab}
         selectedSector={activeSectorId}
-        onSelectSector={setActiveSectorId}
+        onSelectSector={(secId) => {
+          setActiveSectorId(secId);
+          setActiveSubSectorId(null);
+        }}
+        selectedSubSectorId={activeSubSectorId}
+        onSelectSubSector={setActiveSubSectorId}
         trendsHorizon={trendsHorizon}
         onChangeTrendsHorizon={setTrendsHorizon}
         overview={selectedIso3 ? overviewByIso3[selectedIso3] : undefined}
@@ -3576,8 +3581,9 @@ export default function App() {
             onRequestSectorReport={(c, secId, wbCtx, force, subSec) =>
               void handleRequestSectorReport(c, secId, wbCtx, force, subSec)
             }
-            onOpenCountryOnMap={(c, secId) => {
+            onOpenCountryOnMap={(c, secId, subSecId) => {
               setIndustriesOpen(false);
+              setActiveSubSectorId(subSecId ?? null);
               openCountryWithTarget(c, 'sectors', secId);
             }}
             onClose={() => setIndustriesOpen(false)}

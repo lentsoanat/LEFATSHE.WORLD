@@ -96,3 +96,42 @@ test('groupKnowledgePlatformsByInterest and countPlatformsByInterest cover all c
   const sum = KNOWLEDGE_INTEREST_CATEGORIES.reduce((acc, cat) => acc + counts[cat.id], 0);
   assert.equal(sum, jpn.length);
 });
+
+test('buildCountryKnowledgeBase generates valid canonical URLs for special country slugs and agencies', () => {
+  const drc = buildCountryKnowledgeBase({
+    name: 'DR Congo',
+    cca2: 'CD',
+    cca3: 'COD',
+    ccn3: '180',
+    isSovereignAfrica: true,
+  });
+  const ciaDrc = drc.find((l) => l.id === 'cia-factbook');
+  assert.equal(
+    ciaDrc?.url,
+    'https://www.cia.gov/the-world-factbook/countries/congo-democratic-republic-of-the/'
+  );
+  const wto = drc.find((l) => l.id === 'wto');
+  assert.equal(wto?.url, 'https://stats.wto.org/');
+  const afdb = drc.find((l) => l.id === 'afdb');
+  assert.equal(afdb?.url, 'https://www.afdb.org/en/countries');
+
+  const dza = buildCountryKnowledgeBase({
+    name: 'Algeria',
+    cca2: 'DZ',
+    cca3: 'DZA',
+    ccn3: '12',
+    isSovereignAfrica: true,
+  });
+  const whoDza = dza.find((l) => l.id === 'who');
+  assert.equal(whoDza?.url, 'https://data.who.int/countries/012');
+
+  const usa = buildCountryKnowledgeBase({
+    name: 'United States',
+    cca2: 'US',
+    cca3: 'USA',
+    ccn3: '840',
+    isSovereignAfrica: false,
+  });
+  const ciaUsa = usa.find((l) => l.id === 'cia-factbook');
+  assert.equal(ciaUsa?.url, 'https://www.cia.gov/the-world-factbook/countries/united-states/');
+});

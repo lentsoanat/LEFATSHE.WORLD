@@ -5,7 +5,7 @@ import {
   CHOROPLETH_PALETTE,
   NO_DATA_FILL,
 } from '../data/africaConstants';
-import { DEFAULT_MAP_TYPE_SUB_OPTIONS, MAP_TYPE_BY_ID } from '../data/mapTypes';
+import { DEFAULT_MAP_TYPE_SUB_OPTIONS, MAP_TYPE_BY_ID, MAP_TYPE_CATEGORIES } from '../data/mapTypes';
 import type {
   ChoroplethMetricKey,
   MapParticleLayers,
@@ -124,7 +124,7 @@ export function MapLegend({
                       {mapTypeDef.name}
                     </span>
                     <span className="font-mono text-[9.5px] uppercase tracking-wide text-sky-600 dark:text-sky-400 shrink-0">
-                      {mapTypeDef.category}
+                      {MAP_TYPE_CATEGORIES.find((c) => c.id === mapTypeDef.category)?.shortLabel ?? mapTypeDef.category}
                     </span>
                   </div>
                   <p className="mt-0.5 text-[10.5px] leading-snug text-slate-500 dark:text-slate-400">
@@ -158,8 +158,8 @@ export function MapLegend({
                         </span>
                       </div>
                       <div className="flex-1 space-y-1 text-[10px] text-slate-600 dark:text-slate-400">
-                        <div>Top-Right: High {bivXMeta.shortLabel} &amp; High {bivYMeta.shortLabel}</div>
-                        <div>Bottom-Left: Low on both indicators</div>
+                        <div>Top-Right: High in both</div>
+                        <div>Bottom-Left: Lower in both</div>
                       </div>
                     </div>
                   )}
@@ -230,18 +230,18 @@ export function MapLegend({
 
                   {mapTypeDef.supportsMetricPicker && (
                     <div className="mt-2 font-mono text-[10px] text-cyan-700 dark:text-cyan-300">
-                      Metric: {activeMeta.label}
+                      Showing: {activeMeta.label}
                     </div>
                   )}
                 </section>
               ) : (
-                <section aria-label="Choropleth heatmap scale">
+                <section aria-label="Map data color scale">
                   <div className="flex items-baseline justify-between gap-2">
                     <span className="text-[11px] font-semibold text-slate-900 dark:text-slate-100 truncate">
                       {activeMeta.label}
                     </span>
                     <span className="font-mono text-[9.5px] uppercase tracking-wide text-slate-500 dark:text-slate-400 shrink-0">
-                      {activeMeta.scaleType === 'log' ? 'Log scale' : 'Linear'}
+                      {activeMeta.scaleType === 'log' ? 'Wide-range scale' : 'Even scale'}
                     </span>
                   </div>
                   <div className="mt-0.5 text-[10px] leading-snug text-slate-500 dark:text-slate-400">
@@ -293,7 +293,7 @@ export function MapLegend({
 
                     {!viewVisibility.heatmap ? (
                       <span className="font-mono text-[10px] text-amber-700 dark:text-amber-300">
-                        Fill OFF
+                        Shading off
                       </span>
                     ) : visualTheme === 'photoreal' ? (
                       <span className="font-mono text-[10px] text-sky-700 dark:text-sky-300 tabular-nums">
@@ -458,12 +458,12 @@ export function MapLegend({
                           strokeLinecap="round"
                         />
                       </svg>
-                      <span>Topo Ocean Waves</span>
+                      <span>Ocean Waves &amp; Swells</span>
                     </span>
                     <span className="font-mono text-[9.5px] text-slate-500 tabular-nums">
                       {viewVisibility.oceanContours
                         ? oceanTurmoilCount > 0
-                          ? `${oceanTurmoilCount} turmoil`
+                          ? `${oceanTurmoilCount} rough seas`
                           : 'Calm'
                         : 'OFF'}
                     </span>
@@ -523,7 +523,7 @@ export function MapLegend({
       <MobileBottomSheet
         open={expanded}
         title="Map Legend"
-        subtitle={activeMeta.label}
+        subtitle={activeMapType !== 'choropleth' && mapTypeDef ? mapTypeDef.name : activeMeta.label}
         icon={<MapIcon className="h-5 w-5 text-cyan-600 dark:text-cyan-400" aria-hidden="true" />}
         testId="map-legend-mobile-sheet"
         closeLabel="Close map legend"
@@ -541,7 +541,7 @@ export function MapLegend({
   return (
     <aside
       data-testid="map-legend"
-      aria-label="Map choropleth scale and symbol legend"
+      aria-label="Map color scale and symbol legend"
       style={{ bottom: `${resolvedBottomPx}px` }}
       className={`pointer-events-none fixed left-4 flex flex-col items-start transition-[bottom] duration-200 ${
         expanded ? 'z-[25]' : 'z-20'
@@ -559,7 +559,7 @@ export function MapLegend({
             data-testid="map-legend-toggle"
             aria-expanded={false}
             onClick={onToggleExpanded}
-            title="Expand map legend (choropleth scale & symbols)"
+            title="Expand map legend (color scale & symbols)"
             className="pointer-events-auto glass-interactive flex h-9 items-center gap-2.5 rounded-2xl liquid-glass px-3.5 text-xs font-medium text-slate-800 dark:text-slate-100 hover:border-cyan-500/40 whitespace-nowrap"
           >
             <MapIcon className="h-3.5 w-3.5 text-cyan-600 dark:text-cyan-400 shrink-0" aria-hidden="true" />

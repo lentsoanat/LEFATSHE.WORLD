@@ -70,6 +70,11 @@ describe('inAppLinkViewer', () => {
     assert.equal(prefersReaderView('https://x.com/EarnFormation'), true);
     assert.equal(prefersReaderView('https://data.worldbank.org/indicator/NY.GDP.MKTP.CD'), true);
     assert.equal(prefersReaderView('https://www.imf.org/en/Home'), true);
+    assert.equal(prefersReaderView('https://www.kaggle.com/search?q=Botswana'), true);
+    assert.equal(prefersReaderView('https://data.who.int/countries/072'), true);
+    assert.equal(prefersReaderView('https://stats.wto.org/'), true);
+    assert.equal(prefersReaderView('https://www.ocpgroup.ma/'), true);
+    assert.equal(prefersReaderView('https://www.tsmc.com/english'), true);
     assert.equal(prefersReaderView('https://en.wikipedia.org/wiki/Kenya'), false);
     assert.equal(prefersReaderView('https://open-meteo.com/'), false);
   });

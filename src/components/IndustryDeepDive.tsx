@@ -93,6 +93,8 @@ interface IndustryDeepDiveProps {
   visualTheme: VisualTheme;
   selectedSector: IndustrySectorId;
   onSelectSector: (sectorId: IndustrySectorId) => void;
+  selectedSubSectorId?: string | null;
+  onSelectSubSector?: (subSectorId: string | null) => void;
   sectorReports: Record<string, CountrySectorReport>;
   loadingSectorKeys: Record<string, boolean>;
   sectorErrors: Record<string, string | null>;
@@ -163,6 +165,8 @@ export function IndustryDeepDive({
   visualTheme,
   selectedSector,
   onSelectSector,
+  selectedSubSectorId: controlledSubSectorId,
+  onSelectSubSector,
   sectorReports,
   loadingSectorKeys,
   sectorErrors,
@@ -173,7 +177,15 @@ export function IndustryDeepDive({
   onRequestSectorReport,
   onRequestWorkforce,
 }: IndustryDeepDiveProps) {
-  const [selectedSubSectorId, setSelectedSubSectorId] = useState<string | null>(null);
+  const [localSubSectorId, setLocalSubSectorId] = useState<string | null>(
+    controlledSubSectorId ?? null
+  );
+  const selectedSubSectorId =
+    onSelectSubSector !== undefined ? controlledSubSectorId ?? null : localSubSectorId;
+  const setSelectedSubSectorId = (next: string | null) => {
+    setLocalSubSectorId(next);
+    onSelectSubSector?.(next);
+  };
   const isLight = visualTheme === 'light';
   const gridStroke = isLight ? 'rgba(15,23,42,0.08)' : 'rgba(148,163,184,0.08)';
   const axisTick = isLight ? '#475569' : '#94A3B8';
@@ -186,8 +198,16 @@ export function IndustryDeepDive({
   };
 
   useEffect(() => {
-    setSelectedSubSectorId(null);
-  }, [selectedSector, country.cca3]);
+    if (controlledSubSectorId !== undefined) {
+      setLocalSubSectorId(controlledSubSectorId);
+    }
+  }, [controlledSubSectorId]);
+
+  useEffect(() => {
+    if (onSelectSubSector === undefined) {
+      setLocalSubSectorId(null);
+    }
+  }, [selectedSector, country.cca3, onSelectSubSector]);
 
   const activeSectorMeta = useMemo(
     () =>
@@ -239,15 +259,36 @@ export function IndustryDeepDive({
     });
   }, [allCountries, industrySnapshotsByIso3, country, countrySnapshot, selectedSector, regionFocus]);
 
-  const domesticChampions = useMemo(
-    () => deepCatalog.champions.filter((c) => c.iso3 === country.cca3),
-    [deepCatalog, country.cca3]
-  );
+  const domesticChampions = useMemo(() => {
+    const countryMatches = deepCatalog.champions.filter((c) => c.iso3 === country.cca3);
+    if (!selectedSubSectorId) return countryMatches;
+    const subMatches = countryMatches.filter((c) => c.subSectorId === selectedSubSectorId);
+    return subMatches.length > 0 ? subMatches : countryMatches;
+  }, [deepCatalog, country.cca3, selectedSubSectorId]);
 
-  const domesticHubs = useMemo(
-    () => deepCatalog.hubs.filter((h) => h.iso3 === country.cca3),
-    [deepCatalog, country.cca3]
-  );
+  const domesticHubs = useMemo(() => {
+    const countryMatches = deepCatalog.hubs.filter((h) => h.iso3 === country.cca3);
+    if (!selectedSubSectorId) return countryMatches;
+    const subMatches = countryMatches.filter((h) => h.subSectorId === selectedSubSectorId);
+    return subMatches.length > 0 ? subMatches : countryMatches;
+  }, [deepCatalog, country.cca3, selectedSubSectorId]);
+
+  const benchmarkChampions = useMemo(() => {
+    const pool = deepCatalog.champions.filter((c) => c.iso3 !== country.cca3);
+    const subPool = selectedSubSectorId
+      ? pool.filter((c) => c.subSectorId === selectedSubSectorId)
+      : pool;
+    const list = subPool.length > 0 ? subPool : pool;
+    const preferredScope = country.isSovereignAfrica ? 'africa' : 'global';
+    const sorted = [...list].sort((a, b) =>
+      a.scope === preferredScope && b.scope !== preferredScope
+        ? -1
+        : b.scope === preferredScope && a.scope !== preferredScope
+          ? 1
+          : 0
+    );
+    return sorted.slice(0, 3);
+  }, [deepCatalog, country.cca3, country.isSovereignAfrica, selectedSubSectorId]);
 
   const reportKey = `${country.cca3}:${selectedSector}`;
   const subReportKey = `${country.cca3}:${selectedSector}:${activeSubSector?.id || 'all'}`;
@@ -1138,8 +1179,8 @@ export function IndustryDeepDive({
             </div>
           )}
 
-          {/* Verified Domestic Champions & Zones for this Country */}
-          {(domesticChampions.length > 0 || domesticHubs.length > 0) && (
+          {/* Verified Domestic Champions & Zones, or Sector Benchmark Champions */}
+          {(domesticChampions.length > 0 || domesticHubs.length > 0) ? (
             <div className="mt-3 rounded-xl border border-emerald-500/25 bg-emerald-500/[0.06] p-3">
               <div className="text-[10.5px] font-bold uppercase tracking-wider text-emerald-800 dark:text-emerald-300">
                 Verified {country.name} Flagship Champions &amp; Industrial Zones
@@ -1160,7 +1201,7 @@ export function IndustryDeepDive({
                       rel="noopener noreferrer"
                       className="inline-flex shrink-0 items-center gap-1 text-[11px] font-medium text-cyan-700 dark:text-cyan-300 hover:underline"
                     >
-                      <span>Source</span>
+                      <span>{ch.sourceLabel || 'Source'}</span>
                       <ExternalLink className="h-2.5 w-2.5" />
                     </a>
                   </div>
@@ -1173,7 +1214,48 @@ export function IndustryDeepDive({
                 ))}
               </div>
             </div>
-          )}
+          ) : benchmarkChampions.length > 0 ? (
+            <div className="mt-3 rounded-xl border border-slate-900/10 dark:border-white/10 bg-slate-50/70 dark:bg-white/[0.025] p-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="text-[10.5px] font-bold uppercase tracking-wider text-slate-700 dark:text-slate-300">
+                  {country.isSovereignAfrica ? 'Africa & Global' : 'Global'} {activeSectorMeta.shortLabel} Benchmark Champions
+                </div>
+                {onOpenIndustryExplorer && (
+                  <button
+                    type="button"
+                    onClick={() => onOpenIndustryExplorer(selectedSector, selectedSubSectorId)}
+                    className="text-[11px] font-semibold text-cyan-700 dark:text-cyan-300 hover:underline"
+                  >
+                    Full Value Chain →
+                  </button>
+                )}
+              </div>
+              <div className="mt-1.5 space-y-1.5">
+                {benchmarkChampions.map((ch) => (
+                  <div
+                    key={ch.id}
+                    className="flex flex-wrap items-baseline justify-between gap-2 text-xs"
+                  >
+                    <div className="min-w-0 flex-1 text-slate-700 dark:text-slate-300">
+                      <strong className="text-slate-950 dark:text-white">
+                        {ch.name} ({ch.countryName}):{' '}
+                      </strong>
+                      <span>{ch.scaleHeadline}</span>
+                    </div>
+                    <a
+                      href={ch.sourceUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex shrink-0 items-center gap-1 text-[11px] font-medium text-cyan-700 dark:text-cyan-300 hover:underline"
+                    >
+                      <span>{ch.sourceLabel || 'Source'}</span>
+                      <ExternalLink className="h-2.5 w-2.5" />
+                    </a>
+                  </div>
+                ))}
+              </div>
+            </div>
+          ) : null}
 
           {/* Instant Official World Bank Baseline Context (Layout-animated) */}
           {(() => {
@@ -1190,6 +1272,9 @@ export function IndustryDeepDive({
               const isPos = m.value.startsWith('+');
               const isNeg = m.value.startsWith('-');
               const slotId = sectorSlots[idx];
+              const wdiSeriesUrl = `https://data.worldbank.org/indicator/${encodeURIComponent(
+                m.code
+              )}${country.cca2 ? `?locations=${encodeURIComponent(country.cca2.toUpperCase())}` : ''}`;
               return (
                 <motion.div
                   key={`${selectedSector}-${m.code}-${m.label}`}
@@ -1227,8 +1312,17 @@ export function IndustryDeepDive({
                     layout="position"
                     className="mt-0.5 flex items-center justify-between gap-1 text-[10px] text-slate-500"
                   >
-                    <span className="truncate font-mono">{m.code}</span>
-                    {m.year && !isNA && <span className="font-mono tabular-nums">{m.year}</span>}
+                    <a
+                      href={wdiSeriesUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      title={`Open World Bank series ${m.code} for ${country.name}`}
+                      className="inline-flex items-center gap-1 truncate font-mono text-cyan-700 dark:text-cyan-400 hover:underline"
+                    >
+                      <span className="truncate">{m.code}</span>
+                      <ExternalLink className="h-2.5 w-2.5 shrink-0 opacity-75" aria-hidden="true" />
+                    </a>
+                    {m.year && !isNA && <span className="font-mono tabular-nums shrink-0">{m.year}</span>}
                   </motion.div>
                 </motion.div>
               );

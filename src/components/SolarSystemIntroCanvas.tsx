@@ -792,6 +792,38 @@ function updateOrbitalCometTrail(
 }
 
 /**
+ * Generates a soft luminous radial coma glow texture for deep-space shooting comets.
+ */
+function createCometHeadTexture(isLight: boolean): THREE.CanvasTexture {
+  const size = 64;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    const half = size * 0.5;
+    const grad = ctx.createRadialGradient(half, half, 0, half, half, half);
+    if (isLight) {
+      grad.addColorStop(0, 'rgba(255,255,255,1)');
+      grad.addColorStop(0.24, 'rgba(14,165,233,0.90)');
+      grad.addColorStop(0.58, 'rgba(56,189,248,0.28)');
+      grad.addColorStop(1, 'rgba(56,189,248,0)');
+    } else {
+      grad.addColorStop(0, 'rgba(255,255,255,1)');
+      grad.addColorStop(0.22, 'rgba(224,242,254,0.92)');
+      grad.addColorStop(0.52, 'rgba(56,189,248,0.34)');
+      grad.addColorStop(1, 'rgba(56,189,248,0)');
+    }
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, size, size);
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+/**
  * Full-screen 3D Solar System -> Smooth Banked Elastic Fly-In -> Naturally Rotating Blue Earth experience.
  * Features a panoramic procedural Milky Way / sunlit sky dome, animated granulated solar photosphere with
  * anamorphic lens flare, instanced 340-rock Asteroid Belt, glowing planetary comet-trails, cratered orbiting
@@ -1093,6 +1125,7 @@ export function SolarSystemIntroCanvas({
           uMilkyStrength: { value: palette.skyMilkyWayStrength },
           uBlendToBg: { value: 0 },
           uIsLight: { value: palette.isLight ? 1.0 : 0.0 },
+          uTime: { value: 0 },
         },
         vertexShader: `
           varying vec3 vDir;
@@ -1110,6 +1143,7 @@ export function SolarSystemIntroCanvas({
           uniform float uMilkyStrength;
           uniform float uBlendToBg;
           uniform float uIsLight;
+          uniform float uTime;
           varying vec3 vDir;
 
           float hash3(vec3 p) {
@@ -1138,19 +1172,24 @@ export function SolarSystemIntroCanvas({
             // Diagonal galactic Milky Way dust ribbon (or sunlit sky silk band in Light mode)
             float galPlane = dot(d, normalize(vec3(0.32, 0.86, -0.39)));
             float band = exp(-galPlane * galPlane * 12.5);
-            float n1 = noise3(d * 4.2);
-            float n2 = noise3(d * 9.6 + vec3(2.4, -1.7, 3.1));
-            float dust = smoothstep(0.30, 0.82, n1 * 0.65 + n2 * 0.35);
+            vec3 drift = vec3(uTime * 0.012, -uTime * 0.008, uTime * 0.010);
+            float n1 = noise3(d * 4.2 + drift);
+            float n2 = noise3(d * 9.6 + vec3(2.4, -1.7, 3.1) - drift * 0.7);
+            float dust = smoothstep(0.28, 0.82, n1 * 0.65 + n2 * 0.35);
 
             if (uIsLight > 0.5) {
-              // Soft airy solar radiance wash around the forward celestial horizon
-              col += uNebulaA * band * dust * 0.14 * uMilkyStrength;
-              col += uNebulaB * pow(max(0.0, dot(d, normalize(vec3(-0.2, 0.15, -0.95)))), 4.0) * 0.18;
+              // Soft airy solar radiance wash + subtle celestial cirrus shimmer around the horizon
+              float silk = 0.88 + 0.12 * sin(uTime * 0.55 + n1 * 5.0);
+              col += uNebulaA * band * dust * 0.16 * silk * uMilkyStrength;
+              col += uNebulaB * pow(max(0.0, dot(d, normalize(vec3(-0.2, 0.15, -0.95)))), 3.6) * 0.21;
             } else {
-              // Deep sapphire & violet Milky Way cloud glow with dark dust rifts
-              float rift = smoothstep(0.42, 0.72, noise3(d * 14.0));
-              vec3 milky = mix(uNebulaA, uNebulaB, n2) * band * (0.45 + 0.55 * dust) * (1.0 - 0.38 * rift);
-              col += milky * 0.34 * uMilkyStrength;
+              // Deep sapphire & violet Milky Way cloud glow with warm golden galactic core & dust rifts
+              float rift = smoothstep(0.40, 0.72, noise3(d * 14.5 + drift * 0.5));
+              float coreDir = pow(max(0.0, dot(d, normalize(vec3(-0.55, 0.18, -0.81)))), 6.0);
+              float shimmer = 0.92 + 0.08 * sin(uTime * 0.65 + n2 * 6.2);
+              vec3 milky = mix(uNebulaA, uNebulaB, n2) * band * (0.45 + 0.55 * dust) * (1.0 - 0.42 * rift);
+              col += milky * 0.38 * shimmer * uMilkyStrength;
+              col += vec3(0.95, 0.68, 0.38) * coreDir * band * (0.35 + 0.65 * dust) * 0.16 * uMilkyStrength;
             }
 
             // Smoothly harmonize sky dome to exact Atlas canvas color at handoff
@@ -1283,13 +1322,93 @@ export function SolarSystemIntroCanvas({
     starPoints.frustumCulled = false;
     scene.add(starPoints);
 
-    // ---- 1b. Deep-Space Shooting Comets (3 graceful luminous arcs during establishing & early flight) ----
+    // ---- 1a. Foreground 3D Parallax Cosmic Dust Motes (vivid depth cues during orbital fly-through) ----
+    const dustCount = isCompactViewport ? 180 : 320;
+    const dustPositions = new Float32Array(dustCount * 3);
+    const dustSizes = new Float32Array(dustCount);
+    const dustPhases = new Float32Array(dustCount);
+    const dustRand = seededRand(4419);
+    for (let i = 0; i < dustCount; i++) {
+      const ang = dustRand() * Math.PI * 2;
+      const rad = 14 + Math.pow(dustRand(), 0.75) * 112;
+      dustPositions[i * 3] = Math.cos(ang) * rad;
+      dustPositions[i * 3 + 1] = (dustRand() - 0.5) * 32;
+      dustPositions[i * 3 + 2] = Math.sin(ang) * rad;
+      dustSizes[i] = 1.6 + dustRand() * 3.1;
+      dustPhases[i] = dustRand() * Math.PI * 16;
+    }
+    const dustGeo = track(new THREE.BufferGeometry());
+    dustGeo.setAttribute('position', new THREE.BufferAttribute(dustPositions, 3));
+    dustGeo.setAttribute('aSize', new THREE.BufferAttribute(dustSizes, 1));
+    dustGeo.setAttribute('aPhase', new THREE.BufferAttribute(dustPhases, 1));
+    const cosmicDustMat = track(
+      new THREE.ShaderMaterial({
+        uniforms: {
+          uTime: { value: 0 },
+          uOpacity: { value: palette.isLight ? 0.30 : 0.46 },
+          uPixelRatio: { value: targetDpr },
+          uColorA: { value: new THREE.Color(palette.isLight ? '#0EA5E9' : '#7DD3FC') },
+          uColorB: { value: new THREE.Color(palette.isLight ? '#D97706' : '#FDE68A') },
+        },
+        vertexShader: `
+          attribute float aSize;
+          attribute float aPhase;
+          uniform float uTime;
+          uniform float uPixelRatio;
+          varying float vAlpha;
+          varying float vMix;
+          void main() {
+            vec3 pos = position;
+            pos.y += sin(uTime * 0.45 + aPhase) * 0.35;
+            vec4 mvPos = modelViewMatrix * vec4(pos, 1.0);
+            float dist = max(6.0, -mvPos.z);
+            float nearFade = smoothstep(5.0, 14.0, dist);
+            float farFade = 1.0 - smoothstep(130.0, 260.0, dist);
+            vAlpha = nearFade * farFade * (0.55 + 0.45 * sin(uTime * 1.4 + aPhase));
+            vMix = 0.5 + 0.5 * sin(aPhase * 1.7);
+            gl_PointSize = clamp(aSize * uPixelRatio * (52.0 / dist), 1.2, 8.5);
+            gl_Position = projectionMatrix * mvPos;
+          }
+        `,
+        fragmentShader: `
+          uniform float uOpacity;
+          uniform vec3 uColorA;
+          uniform vec3 uColorB;
+          varying float vAlpha;
+          varying float vMix;
+          void main() {
+            vec2 p = gl_PointCoord - vec2(0.5);
+            float r2 = dot(p, p) * 4.0;
+            if (r2 > 1.0) discard;
+            float glow = exp(-r2 * 4.5);
+            vec3 col = mix(uColorA, uColorB, vMix);
+            gl_FragColor = vec4(col, clamp(glow * vAlpha * uOpacity, 0.0, 0.72));
+          }
+        `,
+        transparent: true,
+        depthWrite: false,
+        blending: palette.starUseAdditive ? THREE.AdditiveBlending : THREE.NormalBlending,
+      })
+    );
+    const cosmicDustPoints = new THREE.Points(dustGeo, cosmicDustMat);
+    cosmicDustPoints.frustumCulled = false;
+    scene.add(cosmicDustPoints);
+
+    // ---- 1b. Deep-Space Shooting Comets (glowing coma head + dual ion & warm dust tails) ----
     const COMET_SEGMENTS = 14;
+    const cometHeadTex = track(createCometHeadTexture(palette.isLight));
     interface ShootingComet {
       line: THREE.Line;
       geo: THREE.BufferGeometry;
       mat: THREE.LineBasicMaterial;
       positions: Float32Array;
+      dustLine: THREE.Line;
+      dustGeo: THREE.BufferGeometry;
+      dustMat: THREE.LineBasicMaterial;
+      dustPositions: Float32Array;
+      headSprite: THREE.Sprite;
+      headMat: THREE.SpriteMaterial;
+      headScale: number;
       origin: THREE.Vector3;
       velocity: THREE.Vector3;
       arcDip: THREE.Vector3;
@@ -1305,7 +1424,8 @@ export function SolarSystemIntroCanvas({
         arcDip: new THREE.Vector3(0, 14, -18),
         tStart: 0.03,
         tEnd: 0.25,
-        tailLen: 26,
+        tailLen: 28,
+        headScale: 6.2,
       },
       {
         origin: new THREE.Vector3(210, 118, -210),
@@ -1313,7 +1433,8 @@ export function SolarSystemIntroCanvas({
         arcDip: new THREE.Vector3(0, 18, 12),
         tStart: 0.16,
         tEnd: 0.40,
-        tailLen: 30,
+        tailLen: 32,
+        headScale: 6.8,
       },
       {
         origin: new THREE.Vector3(-140, 74, -175),
@@ -1321,22 +1442,33 @@ export function SolarSystemIntroCanvas({
         arcDip: new THREE.Vector3(0, 10, -14),
         tStart: 0.30,
         tEnd: 0.54,
-        tailLen: 22,
+        tailLen: 24,
+        headScale: 5.4,
       },
     ];
     const cometHeadCol = new THREE.Color(palette.isLight ? '#0284C7' : '#F8FAFC');
     const cometTailCol = new THREE.Color(palette.isLight ? '#7DD3FC' : '#38BDF8');
+    const cometDustStartCol = new THREE.Color(palette.isLight ? '#D97706' : '#FDE68A');
+    const cometDustEndCol = new THREE.Color(palette.isLight ? '#FCD34D' : '#F59E0B');
     const cometScratchCol = new THREE.Color();
     for (const cSpec of cometSpecs) {
       const cPos = new Float32Array(COMET_SEGMENTS * 3);
       const cCol = new Float32Array(COMET_SEGMENTS * 3);
+      const dPos = new Float32Array(COMET_SEGMENTS * 3);
+      const dCol = new Float32Array(COMET_SEGMENTS * 3);
       for (let i = 0; i < COMET_SEGMENTS; i++) {
         const u = i / (COMET_SEGMENTS - 1);
-        const fade = Math.pow(1 - u, 1.85);
+        const fade = Math.pow(1 - u, 1.8);
         cometScratchCol.copy(cometHeadCol).lerp(cometTailCol, Math.min(1, u * 1.3));
         cCol[i * 3] = cometScratchCol.r * fade;
         cCol[i * 3 + 1] = cometScratchCol.g * fade;
         cCol[i * 3 + 2] = cometScratchCol.b * fade;
+
+        const dustFade = Math.pow(1 - u, 2.2) * 0.72;
+        cometScratchCol.copy(cometDustStartCol).lerp(cometDustEndCol, Math.min(1, u * 1.4));
+        dCol[i * 3] = cometScratchCol.r * dustFade;
+        dCol[i * 3 + 1] = cometScratchCol.g * dustFade;
+        dCol[i * 3 + 2] = cometScratchCol.b * dustFade;
       }
       const cGeo = track(new THREE.BufferGeometry());
       cGeo.setAttribute('position', new THREE.BufferAttribute(cPos, 3));
@@ -1354,16 +1486,55 @@ export function SolarSystemIntroCanvas({
       cLine.frustumCulled = false;
       cLine.visible = false;
       scene.add(cLine);
+
+      const dGeo = track(new THREE.BufferGeometry());
+      dGeo.setAttribute('position', new THREE.BufferAttribute(dPos, 3));
+      dGeo.setAttribute('color', new THREE.BufferAttribute(dCol, 3));
+      const dMat = track(
+        new THREE.LineBasicMaterial({
+          vertexColors: true,
+          transparent: true,
+          opacity: 0,
+          depthWrite: false,
+          blending: palette.isLight ? THREE.NormalBlending : THREE.AdditiveBlending,
+        })
+      );
+      const dLine = new THREE.Line(dGeo, dMat);
+      dLine.frustumCulled = false;
+      dLine.visible = false;
+      scene.add(dLine);
+
+      const headMat = track(
+        new THREE.SpriteMaterial({
+          map: cometHeadTex,
+          color: 0xffffff,
+          transparent: true,
+          opacity: 0,
+          depthWrite: false,
+          blending: palette.isLight ? THREE.NormalBlending : THREE.AdditiveBlending,
+        })
+      );
+      const headSprite = new THREE.Sprite(headMat);
+      headSprite.scale.setScalar(cSpec.headScale);
+      headSprite.visible = false;
+      scene.add(headSprite);
+
       shootingComets.push({
         line: cLine,
         geo: cGeo,
         mat: cMat,
         positions: cPos,
+        dustLine: dLine,
+        dustGeo: dGeo,
+        dustMat: dMat,
+        dustPositions: dPos,
+        headSprite,
+        headMat,
         ...cSpec,
       });
     }
 
-    // ---- 2. The Sun (Animated Granulated Photosphere + Corona + Rays + Anamorphic Flare) ----
+    // ---- 2. The Sun (Animated Granulated Photosphere + Volumetric Corona Shell + Rays + Anamorphic Flare) ----
     const sunGroup = new THREE.Group();
     const sunGeo = track(new THREE.SphereGeometry(SUN_RADIUS, 44, 34));
     const sunPlasmaMat = track(
@@ -1413,31 +1584,104 @@ export function SolarSystemIntroCanvas({
           }
 
           void main() {
-            vec3 q = vPos * 4.8 + vec3(uTime * 0.22, -uTime * 0.14, uTime * 0.16);
+            vec3 q = vPos * 5.1 + vec3(uTime * 0.22, -uTime * 0.14, uTime * 0.16);
             float n1 = noise3(q);
-            float n2 = noise3(q * 2.35 - vec3(uTime * 0.28, uTime * 0.18, -uTime * 0.12));
-            float n3 = noise3(q * 5.2 + vec3(-uTime * 0.2, uTime * 0.26, uTime * 0.15));
-            float n = n1 * 0.50 + n2 * 0.32 + n3 * 0.18;
+            float n2 = noise3(q * 2.4 - vec3(uTime * 0.28, uTime * 0.18, -uTime * 0.12));
+            float n3 = noise3(q * 5.6 + vec3(-uTime * 0.2, uTime * 0.26, uTime * 0.15));
+            float n = n1 * 0.48 + n2 * 0.34 + n3 * 0.18;
+
+            // Subtle dark solar magnetic sunspots & bright faculae filaments
+            float spotNoise = noise3(vPos * 3.4 + vec3(uTime * 0.08, 0.0, -uTime * 0.06));
+            float sunspot = smoothstep(0.19, 0.07, spotNoise) * smoothstep(0.68, 0.22, abs(vPos.y));
 
             vec3 viewDir = normalize(-vViewPos);
             float ndotv = clamp(dot(normalize(vNormal), viewDir), 0.0, 1.0);
-            float rim = pow(1.0 - ndotv, 2.2);
+            float rim = pow(1.0 - ndotv, 2.1);
 
-            vec3 coreWhite = vec3(1.0, 0.99, 0.89);
-            vec3 gold = vec3(1.0, 0.76, 0.24);
-            vec3 deepOrange = vec3(0.96, 0.34, 0.07);
-            vec3 chromoRim = vec3(1.0, 0.54, 0.12);
+            vec3 coreWhite = vec3(1.0, 0.99, 0.90);
+            vec3 gold = vec3(1.0, 0.77, 0.24);
+            vec3 deepOrange = vec3(0.95, 0.32, 0.06);
+            vec3 umbra = vec3(0.42, 0.11, 0.02);
+            vec3 chromoRim = vec3(1.0, 0.56, 0.14);
 
-            vec3 surface = mix(deepOrange, gold, smoothstep(0.20, 0.78, n));
-            surface = mix(surface, coreWhite, smoothstep(0.42, 0.96, ndotv * 0.84 + n * 0.30));
-            surface += chromoRim * rim * 0.65;
-            gl_FragColor = vec4(surface * 1.15, clamp(uOpacity, 0.0, 1.0));
+            vec3 surface = mix(deepOrange, gold, smoothstep(0.20, 0.76, n));
+            surface = mix(surface, coreWhite, smoothstep(0.42, 0.95, ndotv * 0.84 + n * 0.32));
+            surface = mix(surface, umbra, sunspot * 0.58);
+            surface += chromoRim * rim * 0.74;
+            gl_FragColor = vec4(surface * 1.16, clamp(uOpacity, 0.0, 1.0));
           }
         `,
       })
     );
     const sunMesh = new THREE.Mesh(sunGeo, sunPlasmaMat);
     sunGroup.add(sunMesh);
+
+    // Volumetric animated chromosphere prominence shell around the Sun's limb
+    const sunCoronaGeo = track(new THREE.SphereGeometry(SUN_RADIUS * 1.19, 36, 26));
+    const sunCoronaMat = track(
+      new THREE.ShaderMaterial({
+        uniforms: {
+          uTime: { value: 0 },
+          uOpacity: { value: 1 },
+        },
+        transparent: true,
+        depthWrite: false,
+        side: THREE.FrontSide,
+        blending: palette.sunUseAdditive ? THREE.AdditiveBlending : THREE.NormalBlending,
+        vertexShader: `
+          varying vec3 vNormal;
+          varying vec3 vPos;
+          varying vec3 vViewPos;
+          void main() {
+            vPos = normalize(position);
+            vNormal = normalize(normalMatrix * normal);
+            vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
+            vViewPos = mvPos.xyz;
+            gl_Position = projectionMatrix * mvPos;
+          }
+        `,
+        fragmentShader: `
+          uniform float uTime;
+          uniform float uOpacity;
+          varying vec3 vNormal;
+          varying vec3 vPos;
+          varying vec3 vViewPos;
+
+          float hash3(vec3 p) {
+            p = fract(p * 0.3183099 + vec3(0.13, 0.27, 0.31));
+            p *= 17.0;
+            return fract(p.x * p.y * p.z * (p.x + p.y + p.z));
+          }
+          float noise3(vec3 x) {
+            vec3 i = floor(x);
+            vec3 f = fract(x);
+            f = f * f * (3.0 - 2.0 * f);
+            return mix(
+              mix(mix(hash3(i + vec3(0,0,0)), hash3(i + vec3(1,0,0)), f.x),
+                  mix(hash3(i + vec3(0,1,0)), hash3(i + vec3(1,1,0)), f.x), f.y),
+              mix(mix(hash3(i + vec3(0,0,1)), hash3(i + vec3(1,0,1)), f.x),
+                  mix(hash3(i + vec3(0,1,1)), hash3(i + vec3(1,1,1)), f.x), f.y),
+              f.z
+            );
+          }
+
+          void main() {
+            vec3 viewDir = normalize(-vViewPos);
+            float ndotv = max(0.0, dot(normalize(vNormal), viewDir));
+            float rim = pow(1.0 - ndotv, 2.75);
+            float arc = noise3(vPos * 6.5 + vec3(uTime * 0.45, -uTime * 0.32, uTime * 0.28));
+            float wisp = noise3(vPos * 12.0 - vec3(uTime * 0.62, uTime * 0.38, 0.0));
+            float prominence = smoothstep(0.28, 0.85, arc * 0.65 + wisp * 0.35);
+            vec3 col = mix(vec3(1.0, 0.44, 0.08), vec3(1.0, 0.86, 0.42), prominence);
+            float alpha = rim * (0.35 + 0.65 * prominence) * 0.72 * uOpacity;
+            if (alpha < 0.005) discard;
+            gl_FragColor = vec4(col, clamp(alpha, 0.0, 0.82));
+          }
+        `,
+      })
+    );
+    const sunCoronaMesh = new THREE.Mesh(sunCoronaGeo, sunCoronaMat);
+    sunGroup.add(sunCoronaMesh);
 
     const sunInnerGlowTex = track(createSunGlowTexture(false, palette.isLight));
     const sunInnerMat = track(
@@ -1588,18 +1832,53 @@ export function SolarSystemIntroCanvas({
     const moonMesh = new THREE.Mesh(moonSphereGeo, moonMat);
     scene.add(moonMesh);
 
+    interface GalileanMoonRig {
+      mesh: THREE.Mesh;
+      orbitR: number;
+      speed: number;
+      phase: number;
+      tilt: number;
+    }
+
     interface PlanetRig {
       spec: SolarPlanetSpec;
       group: THREE.Group;
       spinMesh: THREE.Mesh;
       planetMat?: THREE.MeshStandardMaterial;
+      atmoRimMat?: THREE.ShaderMaterial;
+      baseAtmoIntensity?: number;
       ringMat?: THREE.MeshStandardMaterial;
+      saturnRingShaderMat?: THREE.ShaderMaterial;
+      saturnRingMesh?: THREE.Mesh;
       baseRingOpacity?: number;
+      galileanMoons?: GalileanMoonRig[];
       orbitLineMat: THREE.LineBasicMaterial;
       baseOrbitOpacity: number;
       trail: ReturnType<typeof createOrbitalCometTrail>;
       baseTrailOpacity: number;
     }
+
+    const PLANET_ATMO_RIM_COLORS: Record<string, { hex: string; intensity: number }> = {
+      venus: { hex: '#FDE68A', intensity: 0.56 },
+      mars: { hex: '#FB923C', intensity: 0.44 },
+      jupiter: { hex: '#FDBA74', intensity: 0.42 },
+      saturn: { hex: '#FDE68A', intensity: 0.40 },
+      uranus: { hex: '#67E8F9', intensity: 0.54 },
+      neptune: { hex: '#38BDF8', intensity: 0.60 },
+    };
+
+    const galileanMoonMat = track(
+      new THREE.MeshStandardMaterial({
+        color: 0xeadcc6,
+        roughness: 0.85,
+        metalness: 0.02,
+        transparent: true,
+        opacity: 1,
+        depthWrite: true,
+        emissive: new THREE.Color('#645747'),
+        emissiveIntensity: palette.isLight ? 0.30 : 0.20,
+      })
+    );
 
     const planetRigs: PlanetRig[] = [];
     let earthMistMesh: THREE.Mesh | null = null;
@@ -1610,6 +1889,8 @@ export function SolarSystemIntroCanvas({
     let earthHaloMat: THREE.ShaderMaterial | null = null;
     let earthBeaconMat: THREE.SpriteMaterial | null = null;
     let earthBeaconSprite: THREE.Sprite | null = null;
+    let earthLockRingMesh: THREE.Mesh | null = null;
+    let earthLockRingMat: THREE.MeshBasicMaterial | null = null;
     let earthOceanMat: THREE.MeshPhysicalMaterial | null = null;
 
     for (const spec of SOLAR_SYSTEM_PLANETS) {
@@ -1636,8 +1917,13 @@ export function SolarSystemIntroCanvas({
 
       let spinMesh: THREE.Mesh;
       let nonEarthMat: THREE.MeshStandardMaterial | undefined;
+      let atmoRimMat: THREE.ShaderMaterial | undefined;
+      let baseAtmoIntensity: number | undefined;
       let nonEarthRingMat: THREE.MeshStandardMaterial | undefined;
+      let saturnRingShaderMat: THREE.ShaderMaterial | undefined;
+      let saturnRingMesh: THREE.Mesh | undefined;
       let baseRingOpacity: number | undefined;
+      let galileanMoons: GalileanMoonRig[] | undefined;
 
       if (spec.isEarth) {
         const oceanMat = track(
@@ -1832,6 +2118,22 @@ export function SolarSystemIntroCanvas({
         earthBeaconSprite = new THREE.Sprite(earthBeaconMat);
         earthBeaconSprite.scale.setScalar(spec.radius * 5.6);
         group.add(earthBeaconSprite);
+
+        // Razor-thin equatorial orbital lock-on ring during mid-approach (dissolves completely before handoff)
+        const earthLockRingGeo = track(new THREE.TorusGeometry(spec.radius * 1.48, 0.012, 8, 96));
+        earthLockRingMat = track(
+          new THREE.MeshBasicMaterial({
+            color: new THREE.Color(palette.isLight ? '#0284C7' : '#38BDF8'),
+            transparent: true,
+            opacity: 0,
+            depthWrite: false,
+            blending: palette.isLight ? THREE.NormalBlending : THREE.AdditiveBlending,
+          })
+        );
+        earthLockRingMesh = new THREE.Mesh(earthLockRingGeo, earthLockRingMat);
+        earthLockRingMesh.rotation.x = Math.PI * 0.5 - spec.axialTiltRad * 0.85;
+        earthLockRingMesh.visible = false;
+        group.add(earthLockRingMesh);
       } else {
         const mat = track(
           new THREE.MeshStandardMaterial({
@@ -1853,6 +2155,71 @@ export function SolarSystemIntroCanvas({
         spinMesh.rotation.z = spec.axialTiltRad;
         group.add(spinMesh);
 
+        // Subtle atmospheric Fresnel limb shell for worlds with substantial atmospheres
+        const rimSpec = PLANET_ATMO_RIM_COLORS[spec.id];
+        if (rimSpec) {
+          baseAtmoIntensity = rimSpec.intensity * (palette.isLight ? 0.65 : 1.0);
+          atmoRimMat = track(
+            new THREE.ShaderMaterial({
+              uniforms: {
+                uColor: { value: new THREE.Color(rimSpec.hex) },
+                uIntensity: { value: baseAtmoIntensity },
+              },
+              vertexShader: `
+                varying vec3 vNormal;
+                varying vec3 vViewPos;
+                void main() {
+                  vNormal = normalize(normalMatrix * normal);
+                  vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
+                  vViewPos = mvPos.xyz;
+                  gl_Position = projectionMatrix * mvPos;
+                }
+              `,
+              fragmentShader: `
+                uniform vec3 uColor;
+                uniform float uIntensity;
+                varying vec3 vNormal;
+                varying vec3 vViewPos;
+                void main() {
+                  vec3 viewDir = normalize(-vViewPos);
+                  float rim = pow(1.0 - max(0.0, dot(viewDir, normalize(vNormal))), 3.1);
+                  float alpha = rim * uIntensity;
+                  if (alpha < 0.004) discard;
+                  gl_FragColor = vec4(uColor, clamp(alpha, 0.0, 0.75));
+                }
+              `,
+              transparent: true,
+              depthWrite: false,
+              side: THREE.FrontSide,
+              blending: palette.isLight ? THREE.NormalBlending : THREE.AdditiveBlending,
+            })
+          );
+          const rimMesh = new THREE.Mesh(sharedUnitSphere, atmoRimMat);
+          rimMesh.scale.setScalar(spec.radius * 1.055);
+          group.add(rimMesh);
+        }
+
+        // Orbiting Galilean moons around Jupiter (Io, Europa, Ganymede)
+        if (spec.id === 'jupiter') {
+          const jMoons = [
+            { r: spec.radius * 1.55, size: 0.14, speed: 1.45, phase: 0.4, tilt: 0.06 },
+            { r: spec.radius * 1.98, size: 0.12, speed: 0.98, phase: 2.35, tilt: -0.05 },
+            { r: spec.radius * 2.48, size: 0.17, speed: 0.68, phase: 4.15, tilt: 0.04 },
+          ];
+          galileanMoons = jMoons.map((m) => {
+            const mMesh = new THREE.Mesh(sharedUnitSphere, galileanMoonMat);
+            mMesh.scale.setScalar(m.size);
+            group.add(mMesh);
+            return {
+              mesh: mMesh,
+              orbitR: m.r,
+              speed: m.speed,
+              phase: m.phase,
+              tilt: m.tilt,
+            };
+          });
+        }
+
         if (spec.hasRings && spec.ringInnerFactor && spec.ringOuterFactor) {
           const innerR = spec.radius * spec.ringInnerFactor;
           const outerR = spec.radius * spec.ringOuterFactor;
@@ -1869,25 +2236,80 @@ export function SolarSystemIntroCanvas({
           uvAttr.needsUpdate = true;
 
           const ringBaseOp = spec.id === 'saturn' ? 0.94 : 0.48;
-          const ringMat = track(
-            new THREE.MeshStandardMaterial({
-              map: spec.id === 'saturn' ? saturnRingTex : uranusRingTex,
-              color: 0xffffff,
-              transparent: true,
-              opacity: ringBaseOp,
-              roughness: 0.78,
-              metalness: 0.02,
-              envMapIntensity: 0.05,
-              side: THREE.DoubleSide,
-              depthWrite: false,
-            })
-          );
-          nonEarthRingMat = ringMat;
           baseRingOpacity = ringBaseOp;
-          const ringMesh = new THREE.Mesh(ringGeo, ringMat);
-          ringMesh.rotation.x = Math.PI * 0.5;
-          ringMesh.rotation.y = spec.axialTiltRad;
-          group.add(ringMesh);
+          if (spec.id === 'saturn') {
+            // Custom analytical planetary shadow shader so Saturn casts a true crisp shadow across its icy rings
+            saturnRingShaderMat = track(
+              new THREE.ShaderMaterial({
+                uniforms: {
+                  uMap: { value: saturnRingTex },
+                  uSunDirLocal: { value: new THREE.Vector3(-1, 0, 0) },
+                  uPlanetRadius: { value: spec.radius },
+                  uOpacity: { value: ringBaseOp },
+                  uAmbient: { value: palette.isLight ? 0.42 : 0.24 },
+                },
+                vertexShader: `
+                  varying vec2 vUv;
+                  varying vec3 vLocalPos;
+                  void main() {
+                    vUv = uv;
+                    vLocalPos = position;
+                    gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+                  }
+                `,
+                fragmentShader: `
+                  uniform sampler2D uMap;
+                  uniform vec3 uSunDirLocal;
+                  uniform float uPlanetRadius;
+                  uniform float uOpacity;
+                  uniform float uAmbient;
+                  varying vec2 vUv;
+                  varying vec3 vLocalPos;
+                  void main() {
+                    vec4 texCol = texture2D(uMap, vUv);
+                    float alpha = texCol.a * uOpacity;
+                    if (alpha < 0.01) discard;
+                    // Ray from ring point toward Sun: shadow when point lies on night side within planet's cylinder
+                    float proj = dot(vLocalPos, normalize(uSunDirLocal));
+                    vec3 perp = vLocalPos - normalize(uSunDirLocal) * proj;
+                    float distToAxis = length(perp);
+                    float inShadow = smoothstep(uPlanetRadius * 1.04, uPlanetRadius * 0.92, distToAxis) * step(proj, 0.0);
+                    float lightFactor = mix(1.0, uAmbient, inShadow);
+                    // Subtle icy shimmer across bright B-ring
+                    float shimmer = 0.94 + 0.08 * sin(vUv.x * 38.0);
+                    gl_FragColor = vec4(texCol.rgb * lightFactor * shimmer, alpha);
+                  }
+                `,
+                transparent: true,
+                depthWrite: false,
+                side: THREE.DoubleSide,
+              })
+            );
+            const ringMesh = new THREE.Mesh(ringGeo, saturnRingShaderMat);
+            ringMesh.rotation.x = Math.PI * 0.5;
+            ringMesh.rotation.y = spec.axialTiltRad;
+            saturnRingMesh = ringMesh;
+            group.add(ringMesh);
+          } else {
+            const ringMat = track(
+              new THREE.MeshStandardMaterial({
+                map: uranusRingTex,
+                color: 0xffffff,
+                transparent: true,
+                opacity: ringBaseOp,
+                roughness: 0.78,
+                metalness: 0.02,
+                envMapIntensity: 0.05,
+                side: THREE.DoubleSide,
+                depthWrite: false,
+              })
+            );
+            nonEarthRingMat = ringMat;
+            const ringMesh = new THREE.Mesh(ringGeo, ringMat);
+            ringMesh.rotation.x = Math.PI * 0.5;
+            ringMesh.rotation.y = spec.axialTiltRad;
+            group.add(ringMesh);
+          }
         }
       }
 
@@ -1897,8 +2319,13 @@ export function SolarSystemIntroCanvas({
         group,
         spinMesh,
         planetMat: nonEarthMat,
+        atmoRimMat,
+        baseAtmoIntensity,
         ringMat: nonEarthRingMat,
+        saturnRingShaderMat,
+        saturnRingMesh,
         baseRingOpacity,
+        galileanMoons,
         orbitLineMat,
         baseOrbitOpacity,
         trail,
@@ -1960,6 +2387,8 @@ export function SolarSystemIntroCanvas({
     const _dummyMat = new THREE.Matrix4();
     const _zAxis = new THREE.Vector3(0, 0, 1);
     const _sunDirFromEarth = new THREE.Vector3();
+    const _saturnSunDir = new THREE.Vector3();
+    const _saturnInvQuat = new THREE.Quaternion();
 
     const _earthTintStart = new THREE.Color(palette.earthTintStartHex);
     const _earthTintEnd = new THREE.Color(palette.earthTintEndHex);
@@ -1996,17 +2425,22 @@ export function SolarSystemIntroCanvas({
     const _projVec = new THREE.Vector3();
     const FEATURED_CALLOUT_IDS = ['sun', 'earth', 'mars', 'jupiter', 'saturn'] as const;
 
-    function formatDistanceKm(progress: number): string {
-      // Smooth logarithmic approach from ~180,000,000 km down to low Earth orbit (~12,742 km)
+    function formatFlightTelemetry(progress: number, warpIntensity: number): string {
+      // Smooth logarithmic approach from ~184,000,000 km down to low Earth orbit (~12,742 km)
       const clamped = Math.max(0, Math.min(1, progress / 0.82));
       const eased = smootherStep(clamped);
       const logStart = Math.log10(184_000_000);
       const logEnd = Math.log10(12_742);
       const km = Math.pow(10, logStart + (logEnd - logStart) * eased);
-      if (km >= 1_000_000) {
-        return `DIST TO EARTH · ${(km / 1_000_000).toFixed(1)}M KM`;
-      }
-      return `DIST TO EARTH · ${Math.round(km).toLocaleString()} KM`;
+      const distStr =
+        km >= 1_000_000 ? `${(km / 1_000_000).toFixed(1)}M KM` : `${Math.round(km).toLocaleString()} KM`;
+      // Orbital cruise speed peaking cleanly during warp transit, easing down to LEO velocity (7.8 km/s)
+      const velKms = 7.8 + (1 - eased) * 42.0 + warpIntensity * 185_000;
+      const velStr =
+        velKms >= 1000
+          ? `${Math.round(velKms).toLocaleString()} KM/S`
+          : `${velKms.toFixed(1)} KM/S`;
+      return `DIST · ${distStr}   VEL · ${velStr}`;
     }
 
     function renderFrame(progress: number, dtSec: number, extraSec: number) {
@@ -2080,7 +2514,7 @@ export function SolarSystemIntroCanvas({
         capWrap.style.opacity = finalCapAlpha.toFixed(3);
         capWrap.style.transform = `translate3d(0, ${((1 - capAlpha) * 6).toFixed(1)}px, 0)`;
         if (captionTelemetryRef.current) {
-          captionTelemetryRef.current.textContent = formatDistanceKm(progress);
+          captionTelemetryRef.current.textContent = formatFlightTelemetry(progress, state.warpIntensity);
         }
         if (progressBarRef.current) {
           const pct = Math.min(100, Math.max(0, (progress / 0.84) * 100));
@@ -2088,39 +2522,63 @@ export function SolarSystemIntroCanvas({
         }
       }
 
-      // Twinkle starfield & animate deep-space shooting comets
+      // Animate sky dome shimmer, twinkling starfield, foreground parallax dust & dual-tail shooting comets
+      skyDomeMat.uniforms.uTime.value = elapsedSec;
       starMat.uniforms.uTime.value = elapsedSec;
+      cosmicDustMat.uniforms.uTime.value = elapsedSec;
+      const dustFade = state.orbitLinesOpacity * (1 - state.themeBackdropBlend);
+      cosmicDustPoints.visible = dustFade > 0.01;
+      cosmicDustMat.uniforms.uOpacity.value = (palette.isLight ? 0.30 : 0.46) * dustFade;
+
       for (let cIdx = 0; cIdx < shootingComets.length; cIdx++) {
         const comet = shootingComets[cIdx];
         const uComet = (progress - comet.tStart) / Math.max(0.001, comet.tEnd - comet.tStart);
         if (uComet > 0 && uComet < 1 && state.orbitLinesOpacity > 0.04) {
           comet.line.visible = true;
+          comet.dustLine.visible = true;
+          comet.headSprite.visible = true;
           const fade = Math.sin(uComet * Math.PI);
-          comet.mat.opacity = fade * (palette.isLight ? 0.54 : 0.88) * state.orbitLinesOpacity;
+          const baseOp = fade * (palette.isLight ? 0.56 : 0.90) * state.orbitLinesOpacity;
+          comet.mat.opacity = baseOp;
+          comet.dustMat.opacity = baseOp * 0.72;
+          comet.headMat.opacity = Math.min(1, baseOp * 1.15);
           const spanU = comet.tailLen / Math.max(1, comet.velocity.length());
           for (let s = 0; s < COMET_SEGMENTS; s++) {
             const frac = s / (COMET_SEGMENTS - 1);
             const tPos = Math.max(0, uComet - frac * spanU);
             const arch = 4 * tPos * (1 - tPos);
-            comet.positions[s * 3] =
-              comet.origin.x + comet.velocity.x * tPos + comet.arcDip.x * arch;
-            comet.positions[s * 3 + 1] =
-              comet.origin.y + comet.velocity.y * tPos + comet.arcDip.y * arch;
-            comet.positions[s * 3 + 2] =
-              comet.origin.z + comet.velocity.z * tPos + comet.arcDip.z * arch;
+            const px = comet.origin.x + comet.velocity.x * tPos + comet.arcDip.x * arch;
+            const py = comet.origin.y + comet.velocity.y * tPos + comet.arcDip.y * arch;
+            const pz = comet.origin.z + comet.velocity.z * tPos + comet.arcDip.z * arch;
+            comet.positions[s * 3] = px;
+            comet.positions[s * 3 + 1] = py;
+            comet.positions[s * 3 + 2] = pz;
+            // Subtle curved secondary dust-tail offset
+            const spread = frac * frac * 3.2;
+            comet.dustPositions[s * 3] = px;
+            comet.dustPositions[s * 3 + 1] = py + spread;
+            comet.dustPositions[s * 3 + 2] = pz - spread * 0.45;
           }
           comet.geo.attributes.position.needsUpdate = true;
+          comet.dustGeo.attributes.position.needsUpdate = true;
+          comet.headSprite.position.set(comet.positions[0], comet.positions[1], comet.positions[2]);
+          comet.headSprite.scale.setScalar(comet.headScale * (0.85 + 0.25 * fade));
         } else {
           comet.line.visible = false;
+          comet.dustLine.visible = false;
+          comet.headSprite.visible = false;
         }
       }
 
-      // Animate Sun photosphere, corona, rays, and lens flare — dissolving smoothly as gaze locks onto Earth
+      // Animate Sun photosphere, volumetric corona prominences, rays & lens flare — dissolving smoothly on approach
       const sunFade = state.sunOpacity;
       sunGroup.visible = sunFade > 0.004;
       sunPlasmaMat.uniforms.uTime.value = elapsedSec;
       sunPlasmaMat.uniforms.uOpacity.value = sunFade;
       sunPlasmaMat.depthWrite = sunFade > 0.92;
+      sunCoronaMat.uniforms.uTime.value = elapsedSec;
+      sunCoronaMat.uniforms.uOpacity.value = sunFade;
+      sunCoronaMesh.rotation.y = elapsedSec * 0.14;
       sunInnerMat.opacity = palette.sunCoronaOpacity * sunFade;
       sunRaysMat.rotation = elapsedSec * 0.085;
       sunRaysMat.opacity = palette.sunRaysOpacity * sunFade;
@@ -2136,8 +2594,10 @@ export function SolarSystemIntroCanvas({
       asteroidMat.opacity = beltFade;
       asteroidMat.depthWrite = beltFade > 0.92;
 
-      // Update all 9 planets, rings & luminous trailing comet-arcs with smooth C² depth dissolve
+      // Update all 9 planets, Fresnel rims, Saturn ring shadows, Galilean moons & trails with C² depth dissolve
       const planetsFade = state.distantPlanetsOpacity;
+      galileanMoonMat.opacity = planetsFade;
+      galileanMoonMat.depthWrite = planetsFade > 0.92;
       for (let i = 0; i < planetRigs.length; i++) {
         const rig = planetRigs[i];
         const pos = computePlanetPosition(rig.spec, progress, extraSec);
@@ -2171,6 +2631,17 @@ export function SolarSystemIntroCanvas({
             _sunDirFromEarth.set(-pos.x, -pos.y, -pos.z).normalize();
             earthAtmoMat.uniforms.uSunDir.value.copy(_sunDirFromEarth);
           }
+          // Subtle mid-approach orbital lock-on ring (completely gone well before handoff at 0.80)
+          if (earthLockRingMesh && earthLockRingMat) {
+            const lockIn = smootherStep(Math.max(0, Math.min(1, (progress - 0.16) / 0.14)));
+            const lockOut = 1 - smootherStep(Math.max(0, Math.min(1, (progress - 0.46) / 0.16)));
+            const lockOp = lockIn * lockOut * (palette.isLight ? 0.36 : 0.48);
+            earthLockRingMesh.visible = lockOp > 0.006;
+            earthLockRingMat.opacity = lockOp;
+            const lockScale = 1.32 - lockIn * 0.28;
+            earthLockRingMesh.scale.setScalar(lockScale);
+            earthLockRingMesh.rotation.z = elapsedSec * 0.42;
+          }
         } else {
           rig.group.visible = planetsFade > 0.004;
           rig.spinMesh.rotation.y = elapsedSec * rig.spec.spinSpeed;
@@ -2178,8 +2649,31 @@ export function SolarSystemIntroCanvas({
             rig.planetMat.opacity = planetsFade;
             rig.planetMat.depthWrite = planetsFade > 0.92;
           }
+          if (rig.atmoRimMat && rig.baseAtmoIntensity !== undefined) {
+            rig.atmoRimMat.uniforms.uIntensity.value = rig.baseAtmoIntensity * planetsFade;
+          }
           if (rig.ringMat && rig.baseRingOpacity !== undefined) {
             rig.ringMat.opacity = rig.baseRingOpacity * planetsFade;
+          }
+          if (rig.saturnRingShaderMat && rig.saturnRingMesh && rig.baseRingOpacity !== undefined) {
+            rig.saturnRingShaderMat.uniforms.uOpacity.value = rig.baseRingOpacity * planetsFade;
+            // Transform Sun direction (-pos) into Saturn ring mesh local space with zero allocations
+            _saturnSunDir.set(-pos.x, -pos.y, -pos.z).normalize();
+            _saturnInvQuat.copy(rig.saturnRingMesh.quaternion).invert();
+            _saturnSunDir.applyQuaternion(_saturnInvQuat);
+            rig.saturnRingShaderMat.uniforms.uSunDirLocal.value.copy(_saturnSunDir);
+          }
+          if (rig.galileanMoons) {
+            for (let mIdx = 0; mIdx < rig.galileanMoons.length; mIdx++) {
+              const gm = rig.galileanMoons[mIdx];
+              const mAng = gm.phase + elapsedSec * gm.speed;
+              const mz = Math.sin(mAng) * gm.orbitR;
+              gm.mesh.position.set(
+                Math.cos(mAng) * gm.orbitR,
+                mz * Math.sin(gm.tilt),
+                mz * Math.cos(gm.tilt)
+              );
+            }
           }
         }
       }
@@ -2552,7 +3046,7 @@ export function SolarSystemIntroCanvas({
             initialPalette.isLight ? 'text-slate-700/80' : 'text-slate-300/80'
           }`}
         >
-          DIST TO EARTH · 184.0M KM
+          DIST · 184.0M KM   VEL · 49.8 KM/S
         </span>
         <div
           className={`mt-1 h-[2px] w-36 overflow-hidden rounded-full ${

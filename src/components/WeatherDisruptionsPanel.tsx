@@ -146,7 +146,7 @@ export function WeatherDisruptionsPanel({
             role="switch"
             aria-checked={showOceanContoursOnMap}
             onClick={onToggleOceanContoursOnMap}
-            title="Toggle topographical wave lines on map"
+            title="Show or hide ocean wave lines on the map"
             className={`rounded-md border px-1.5 py-1 text-[10px] font-medium whitespace-nowrap transition-colors ${
               showOceanContoursOnMap
                 ? 'border-cyan-500/40 bg-cyan-500/14 text-cyan-900 dark:text-cyan-100'
@@ -190,7 +190,7 @@ export function WeatherDisruptionsPanel({
           ) : turmoilEvents.length === 0 ? (
             <div className="rounded-xl border border-slate-900/10 dark:border-white/10 p-4 text-center text-xs text-slate-600 dark:text-slate-400">
               No verified tsunamis, tropical cyclones, or severe coastal surges reported in the last
-              24–48 hours. Topographical wave lines are running in calm shoreward shoaling mode.
+              24–48 hours. Ocean waves are currently calm along coastlines.
             </div>
           ) : (
             turmoilEvents.map((ev) => {
@@ -235,7 +235,7 @@ export function WeatherDisruptionsPanel({
                         {ev.summary}
                       </div>
                       <div className="mt-1.5 text-[10.5px] font-medium text-cyan-800 dark:text-cyan-300">
-                        Wave signature: {meta.behaviorNote}
+                        Wave pattern: {meta.behaviorNote}
                       </div>
                     </button>
 

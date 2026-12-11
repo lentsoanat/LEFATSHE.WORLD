@@ -71,6 +71,65 @@ function slugifyName(name: string): string {
     .replace(/^-+|-+$/g, '');
 }
 
+const CIA_FACTBOOK_SLUG_OVERRIDES: Record<string, string> = {
+  BHS: 'bahamas-the',
+  BOL: 'bolivia',
+  BRN: 'brunei',
+  CAF: 'central-african-republic',
+  CIV: 'cote-divoire',
+  COD: 'congo-democratic-republic-of-the',
+  COG: 'congo-republic-of-the',
+  CPV: 'cabo-verde',
+  CZE: 'czechia',
+  GBR: 'united-kingdom',
+  GMB: 'gambia-the',
+  GNB: 'guinea-bissau',
+  GNQ: 'equatorial-guinea',
+  IRN: 'iran',
+  KOR: 'korea-south',
+  LAO: 'laos',
+  MDA: 'moldova',
+  MKD: 'north-macedonia',
+  MMR: 'burma',
+  PRK: 'korea-north',
+  PSE: 'west-bank',
+  RUS: 'russia',
+  STP: 'sao-tome-and-principe',
+  SWZ: 'eswatini',
+  SYR: 'syria',
+  TLS: 'timor-leste',
+  TUR: 'turkey-turkiye',
+  TWN: 'taiwan',
+  TZA: 'tanzania',
+  USA: 'united-states',
+  VEN: 'venezuela',
+  VNM: 'vietnam',
+};
+
+const OWID_SLUG_OVERRIDES: Record<string, string> = {
+  BOL: 'bolivia',
+  BRN: 'brunei',
+  CIV: 'cote-divoire',
+  COD: 'democratic-republic-of-congo',
+  COG: 'congo',
+  CPV: 'cape-verde',
+  CZE: 'czechia',
+  GBR: 'united-kingdom',
+  IRN: 'iran',
+  KOR: 'south-korea',
+  LAO: 'laos',
+  MDA: 'moldova',
+  MKD: 'north-macedonia',
+  PRK: 'north-korea',
+  RUS: 'russia',
+  SWZ: 'eswatini',
+  SYR: 'syria',
+  TZA: 'tanzania',
+  USA: 'united-states',
+  VEN: 'venezuela',
+  VNM: 'vietnam',
+};
+
 /**
  * Generates a curated, 40-platform country-targeted Knowledge Base
  * organized by user interest (Data Science including Kaggle, Arts & Culture,
@@ -84,8 +143,11 @@ export function buildCountryKnowledgeBase(
   const iso2Upper = (country.cca2 || '').toUpperCase();
   const iso3Upper = (country.cca3 || '').toUpperCase();
   const iso3Lower = (country.cca3 || '').toLowerCase();
-  const ccn3 = country.ccn3 || '';
+  const rawCcn3 = (country.ccn3 || '').trim();
+  const ccn3 = /^\d{1,3}$/.test(rawCcn3) ? rawCcn3.padStart(3, '0') : '';
   const slug = slugifyName(country.name);
+  const ciaSlug = CIA_FACTBOOK_SLUG_OVERRIDES[iso3Upper] ?? slug;
+  const owidSlug = OWID_SLUG_OVERRIDES[iso3Upper] ?? slug;
   const wikiTitle = encodeURIComponent(country.name.replace(/\s+/g, '_'));
   const encodedName = encodeURIComponent(country.name);
   const plusName = encodeURIComponent(country.name).replace(/%20/g, '+');
@@ -141,7 +203,7 @@ export function buildCountryKnowledgeBase(
       domain: 'ourworldindata.org',
       interestFocus: 'Long-Run Charts',
       description: `Research-grade long-run datasets on energy, living standards, tech adoption, and demographics`,
-      url: `https://ourworldindata.org/country/${slug}`,
+      url: `https://ourworldindata.org/country/${owidSlug}`,
       featured: true,
       keywords: ['charts', 'statistics', 'energy', 'development', 'csv'],
     },
@@ -327,7 +389,7 @@ export function buildCountryKnowledgeBase(
       domain: 'cia.gov',
       interestFocus: 'Terrain & Infrastructure',
       description: `Geography, climate, natural resources, transport networks, energy, and strategic profile`,
-      url: `https://www.cia.gov/the-world-factbook/countries/${slug}/`,
+      url: `https://www.cia.gov/the-world-factbook/countries/${ciaSlug}/`,
       keywords: ['geography', 'borders', 'resources', 'infrastructure', 'energy'],
     },
 
@@ -372,20 +434,20 @@ export function buildCountryKnowledgeBase(
       domain: 'stats.wto.org',
       interestFocus: 'Tariffs & Services',
       description: `Tariff profiles, merchandise & commercial services trade flows, and trade agreements`,
-      url: `https://stats.wto.org/?idSavedQuery=${iso3Upper}`,
+      url: 'https://stats.wto.org/',
       keywords: ['tariffs', 'customs', 'services', 'trade policy'],
     },
     {
       id: country.isSovereignAfrica ? 'afdb' : 'oecd',
       name: country.isSovereignAfrica ? 'African Development Bank Portal' : 'OECD Data Explorer',
       category: 'Economy & Trade',
-      domain: country.isSovereignAfrica ? 'dataportal.opendataforafrica.org' : 'oecd.org',
+      domain: country.isSovereignAfrica ? 'afdb.org' : 'oecd.org',
       interestFocus: country.isSovereignAfrica ? 'African Outlook' : 'Policy Benchmarks',
       description: country.isSovereignAfrica
         ? 'African Economic Outlook, regional infrastructure, and AfDB statistical series'
         : 'Policy benchmarks, taxation, industrial productivity, and national economic surveys',
       url: country.isSovereignAfrica
-        ? `https://dataportal.opendataforafrica.org/search?query=${encodedName}`
+        ? 'https://www.afdb.org/en/countries'
         : `https://www.oecd.org/en/countries/${slug}.html`,
       keywords: ['development', 'policy', 'productivity', 'outlook'],
     },
@@ -516,7 +578,7 @@ export function buildCountryKnowledgeBase(
       domain: 'data.who.int',
       interestFocus: 'Public Health',
       description: `Life expectancy, UHC coverage, immunization, disease burden, and health workforce metrics`,
-      url: `https://data.who.int/countries/${ccn3 || iso3Upper}`,
+      url: ccn3 ? `https://data.who.int/countries/${ccn3}` : 'https://data.who.int/countries',
       featured: true,
       keywords: ['health', 'medicine', 'life expectancy', 'hospitals', 'who'],
     },

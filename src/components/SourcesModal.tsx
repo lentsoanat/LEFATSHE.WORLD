@@ -1,5 +1,5 @@
 import { useEffect } from 'react';
-import { BookOpen, X } from 'lucide-react';
+import { BookOpen, ExternalLink, X } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
 import { ALL_WORLD_BANK_INDICATORS } from '../data/africaConstants';
 import { getIndicatorSourceMeta } from '../utils/officialSources';
@@ -52,7 +52,7 @@ export function SourcesModal({ isOpen, onClose }: SourcesModalProps) {
           <div className="flex items-center gap-2.5">
             <BookOpen className="h-4 w-4 text-cyan-600 dark:text-cyan-400" aria-hidden="true" />
             <h2 className="font-display text-base font-bold text-slate-950 dark:text-white">
-              Official Data Sources &amp; Provenance
+              Official Data Sources
             </h2>
           </div>
           <button
@@ -68,7 +68,7 @@ export function SourcesModal({ isOpen, onClose }: SourcesModalProps) {
         <div className="flex-1 overflow-y-auto px-5 py-5 space-y-5 text-xs leading-relaxed text-slate-700 dark:text-slate-300 atlas-scroll">
           <div>
             <h3 className="font-display text-sm font-semibold text-slate-950 dark:text-white">
-              Multi-Agency Official Open Data Pipeline
+              Trusted Public Data Sources
             </h3>
             <p className="mt-1.5 text-slate-700 dark:text-slate-300">
               LEFATSHE.WORLD queries public statistical releases directly from official international
@@ -91,8 +91,19 @@ export function SourcesModal({ isOpen, onClose }: SourcesModalProps) {
 
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div className="rounded-xl glass-panel-subtle p-3.5">
-              <div className="font-display text-xs font-semibold text-emerald-800 dark:text-emerald-200">
-                WHO Global Health Observatory (GHO API)
+              <div className="flex items-center justify-between gap-2">
+                <div className="font-display text-xs font-semibold text-emerald-800 dark:text-emerald-200">
+                  WHO Global Health Observatory (GHO API)
+                </div>
+                <a
+                  href="https://www.who.int/data/gho"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  aria-label="Open WHO Global Health Observatory"
+                  className="shrink-0 text-emerald-700 dark:text-emerald-300 hover:underline"
+                >
+                  <ExternalLink className="h-3 w-3" aria-hidden="true" />
+                </a>
               </div>
               <p className="mt-1 text-slate-600 dark:text-slate-400">
                 Live direct OData pulls for life expectancy, Universal Health Coverage (UHC) index,
@@ -102,8 +113,19 @@ export function SourcesModal({ isOpen, onClose }: SourcesModalProps) {
             </div>
 
             <div className="rounded-xl glass-panel-subtle p-3.5">
-              <div className="font-display text-xs font-semibold text-sky-800 dark:text-sky-200">
-                United Nations (UNSD SDG, WPP, OCHA &amp; Agencies)
+              <div className="flex items-center justify-between gap-2">
+                <div className="font-display text-xs font-semibold text-sky-800 dark:text-sky-200">
+                  United Nations (UNSD SDG, WPP, OCHA &amp; Agencies)
+                </div>
+                <a
+                  href="https://unstats.un.org/sdgs/dataportal"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  aria-label="Open UN SDG Data Portal"
+                  className="shrink-0 text-sky-700 dark:text-sky-300 hover:underline"
+                >
+                  <ExternalLink className="h-3 w-3" aria-hidden="true" />
+                </a>
               </div>
               <p className="mt-1 text-slate-600 dark:text-slate-400">
                 Direct UN Statistics Division SDG Global Database pulls for poverty, electricity
@@ -114,8 +136,19 @@ export function SourcesModal({ isOpen, onClose }: SourcesModalProps) {
             </div>
 
             <div className="rounded-xl glass-panel-subtle p-3.5">
-              <div className="font-display text-xs font-semibold text-cyan-800 dark:text-cyan-200">
-                IMF World Economic Outlook &amp; World Bank / OECD
+              <div className="flex items-center justify-between gap-2">
+                <div className="font-display text-xs font-semibold text-cyan-800 dark:text-cyan-200">
+                  IMF World Economic Outlook &amp; World Bank / OECD
+                </div>
+                <a
+                  href="https://www.imf.org/external/datamapper"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  aria-label="Open IMF DataMapper"
+                  className="shrink-0 text-cyan-700 dark:text-cyan-300 hover:underline"
+                >
+                  <ExternalLink className="h-3 w-3" aria-hidden="true" />
+                </a>
               </div>
               <p className="mt-1 text-slate-600 dark:text-slate-400">
                 Direct IMF DataMapper fiscal &amp; macroeconomic series (real GDP growth, CPI
@@ -125,12 +158,23 @@ export function SourcesModal({ isOpen, onClose }: SourcesModalProps) {
             </div>
 
             <div className="rounded-xl glass-panel-subtle p-3.5">
-              <div className="font-display text-xs font-semibold text-amber-800 dark:text-amber-200">
-                NASA EONET, UN GDACS, USGS, Open-Meteo &amp; News
+              <div className="flex items-center justify-between gap-2">
+                <div className="font-display text-xs font-semibold text-amber-800 dark:text-amber-200">
+                  NASA EONET, UN GDACS, USGS, Open-Meteo &amp; News
+                </div>
+                <a
+                  href="https://eonet.gsfc.nasa.gov/"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  aria-label="Open NASA EONET"
+                  className="shrink-0 text-amber-700 dark:text-amber-300 hover:underline"
+                >
+                  <ExternalLink className="h-3 w-3" aria-hidden="true" />
+                </a>
               </div>
               <p className="mt-1 text-slate-600 dark:text-slate-400">
-                Real-time 24–48h natural hazards and ocean turmoil from NASA EONET, UN GDACS, and
-                USGS, live Open-Meteo WMO weather, NASA Blue Marble imagery, and filtered live
+                Real-time 24–48h natural hazards and rough ocean conditions from NASA EONET, UN GDACS, and
+                USGS, live Open-Meteo weather, NASA Blue Marble imagery, and filtered live
                 country news streams powering the bottom Country Live Feed.
               </p>
             </div>
@@ -138,7 +182,7 @@ export function SourcesModal({ isOpen, onClose }: SourcesModalProps) {
 
           <div>
             <h3 className="font-display text-sm font-semibold text-slate-950 dark:text-white mb-2">
-              Tracked Multi-Agency Indicator Provenance ({ALL_WORLD_BANK_INDICATORS.length} WDI + 16 Direct WHO / IMF / UN SDG)
+              Tracked World Indicators ({ALL_WORLD_BANK_INDICATORS.length} World Bank + 16 Direct WHO / IMF / UN)
             </h3>
             <div className="overflow-hidden rounded-xl border border-slate-900/10 dark:border-white/10">
               <table className="w-full border-collapse text-left text-[11px]">
@@ -152,8 +196,16 @@ export function SourcesModal({ isOpen, onClose }: SourcesModalProps) {
                 <tbody className="divide-y divide-slate-900/[0.06] dark:divide-white/[0.05]">
                   {ALL_WORLD_BANK_INDICATORS.map((ind) => (
                     <tr key={ind.code}>
-                      <td className="px-3 py-1.5 font-mono text-cyan-800 dark:text-cyan-200">
-                        {ind.code}
+                      <td className="px-3 py-1.5 font-mono">
+                        <a
+                          href={`https://data.worldbank.org/indicator/${encodeURIComponent(ind.code)}`}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1 text-cyan-700 dark:text-cyan-300 hover:underline"
+                        >
+                          <span>{ind.code}</span>
+                          <ExternalLink className="h-2.5 w-2.5 opacity-70" aria-hidden="true" />
+                        </a>
                       </td>
                       <td className="px-3 py-1.5 text-slate-800 dark:text-slate-200">
                         {ind.label}
@@ -169,10 +221,10 @@ export function SourcesModal({ isOpen, onClose }: SourcesModalProps) {
           </div>
 
           <div className="rounded-xl glass-panel-subtle p-3.5 text-[11px] text-slate-600 dark:text-slate-400">
-            <strong className="text-slate-900 dark:text-slate-200">Live pull:</strong>{' '}
-            Country views request World Bank, Wikipedia, Open-Meteo, Google News RSS, and hazard
-            feeds. IMF DataMapper is requested when that host responds. Briefings list each source
-            and the time they were composed. The AI readiness choropleth is a bundled annual benchmark.
+            <strong className="text-slate-900 dark:text-slate-200">Live updates:</strong>{' '}
+            Country views pull from World Bank, Wikipedia, Open-Meteo, Google News RSS, and hazard
+            feeds. IMF economic series load whenever available. Briefings list each source
+            and the time they were updated. The AI readiness shaded map uses a bundled annual benchmark.
           </div>
           <BuiltByCredit className="px-1" />
         </div>

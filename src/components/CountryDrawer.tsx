@@ -121,6 +121,8 @@ interface CountryDrawerProps {
   onChangeTab: (tab: DrawerTab) => void;
   selectedSector: IndustrySectorId;
   onSelectSector: (sectorId: IndustrySectorId) => void;
+  selectedSubSectorId?: string | null;
+  onSelectSubSector?: (subSectorId: string | null) => void;
   trendsHorizon: TimeHorizon;
   onChangeTrendsHorizon: (horizon: TimeHorizon) => void;
   overview: CountryOverviewMetrics | undefined;
@@ -213,8 +215,8 @@ const TABS: Array<{ id: DrawerTab; label: string }> = [
   { id: 'sectors', label: 'Sectors' },
   { id: 'human-interest', label: 'Human Interest' },
   { id: 'demographics', label: 'Demographics' },
-  { id: 'macro', label: 'Macro & Society' },
-  { id: 'labor', label: 'Labor' },
+  { id: 'macro', label: 'Economy & Society' },
+  { id: 'labor', label: 'Jobs & Work' },
 ];
 
 function DrawerSkeleton() {
@@ -253,6 +255,8 @@ export function CountryDrawer({
   onChangeTab,
   selectedSector,
   onSelectSector,
+  selectedSubSectorId = null,
+  onSelectSubSector,
   trendsHorizon,
   onChangeTrendsHorizon,
   overview,
@@ -2069,6 +2073,8 @@ export function CountryDrawer({
             visualTheme={visualTheme}
             selectedSector={selectedSector}
             onSelectSector={onSelectSector}
+            selectedSubSectorId={selectedSubSectorId}
+            onSelectSubSector={onSelectSubSector}
             sectorReports={sectorReports}
             loadingSectorKeys={loadingSectorKeys}
             sectorErrors={sectorErrors}

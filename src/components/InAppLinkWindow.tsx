@@ -1,10 +1,11 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   BookOpen,
   Check,
   ChevronLeft,
   ChevronRight,
   Copy,
+  ExternalLink,
   Globe,
   Loader2,
   Maximize2,
@@ -42,12 +43,17 @@ type WindowMode = 'normal' | 'fullscreen' | 'minimized';
 type ViewMode = 'web' | 'reader';
 
 interface ReaderPreviewPayload {
+  requestedUrl?: string;
   url: string;
   title: string;
   description: string;
   siteName: string;
+  headings?: string[];
   paragraphs: string[];
   frameBlockedHint?: boolean;
+  partial?: boolean;
+  statusCode?: number;
+  blockedReason?: string;
 }
 
 export function InAppLinkWindow({
@@ -61,11 +67,13 @@ export function InAppLinkWindow({
   const [viewMode, setViewMode] = useState<ViewMode>('web');
   const [history, setHistory] = useState<InAppLinkHistoryState>(() => createLinkHistory());
   const [reloadNonce, setReloadNonce] = useState(0);
+  const [readerFetchNonce, setReaderFetchNonce] = useState(0);
   const [iframeLoaded, setIframeLoaded] = useState(false);
   const [copied, setCopied] = useState(false);
   const [readerLoading, setReaderLoading] = useState(false);
   const [readerError, setReaderError] = useState<string | null>(null);
   const [readerData, setReaderData] = useState<ReaderPreviewPayload | null>(null);
+  const lastFetchedReaderKeyRef = useRef<string | null>(null);
 
   // Push new incoming URL onto history stack and restore window if minimized
   useEffect(() => {
@@ -79,12 +87,15 @@ export function InAppLinkWindow({
     setIframeLoaded(false);
     setReaderData(null);
     setReaderError(null);
+    lastFetchedReaderKeyRef.current = null;
   }, [open, openNonce, url, title]);
 
   const currentEntry =
     history.index >= 0 && history.index < history.entries.length
       ? history.entries[history.index]
       : null;
+
+  const currentUrl = currentEntry?.url ?? null;
 
   const resolvedEmbed = useMemo(
     () => (currentEntry ? resolveEmbeddableLinkUrl(currentEntry.url) : null),
@@ -105,15 +116,18 @@ export function InAppLinkWindow({
     return () => window.removeEventListener('keydown', onKey, true);
   }, [open, windowMode, onClose]);
 
-  // Fetch Reader View content on demand when user switches to Reader mode
+  // Fetch Reader View content once per (URL, retryNonce) — immune to HTTP redirect URL changes
   useEffect(() => {
-    if (!open || viewMode !== 'reader' || !currentEntry) return;
-    if (readerData && readerData.url === currentEntry.url) return;
+    if (!open || viewMode !== 'reader' || !currentUrl) return;
+    const fetchKey = `${currentUrl}::${readerFetchNonce}`;
+    if (lastFetchedReaderKeyRef.current === fetchKey) return;
+    lastFetchedReaderKeyRef.current = fetchKey;
+
     let cancelled = false;
     setReaderLoading(true);
     setReaderError(null);
 
-    fetch(`/api/link-reader?url=${encodeURIComponent(currentEntry.url)}`)
+    fetch(`/api/link-reader?url=${encodeURIComponent(currentUrl)}`)
       .then(async (res) => {
         if (!res.ok) {
           const payload = (await res.json().catch(() => ({}))) as { error?: string };
@@ -137,22 +151,44 @@ export function InAppLinkWindow({
     return () => {
       cancelled = true;
     };
-  }, [open, viewMode, currentEntry, readerData]);
+  }, [open, viewMode, currentUrl, readerFetchNonce]);
 
   if (!open || !currentEntry || !resolvedEmbed) return null;
 
-  const domain = extractDomainLabel(currentEntry.url);
+  const activeExternalUrl = readerData?.url || currentEntry.url;
+  const domain = extractDomainLabel(activeExternalUrl);
   const canBack = canGoBackHistory(history);
   const canForward = canGoForwardHistory(history);
 
+  const navigateHistory = (direction: 'back' | 'forward') => {
+    const nextState = direction === 'back' ? goBackHistory(history) : goForwardHistory(history);
+    if (nextState.index === history.index) return;
+    const nextEntry = nextState.entries[nextState.index];
+    setHistory(nextState);
+    setIframeLoaded(false);
+    setReaderData(null);
+    setReaderError(null);
+    lastFetchedReaderKeyRef.current = null;
+    if (nextEntry) {
+      setViewMode(prefersReaderView(nextEntry.url) ? 'reader' : 'web');
+    }
+  };
+
   const handleCopyUrl = async () => {
     try {
-      await navigator.clipboard.writeText(currentEntry.url);
+      await navigator.clipboard.writeText(activeExternalUrl);
       setCopied(true);
       window.setTimeout(() => setCopied(false), 1800);
     } catch {
       // Ignore clipboard write failure in restricted contexts
     }
+  };
+
+  const handleRetryReader = () => {
+    lastFetchedReaderKeyRef.current = null;
+    setReaderData(null);
+    setReaderError(null);
+    setReaderFetchNonce((n) => n + 1);
   };
 
   return (
@@ -248,11 +284,7 @@ export function InAppLinkWindow({
                   <button
                     type="button"
                     disabled={!canBack}
-                    onClick={() => {
-                      setHistory((h) => goBackHistory(h));
-                      setIframeLoaded(false);
-                      setReaderData(null);
-                    }}
+                    onClick={() => navigateHistory('back')}
                     aria-label="Back to previous link"
                     className="flex h-7 w-7 items-center justify-center text-slate-700 dark:text-slate-200 hover:bg-slate-900/10 dark:hover:bg-white/10 disabled:opacity-35 border-r border-slate-900/10 dark:border-white/10"
                   >
@@ -261,11 +293,7 @@ export function InAppLinkWindow({
                   <button
                     type="button"
                     disabled={!canForward}
-                    onClick={() => {
-                      setHistory((h) => goForwardHistory(h));
-                      setIframeLoaded(false);
-                      setReaderData(null);
-                    }}
+                    onClick={() => navigateHistory('forward')}
                     aria-label="Forward to next link"
                     className="flex h-7 w-7 items-center justify-center text-slate-700 dark:text-slate-200 hover:bg-slate-900/10 dark:hover:bg-white/10 disabled:opacity-35 border-r border-slate-900/10 dark:border-white/10"
                   >
@@ -274,9 +302,12 @@ export function InAppLinkWindow({
                   <button
                     type="button"
                     onClick={() => {
-                      setIframeLoaded(false);
-                      setReloadNonce((n) => n + 1);
-                      if (viewMode === 'reader') setReaderData(null);
+                      if (viewMode === 'reader') {
+                        handleRetryReader();
+                      } else {
+                        setIframeLoaded(false);
+                        setReloadNonce((n) => n + 1);
+                      }
                     }}
                     aria-label="Reload page"
                     title="Reload"
@@ -286,15 +317,15 @@ export function InAppLinkWindow({
                   </button>
                 </div>
 
-                {/* Title & Address Pill */}
+                {/* Title & Address Bar */}
                 <div className="flex items-center gap-2 rounded-xl border border-slate-900/10 dark:border-white/10 bg-white/80 dark:bg-slate-950/60 px-2.5 py-1 min-w-0 flex-1">
                   <Globe className="h-3.5 w-3.5 text-cyan-600 dark:text-cyan-400 shrink-0" aria-hidden="true" />
                   <div className="min-w-0 flex-1">
                     <div className="truncate text-xs font-semibold text-slate-950 dark:text-white leading-tight">
-                      {currentEntry.title}
+                      {readerData?.title || currentEntry.title}
                     </div>
                     <div className="truncate font-mono text-[10px] text-slate-500 dark:text-slate-400 leading-tight">
-                      {currentEntry.url}
+                      {activeExternalUrl}
                     </div>
                   </div>
                   <button
@@ -314,6 +345,21 @@ export function InAppLinkWindow({
               </div>
 
               <div className="flex items-center gap-1.5 shrink-0">
+                {/* Direct Open in New Tab (bypasses capture interceptor) */}
+                <a
+                  href={activeExternalUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  data-inapp-bypass="true"
+                  data-testid="in-app-link-open-external"
+                  aria-label={`Open ${domain} in a new browser tab`}
+                  title="Open in new tab"
+                  className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-cyan-600/25 dark:border-cyan-400/25 bg-cyan-500/10 px-2.5 text-[11px] font-semibold text-cyan-800 dark:text-cyan-200 hover:bg-cyan-500/20 transition-colors whitespace-nowrap"
+                >
+                  <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span className="hidden md:inline">Open Site</span>
+                </a>
+
                 {/* Web Frame vs Reader View Switcher */}
                 <div
                   role="group"
@@ -398,19 +444,32 @@ export function InAppLinkWindow({
             </header>
 
             {/* Helpful fallback bar for sites with strict frame policies */}
-            <div className="shrink-0 flex items-center justify-between gap-2 border-b border-slate-900/8 dark:border-white/8 bg-slate-50/80 dark:bg-slate-950/60 px-3.5 py-1.5 text-[11px] text-slate-600 dark:text-slate-400">
+            <div className="shrink-0 flex flex-wrap items-center justify-between gap-2 border-b border-slate-900/8 dark:border-white/8 bg-slate-50/80 dark:bg-slate-950/60 px-3.5 py-1.5 text-[11px] text-slate-600 dark:text-slate-400">
               <span className="truncate">
                 Viewing <strong className="font-semibold text-slate-800 dark:text-slate-200">{domain}</strong> inside LEFATSHE.WORLD
               </span>
-              <button
-                type="button"
-                onClick={() => setViewMode((v) => (v === 'web' ? 'reader' : 'web'))}
-                className="font-medium text-cyan-700 dark:text-cyan-300 hover:underline whitespace-nowrap shrink-0"
-              >
-                {viewMode === 'web'
-                  ? 'Page blank? Switch to Reader View'
-                  : 'Switch back to live Web View'}
-              </button>
+              <div className="flex items-center gap-3 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setViewMode((v) => (v === 'web' ? 'reader' : 'web'))}
+                  className="font-medium text-cyan-700 dark:text-cyan-300 hover:underline whitespace-nowrap"
+                >
+                  {viewMode === 'web'
+                    ? 'Page blank? Switch to Reader View'
+                    : 'Try live Web View'}
+                </button>
+                <span className="text-slate-300 dark:text-slate-700" aria-hidden="true">|</span>
+                <a
+                  href={activeExternalUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  data-inapp-bypass="true"
+                  className="inline-flex items-center gap-1 font-semibold text-slate-800 dark:text-slate-200 hover:text-cyan-700 dark:hover:text-cyan-300 hover:underline whitespace-nowrap"
+                >
+                  <span>Open in New Tab</span>
+                  <ExternalLink className="h-3 w-3" aria-hidden="true" />
+                </a>
+              </div>
             </div>
 
             {/* Viewport Body */}
@@ -432,7 +491,7 @@ export function InAppLinkWindow({
                       data-testid="in-app-link-iframe"
                       src={resolvedEmbed.embedUrl}
                       onLoad={() => setIframeLoaded(true)}
-                      sandbox="allow-same-origin allow-scripts allow-forms allow-presentation"
+                      sandbox="allow-same-origin allow-scripts allow-forms allow-presentation allow-popups"
                       referrerPolicy="no-referrer"
                       allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
                       className="h-full w-full border-0 bg-white"
@@ -442,6 +501,7 @@ export function InAppLinkWindow({
                   <div className="h-full overflow-y-auto px-5 py-6 sm:px-8 atlas-scroll">
                     {readerLoading ? (
                       <div className="mx-auto max-w-2xl space-y-4 animate-pulse" aria-busy="true">
+                        <div className="h-4 w-32 rounded bg-cyan-500/20" />
                         <div className="h-7 w-2/3 rounded-lg bg-slate-900/10 dark:bg-white/10" />
                         <div className="h-4 w-full rounded bg-slate-900/[0.06] dark:bg-white/[0.06]" />
                         <div className="h-4 w-11/12 rounded bg-slate-900/[0.06] dark:bg-white/[0.06]" />
@@ -457,55 +517,84 @@ export function InAppLinkWindow({
                           {currentEntry.title}
                         </h3>
                         <p className="mt-1.5 text-xs leading-relaxed text-slate-600 dark:text-slate-400">
-                          This external site restricts automated preview and third-party framing. You can copy its address below or try loading it in Web View.
+                          This external portal restricts automated reader extraction and embedded framing. Open it directly in a new tab for the full interactive page.
                         </p>
                         <div className="mt-3 rounded-xl border border-slate-900/10 dark:border-white/10 bg-white dark:bg-slate-950/70 px-3 py-2 font-mono text-[11.5px] text-slate-700 dark:text-slate-300 break-all">
-                          {currentEntry.url}
+                          {activeExternalUrl}
                         </div>
                         <div className="mt-4 flex flex-wrap items-center gap-2">
+                          <a
+                            href={activeExternalUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            data-inapp-bypass="true"
+                            className="inline-flex items-center gap-1.5 rounded-xl bg-cyan-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-cyan-500 transition-colors"
+                          >
+                            <ExternalLink className="h-3.5 w-3.5" />
+                            <span>Open Official Page</span>
+                          </a>
                           <button
                             type="button"
                             onClick={handleCopyUrl}
-                            className="inline-flex items-center gap-1.5 rounded-xl bg-cyan-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-cyan-500"
+                            className="inline-flex items-center gap-1.5 rounded-xl border border-slate-900/12 dark:border-white/15 bg-white dark:bg-white/[0.06] px-3.5 py-2 text-xs font-semibold text-slate-800 dark:text-slate-100 hover:bg-slate-100 dark:hover:bg-white/10"
                           >
-                            {copied ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
+                            {copied ? <Check className="h-3.5 w-3.5 text-emerald-500" /> : <Copy className="h-3.5 w-3.5" />}
                             <span>{copied ? 'Link Copied' : 'Copy URL'}</span>
                           </button>
                           <button
                             type="button"
-                            onClick={() => {
-                              setReaderData(null);
-                              setReaderError(null);
-                            }}
+                            onClick={handleRetryReader}
                             className="inline-flex items-center gap-1.5 rounded-xl border border-slate-900/12 dark:border-white/15 bg-white dark:bg-white/[0.06] px-3.5 py-2 text-xs font-semibold text-slate-800 dark:text-slate-100 hover:bg-slate-100 dark:hover:bg-white/10"
                           >
                             <RefreshCw className="h-3.5 w-3.5" />
                             <span>Retry Reader</span>
                           </button>
-                          <button
-                            type="button"
-                            onClick={() => setViewMode('web')}
-                            className="inline-flex items-center gap-1.5 rounded-xl border border-slate-900/12 dark:border-white/15 px-3.5 py-2 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-white/10"
-                          >
-                            <span>Try Live Frame</span>
-                          </button>
                         </div>
                       </div>
                     ) : readerData ? (
-                      <article className="mx-auto max-w-[68ch] space-y-4">
+                      <article className="mx-auto max-w-[70ch] space-y-5">
                         <header className="border-b border-slate-900/10 dark:border-white/10 pb-4">
-                          <p className="text-xs font-semibold text-cyan-700 dark:text-cyan-300">
-                            {readerData.siteName || domain}
-                          </p>
-                          <h1 className="mt-1 font-display text-2xl font-bold tracking-tight text-slate-950 dark:text-white">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <p className="text-xs font-semibold text-cyan-700 dark:text-cyan-300">
+                              {readerData.siteName || domain}
+                            </p>
+                            <a
+                              href={activeExternalUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              data-inapp-bypass="true"
+                              className="inline-flex items-center gap-1.5 rounded-lg bg-cyan-600 px-3 py-1.5 text-[11.5px] font-semibold text-white hover:bg-cyan-500 transition-colors"
+                            >
+                              <span>Open Official Portal</span>
+                              <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+                            </a>
+                          </div>
+                          <h1 className="mt-2 font-display text-2xl font-bold tracking-tight text-slate-950 dark:text-white">
                             {readerData.title || currentEntry.title}
                           </h1>
                           {readerData.description && (
-                            <p className="mt-2 text-sm text-slate-600 dark:text-slate-400">
+                            <p className="mt-2 text-sm leading-relaxed text-slate-600 dark:text-slate-300">
                               {readerData.description}
                             </p>
                           )}
                         </header>
+
+                        {readerData.headings && readerData.headings.length > 0 && (
+                          <div className="rounded-xl border border-slate-900/10 dark:border-white/10 bg-slate-50/80 dark:bg-white/[0.03] px-4 py-3">
+                            <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                              Page Sections & Highlights
+                            </div>
+                            <ul className="mt-2 space-y-1 text-xs text-slate-700 dark:text-slate-200">
+                              {readerData.headings.slice(0, 8).map((h, i) => (
+                                <li key={i} className="flex items-start gap-2">
+                                  <span className="mt-1.5 h-1.5 w-1.5 rounded-full bg-cyan-500 shrink-0" aria-hidden="true" />
+                                  <span>{h}</span>
+                                </li>
+                              ))}
+                            </ul>
+                          </div>
+                        )}
+
                         {readerData.paragraphs.length > 0 ? (
                           <div className="space-y-3.5 text-[15px] leading-[1.75] text-slate-800 dark:text-slate-200">
                             {readerData.paragraphs.map((p, idx) => (
@@ -513,9 +602,44 @@ export function InAppLinkWindow({
                             ))}
                           </div>
                         ) : (
-                          <p className="text-sm text-slate-600 dark:text-slate-400">
-                            No readable article body was exposed by this page. Switch back to Web View to interact with it directly.
-                          </p>
+                          <div className="rounded-2xl border border-slate-900/10 dark:border-white/10 bg-slate-50/90 dark:bg-slate-900/60 p-5 space-y-3">
+                            <p className="text-sm leading-relaxed text-slate-700 dark:text-slate-300">
+                              {readerData.blockedReason ||
+                                'This source is an interactive data dashboard or live portal whose full charts, tables, and filters run directly on the publisher website.'}
+                            </p>
+                            <div className="rounded-xl border border-slate-900/10 dark:border-white/10 bg-white dark:bg-slate-950/70 px-3 py-2 font-mono text-[11px] text-slate-600 dark:text-slate-300 break-all">
+                              {activeExternalUrl}
+                            </div>
+                            <div className="flex flex-wrap items-center gap-2 pt-1">
+                              <a
+                                href={activeExternalUrl}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                data-inapp-bypass="true"
+                                className="inline-flex items-center gap-1.5 rounded-xl bg-cyan-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-cyan-500 transition-colors"
+                              >
+                                <ExternalLink className="h-3.5 w-3.5" />
+                                <span>Launch Full Portal in New Tab</span>
+                              </a>
+                              <button
+                                type="button"
+                                onClick={handleCopyUrl}
+                                className="inline-flex items-center gap-1.5 rounded-xl border border-slate-900/12 dark:border-white/15 bg-white dark:bg-white/[0.06] px-3.5 py-2 text-xs font-semibold text-slate-800 dark:text-slate-100 hover:bg-slate-100 dark:hover:bg-white/10"
+                              >
+                                {copied ? <Check className="h-3.5 w-3.5 text-emerald-500" /> : <Copy className="h-3.5 w-3.5" />}
+                                <span>{copied ? 'Link Copied' : 'Copy Link'}</span>
+                              </button>
+                              {!readerData.frameBlockedHint && (
+                                <button
+                                  type="button"
+                                  onClick={() => setViewMode('web')}
+                                  className="inline-flex items-center gap-1.5 rounded-xl border border-slate-900/12 dark:border-white/15 px-3.5 py-2 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-white/10"
+                                >
+                                  <span>Try Embedded Frame</span>
+                                </button>
+                              )}
+                            </div>
+                          </div>
                         )}
                       </article>
                     ) : null}
@@ -529,3 +653,4 @@ export function InAppLinkWindow({
     </AnimatePresence>
   );
 }
+

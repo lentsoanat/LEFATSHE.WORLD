@@ -52,6 +52,7 @@ import type {
 import { DEFAULT_MAP_TYPE_SUB_OPTIONS } from '../data/mapTypes';
 import {
   computeTertileThresholds,
+  getMapTypeStyleProfile,
   getMetricNumericValue,
   resolveMapTypeCountryFill,
 } from '../utils/mapTypeEngine';
@@ -2847,14 +2848,17 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
             : isLight
               ? '#CBD5E1'
               : MUTED_WORLD_FILL;
+          const mapStyle = getMapTypeStyleProfile(activeMapType, isLight);
           let stroke = viewVisibility.countryBorders
             ? isPhotoreal
               ? 'rgba(255, 255, 255, 0.16)'
-              : isLight
-                ? '#94A3B8'
-                : MUTED_WORLD_STROKE
+              : activeMapType !== 'choropleth'
+                ? mapStyle.mutedBorderColor
+                : isLight
+                  ? '#94A3B8'
+                  : MUTED_WORLD_STROKE
             : 'none';
-          let strokeWidth = 0.55;
+          let strokeWidth = activeMapType !== 'choropleth' ? Math.max(0.45, mapStyle.borderWidth * 0.85) : 0.55;
 
           if (isInteractive && country) {
             const pt = getOverviewMetricPoint(overviewByIso3[country.cca3], activeMetric);
@@ -2895,7 +2899,11 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
                     : baseBorder;
               strokeWidth = isSelected ? 2.1 : isCompared ? 1.6 : isHovered ? 1.45 : 0.75;
             } else if (isLight) {
-              const baseBorder = viewVisibility.countryBorders ? 'rgba(255, 255, 255, 0.82)' : 'none';
+              const baseBorder = viewVisibility.countryBorders
+                ? activeMapType !== 'choropleth'
+                  ? mapStyle.borderColor
+                  : 'rgba(255, 255, 255, 0.82)'
+                : 'none';
               stroke = isSelected
                 ? '#0F172A'
                 : isCompared
@@ -2903,9 +2911,21 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
                   : isHovered
                     ? '#0284C7'
                     : baseBorder;
-              strokeWidth = isSelected ? 2.0 : isCompared ? 1.5 : isHovered ? 1.35 : 0.7;
+              strokeWidth = isSelected
+                ? 2.0
+                : isCompared
+                  ? 1.5
+                  : isHovered
+                    ? 1.35
+                    : activeMapType !== 'choropleth'
+                      ? mapStyle.borderWidth
+                      : 0.7;
             } else {
-              const baseBorder = viewVisibility.countryBorders ? AFRICA_STROKE : 'none';
+              const baseBorder = viewVisibility.countryBorders
+                ? activeMapType !== 'choropleth'
+                  ? mapStyle.borderColor
+                  : AFRICA_STROKE
+                : 'none';
               stroke = isSelected
                 ? '#F8FAFC'
                 : isCompared
@@ -2913,7 +2933,15 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
                   : isHovered
                     ? '#E2E8F0'
                     : baseBorder;
-              strokeWidth = isSelected ? 1.8 : isCompared ? 1.4 : isHovered ? 1.25 : 0.65;
+              strokeWidth = isSelected
+                ? 1.8
+                : isCompared
+                  ? 1.4
+                  : isHovered
+                    ? 1.25
+                    : activeMapType !== 'choropleth'
+                      ? mapStyle.borderWidth
+                      : 0.65;
             }
           }
 
@@ -3016,23 +3044,30 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
     useThreeGlobe,
   ]);
 
-  const canvasBgClass = isPhotoreal
-    ? 'bg-[#030712]'
-    : activeMapType === 'bathymetric'
-      ? isLight
-        ? 'bg-[#BFE3F7]'
-        : 'bg-[#031326]'
-      : activeMapType === 'historical'
-        ? isLight
-          ? 'bg-[#EAE0C8]'
-          : 'bg-[#17120C]'
-        : activeMapType === 'nautical'
-          ? isLight
-            ? 'bg-[#CFE7F5]'
-            : 'bg-[#061826]'
-          : isLight
-            ? 'bg-[#DBE7F4]'
-            : 'bg-[#070B14]';
+  const mapStyleProfile = useMemo(
+    () => getMapTypeStyleProfile(activeMapType, isLight),
+    [activeMapType, isLight]
+  );
+
+  const canvasBgStyle = isPhotoreal
+    ? { backgroundColor: '#030712' }
+    : {
+        backgroundColor: mapStyleProfile.oceanBg,
+        backgroundImage:
+          mapStyleProfile.surfaceTexture === 'parchment'
+            ? isLight
+              ? 'radial-gradient(ellipse at 50% 45%, rgba(255,250,235,0.45) 0%, rgba(168,138,94,0.22) 100%)'
+              : 'radial-gradient(ellipse at 50% 45%, rgba(84,64,40,0.28) 0%, rgba(12,9,5,0.55) 100%)'
+            : mapStyleProfile.surfaceTexture === 'ocean-shelf'
+              ? isLight
+                ? 'radial-gradient(ellipse at 50% 42%, rgba(255,255,255,0.26) 0%, rgba(15,58,96,0.14) 100%)'
+                : 'radial-gradient(ellipse at 50% 42%, rgba(32,102,158,0.22) 0%, rgba(2,10,24,0.45) 100%)'
+              : mapStyleProfile.surfaceTexture === 'hillshade'
+                ? isLight
+                  ? 'linear-gradient(135deg, rgba(255,255,245,0.22) 0%, rgba(15,48,74,0.12) 100%)'
+                  : 'linear-gradient(135deg, rgba(56,118,162,0.16) 0%, rgba(2,10,22,0.42) 100%)'
+                : undefined,
+      };
 
   return (
     <div
@@ -3053,7 +3088,8 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
           ? `3d:${rotation3d[0].toFixed(2)},${rotation3d[1].toFixed(2)},${zoom3d.toFixed(3)}`
           : `2d:${pan2d.x.toFixed(1)},${pan2d.y.toFixed(1)},${zoom2d.toFixed(3)}`
       }
-      className={`atlas-globe-stage relative w-full h-full overflow-hidden select-none touch-none overscroll-none transition-colors duration-300 ${canvasBgClass}`}
+      style={canvasBgStyle}
+      className="atlas-globe-stage relative w-full h-full overflow-hidden select-none touch-none overscroll-none transition-colors duration-300"
     >
       {/* Subtle ambient atmospheric ocean illumination */}
       <div
@@ -3291,16 +3327,10 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
         }}
       >
         <defs>
-          <radialGradient id="globeOceanGradDark" cx="36%" cy="34%" r="68%">
-            <stop offset="0%" stopColor="#205C9E" />
-            <stop offset="42%" stopColor="#113870" />
-            <stop offset="78%" stopColor="#091E42" />
-            <stop offset="100%" stopColor="#040C1E" />
-          </radialGradient>
-          <radialGradient id="globeOceanGradLight" cx="36%" cy="34%" r="68%">
-            <stop offset="0%" stopColor="#A0DBFC" />
-            <stop offset="48%" stopColor="#5BB0F0" />
-            <stop offset="100%" stopColor="#2673C0" />
+          <radialGradient id="globeOceanGradDynamic" cx="36%" cy="34%" r="68%">
+            <stop offset="0%" stopColor={mapStyleProfile.oceanGradStops[0]} />
+            <stop offset="52%" stopColor={mapStyleProfile.oceanGradStops[1]} />
+            <stop offset="100%" stopColor={mapStyleProfile.oceanGradStops[2]} />
           </radialGradient>
           <radialGradient id="globeRimGlow" cx="50%" cy="50%" r="50%">
             <stop offset="88%" stopColor="rgba(56,189,248,0)" />
@@ -3331,7 +3361,33 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
             <stop offset="45%" stopColor="rgba(56,189,248,0.08)" />
             <stop offset="100%" stopColor="rgba(2,6,23,0.16)" />
           </linearGradient>
+          {/* Lightweight cartographic surface patterns (zero heavy blur cost) */}
+          <pattern id="atlasBlueprintGrid" width="24" height="24" patternUnits="userSpaceOnUse">
+            <path
+              d="M 24 0 L 0 0 0 24"
+              fill="none"
+              stroke={isLight ? 'rgba(30, 58, 138, 0.08)' : 'rgba(125, 211, 252, 0.075)'}
+              strokeWidth="0.7"
+            />
+          </pattern>
+          <pattern id="atlasParchmentGrain" width="18" height="18" patternUnits="userSpaceOnUse">
+            <circle cx="3" cy="5" r="0.65" fill={isLight ? 'rgba(120, 74, 32, 0.11)' : 'rgba(217, 179, 118, 0.08)'} />
+            <circle cx="12" cy="14" r="0.55" fill={isLight ? 'rgba(92, 58, 30, 0.09)' : 'rgba(217, 179, 118, 0.06)'} />
+            <line x1="0" y1="9" x2="18" y2="9" stroke={isLight ? 'rgba(120, 74, 32, 0.05)' : 'rgba(217, 179, 118, 0.04)'} strokeWidth="0.5" />
+          </pattern>
+          <pattern id="atlasGeologyStipple" width="14" height="14" patternUnits="userSpaceOnUse">
+            <circle cx="3.5" cy="3.5" r="0.7" fill={isLight ? 'rgba(15, 23, 42, 0.12)' : 'rgba(248, 250, 252, 0.09)'} />
+            <circle cx="10.5" cy="10.5" r="0.6" fill={isLight ? 'rgba(15, 23, 42, 0.10)' : 'rgba(248, 250, 252, 0.07)'} />
+          </pattern>
         </defs>
+
+        {/* Subtle lightweight surface texture overlay for blueprint/parchment/geology map types in 2D */}
+        {!isPhotoreal && projectionMode === '2d' && mapStyleProfile.surfaceTexture === 'blueprint' && (
+          <rect width={size.width} height={size.height} fill="url(#atlasBlueprintGrid)" pointerEvents="none" />
+        )}
+        {!isPhotoreal && projectionMode === '2d' && mapStyleProfile.surfaceTexture === 'parchment' && (
+          <rect width={size.width} height={size.height} fill="url(#atlasParchmentGrain)" pointerEvents="none" />
+        )}
 
         <g transform={transform2d}>
           {/* Ocean Sphere & Subtle Graticules */}
@@ -3342,9 +3398,7 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
                 fill={
                   (useThreeGlobe && threeReady) || isPhotoreal
                     ? 'transparent'
-                    : isLight
-                      ? 'url(#globeOceanGradLight)'
-                      : 'url(#globeOceanGradDark)'
+                    : 'url(#globeOceanGradDynamic)'
                 }
                 stroke={
                   isPhotoreal
@@ -3362,9 +3416,7 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
                   stroke={
                     isPhotoreal
                       ? 'rgba(224, 242, 254, 0.12)'
-                      : isLight
-                        ? 'rgba(15, 23, 42, 0.075)'
-                        : 'rgba(148, 163, 184, 0.08)'
+                      : mapStyleProfile.graticuleColor
                   }
                   strokeWidth={0.55}
                 />
@@ -3381,9 +3433,7 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
                 stroke={
                   isPhotoreal
                     ? 'rgba(224, 242, 254, 0.14)'
-                    : isLight
-                      ? 'rgba(15, 23, 42, 0.08)'
-                      : 'rgba(148, 163, 184, 0.055)'
+                    : mapStyleProfile.graticuleColor
                 }
                 strokeWidth={0.55 / Math.sqrt(zoom2d)}
               />
@@ -3392,6 +3442,18 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
 
           {/* Country Polygons (memoized for 60fps zoom, pan, hover & aircraft flyovers) */}
           {countryPolygonsLayer}
+
+          {/* Subtle geological stipple / parchment texture over land in 2D */}
+          {!isPhotoreal && projectionMode === '2d' && mapStyleProfile.surfaceTexture === 'geology' && (
+            <rect
+              x={-size.width}
+              y={-size.height}
+              width={size.width * 3}
+              height={size.height * 3}
+              fill="url(#atlasGeologyStipple)"
+              pointerEvents="none"
+            />
+          )}
 
           {/* Subtle continuous curved clearcoat gloss pass over the 3D globe so oceans & countries stay seamlessly glossy */}
           {projectionMode === '3d' && (
