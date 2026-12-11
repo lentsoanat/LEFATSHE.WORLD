@@ -1454,8 +1454,8 @@ export function ThreeEarthCanvas({
       const euler = d3RotationToGlobeEuler(s.rotation3d);
       globeBody.rotation.set(euler.x, euler.y, euler.z);
 
-      // Update live shoreward topographical wave & turmoil uniforms
-      earthUniforms.uWavesEnabled.value = s.showOceanWaves ? 1 : 0;
+      // Update live shoreward topographical wave & turmoil uniforms (hardware GPU only to keep software WebGL stall-free)
+      earthUniforms.uWavesEnabled.value = !isSoftwareGl && s.showOceanWaves ? 1 : 0;
       if (!prefersReducedMotion) {
         earthUniforms.uTime.value = elapsedSec;
       }

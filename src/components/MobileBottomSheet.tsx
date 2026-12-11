@@ -60,7 +60,7 @@ export function MobileBottomSheet({
             exit={{ opacity: 0 }}
             transition={{ duration: 0.18 }}
             onClick={onClose}
-            className="absolute inset-0 bg-slate-950/45 backdrop-blur-[2px]"
+            className="atlas-modal-scrim absolute inset-0"
           />
 
           {/* Elevated Sheet Container */}

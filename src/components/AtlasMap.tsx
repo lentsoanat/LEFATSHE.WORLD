@@ -344,6 +344,15 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
   const [isFlying, setIsFlying] = useState(false);
   const [flightArc, setFlightArc] = useState<ActiveFlightArc | null>(null);
   const [morphState, setMorphState] = useState<ActiveProjectionMorph | null>(null);
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    document.documentElement.dataset.projectionTransition = morphState
+      ? morphState.direction
+      : 'idle';
+    return () => {
+      delete document.documentElement.dataset.projectionTransition;
+    };
+  }, [morphState]);
   const [threeMountedOnce, setThreeMountedOnce] = useState<boolean>(
     () => !solarIntroActive && projectionMode === '3d' && detectWebGLCapability().supported
   );
@@ -3086,6 +3095,7 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
                 : useThreeGlobe
                   ? 1
                   : 0,
+            visibility: assemblyActive || (!hideLiveSurfaces && useThreeGlobe) ? 'visible' : 'hidden',
           }}
           className="pointer-events-none absolute inset-0 z-[2]"
         >
@@ -3315,24 +3325,6 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
               stopColor={isLight ? 'rgba(15,23,42,0.12)' : 'rgba(2,6,23,0.22)'}
             />
           </radialGradient>
-          {/* Luminous geographic contour glow for selected country (replaces ugly focus box) */}
-          <filter id="selectedCountryGlow" x="-20%" y="-20%" width="140%" height="140%">
-            <feGaussianBlur stdDeviation="3.4" result="blur" />
-            <feMerge>
-              <feMergeNode in="blur" />
-              <feMergeNode in="SourceGraphic" />
-            </feMerge>
-          </filter>
-          {/* Soft ground drop shadow beneath the 3D popped-out country in 2D Map mode */}
-          <filter id="countryPopoutShadow" x="-25%" y="-25%" width="150%" height="160%">
-            <feGaussianBlur in="SourceAlpha" stdDeviation="3.2" result="shadowBlur" />
-            <feComponentTransfer in="shadowBlur" result="softShadow">
-              <feFuncA type="linear" slope="0.58" />
-            </feComponentTransfer>
-            <feMerge>
-              <feMergeNode in="softShadow" />
-            </feMerge>
-          </filter>
           {/* Subtle top specular highlight sheen for elevated 3D country cap */}
           <linearGradient id="countryPopoutSheen" x1="0%" y1="0%" x2="100%" y2="100%">
             <stop offset="0%" stopColor="rgba(224,242,254,0.34)" />
@@ -3454,12 +3446,17 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
               const bevelStep = 1.6 * liftScale;
               return (
                 <g key={`popout-2d-${selectedIso3}`} data-testid="selected-country-popout-2d">
-                  {/* Soft ambient ground shadow directly beneath the lifted country */}
-                  <g transform={`translate(${1.6 * liftScale}, ${5.2 * liftScale})`}>
+                  {/* Soft layered ambient ground shadow directly beneath the lifted country (zero SVG blur cost) */}
+                  <g transform={`translate(${2.2 * liftScale}, ${6.4 * liftScale})`}>
                     <path
                       d={selectedFeaturePath}
-                      fill={isLight ? 'rgba(15, 23, 42, 0.34)' : 'rgba(2, 6, 23, 0.85)'}
-                      filter="url(#countryPopoutShadow)"
+                      fill={isLight ? 'rgba(15, 23, 42, 0.12)' : 'rgba(2, 6, 23, 0.34)'}
+                    />
+                  </g>
+                  <g transform={`translate(${1.3 * liftScale}, ${4.2 * liftScale})`}>
+                    <path
+                      d={selectedFeaturePath}
+                      fill={isLight ? 'rgba(15, 23, 42, 0.2)' : 'rgba(2, 6, 23, 0.52)'}
                     />
                   </g>
 
@@ -3513,16 +3510,24 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
                       d={selectedFeaturePath}
                       fill="url(#countryPopoutSheen)"
                     />
+                    {/* Mid translucent glow halo (GPU-fast vector stroke, zero feGaussianBlur) */}
+                    <path
+                      d={selectedFeaturePath}
+                      fill="none"
+                      stroke={isLight ? '#38BDF8' : '#7DD3FC'}
+                      strokeWidth={4.2 * liftScale}
+                      strokeLinejoin="round"
+                      strokeOpacity={isLight ? 0.38 : 0.44}
+                    />
                     {/* Crisp inner luminous rim contour */}
                     <path
                       ref={selectedContourRef}
                       data-testid="selected-country-contour"
                       d={selectedFeaturePath}
                       fill="none"
-                      stroke={isLight ? '#E0F2FE' : '#E0F2FE'}
+                      stroke="#E0F2FE"
                       strokeWidth={2.05 * liftScale}
                       strokeLinejoin="round"
-                      filter="url(#selectedCountryGlow)"
                     />
                   </g>
                 </g>
@@ -3532,14 +3537,24 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
             {/* 3D Globe Luminous Pulsing Border Halo synced over Three.js 3D Extruded Relief */}
             {selectedFeaturePath && projectionMode === '3d' && (
               <g key={`popout-3d-${selectedIso3}`} data-testid="selected-country-popout-3d">
-                {/* Ambient outer pulsing cyan halo around the lifted 3D country */}
+                {/* Wide ambient pulsing cyan halo around the lifted 3D country */}
                 <path
                   d={selectedFeaturePath}
                   fill="none"
                   stroke={isLight ? '#0EA5E9' : '#22D3EE'}
-                  strokeWidth={6.0}
+                  strokeWidth={7.5}
                   strokeLinejoin="round"
+                  strokeOpacity={0.28}
                   className="country-border-glow-pulse"
+                />
+                {/* Mid luminous halo (GPU-fast vector stroke, zero feGaussianBlur) */}
+                <path
+                  d={selectedFeaturePath}
+                  fill="none"
+                  stroke={isLight ? '#38BDF8' : '#7DD3FC'}
+                  strokeWidth={4.0}
+                  strokeLinejoin="round"
+                  strokeOpacity={0.46}
                 />
                 {/* Crisp inner luminous rim contour */}
                 <path
@@ -3550,7 +3565,6 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
                   stroke="#E0F2FE"
                   strokeWidth={2.0}
                   strokeLinejoin="round"
-                  filter="url(#selectedCountryGlow)"
                 />
               </g>
             )}

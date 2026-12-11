@@ -59,7 +59,7 @@ export function PWAInstallButton({
           role="dialog"
           aria-modal="true"
           aria-label="Install LEFATSHE on iOS"
-          className="fixed inset-0 z-[100] flex items-end justify-center bg-slate-950/60 p-4 backdrop-blur-sm sm:items-center"
+          className="atlas-modal-scrim fixed inset-0 z-[100] flex items-end justify-center p-4 sm:items-center"
           onClick={() => setShowIOSModal(false)}
         >
           <div

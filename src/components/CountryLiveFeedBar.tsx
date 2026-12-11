@@ -94,7 +94,7 @@ export function CountryLiveFeedBar({
       exit="exit"
       aria-label="Country multi-perspective live feed"
       data-testid="country-live-feed-bar"
-      className="fixed inset-x-0 bottom-0 z-30 flex h-10 items-center border-t border-slate-900/12 dark:border-white/12 bg-white/92 dark:bg-[#080E1B]/95 backdrop-blur-md shadow-[0_-6px_24px_-12px_rgba(15,23,42,0.28)]"
+      className="atlas-toast-bar fixed inset-x-0 bottom-0 z-30 flex h-10 items-center border-t border-slate-900/12 dark:border-white/12 bg-white/95 dark:bg-[#080E1B]/96 shadow-[0_-6px_24px_-12px_rgba(15,23,42,0.28)]"
     >
       {/* Left Anchor: Active Country or Prompt */}
       <div className="flex h-full shrink-0 items-center gap-2 border-r border-slate-900/10 dark:border-white/10 px-3 sm:px-4">

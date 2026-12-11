@@ -397,7 +397,10 @@ export function TopBar({
     ? new Date(lastUpdatedTs).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
     : null;
 
-  const renderResultsList = (box: { top: number; left: number; width: number; maxHeight: number }) => (
+  const renderResultsList = (
+    box: { top: number; left: number; width: number; maxHeight: number; ready: boolean },
+    visibilityClass = ''
+  ) => (
     <motion.div
       variants={popoverZoomVariants}
       initial="hidden"
@@ -409,7 +412,7 @@ export function TopBar({
       data-testid="search-results-listbox"
       data-floating-layer=""
       style={{ top: box.top, left: box.left, width: box.width, maxHeight: box.maxHeight }}
-      className="fixed z-[80] overflow-y-auto rounded-2xl liquid-glass modal-luminous-shell p-1.5 atlas-scroll"
+      className={`fixed z-[80] overflow-y-auto rounded-2xl liquid-glass modal-luminous-shell p-1.5 atlas-scroll ${visibilityClass}`}
     >
       {quickJumpSuggestions.length > 0 && (
         <div className="mb-1.5 border-b border-slate-900/10 dark:border-white/10 pb-1.5">
@@ -514,6 +517,71 @@ export function TopBar({
               </div>
             </div>
           )}
+        </div>
+      )}
+
+      {!query.trim() && (
+        <div className="mb-1.5 border-b border-slate-900/10 dark:border-white/10 pb-2 px-1.5 pt-1">
+          <div className="px-1 pb-1 text-[10px] font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
+            Quick Workspaces
+          </div>
+          <div className="grid grid-cols-2 gap-1">
+            <button
+              type="button"
+              onClick={() => {
+                onClosePopovers();
+                onOpenDailyDesk?.();
+              }}
+              className="flex items-center justify-between gap-1.5 rounded-lg border border-slate-900/8 dark:border-white/8 bg-slate-900/[0.025] dark:bg-white/[0.03] px-2.5 py-1.5 text-left text-[11px] font-medium text-slate-800 dark:text-slate-100 hover:border-cyan-500/40 hover:bg-cyan-500/10 transition-colors"
+            >
+              <span className="flex items-center gap-1.5 truncate">
+                <Clock className="h-3 w-3 shrink-0 text-cyan-600 dark:text-cyan-400" aria-hidden="true" />
+                <span className="truncate">World Desk</span>
+              </span>
+              <kbd className="font-mono text-[9.5px] text-slate-400">D</kbd>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                onClosePopovers();
+                onOpenCompare();
+              }}
+              className="flex items-center justify-between gap-1.5 rounded-lg border border-slate-900/8 dark:border-white/8 bg-slate-900/[0.025] dark:bg-white/[0.03] px-2.5 py-1.5 text-left text-[11px] font-medium text-slate-800 dark:text-slate-100 hover:border-amber-500/40 hover:bg-amber-500/10 transition-colors"
+            >
+              <span className="flex items-center gap-1.5 truncate">
+                <GitCompareArrows className="h-3 w-3 shrink-0 text-amber-600 dark:text-amber-400" aria-hidden="true" />
+                <span className="truncate">Compare Studio</span>
+              </span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                onClosePopovers();
+                onOpenIndustries?.();
+              }}
+              className="flex items-center justify-between gap-1.5 rounded-lg border border-slate-900/8 dark:border-white/8 bg-slate-900/[0.025] dark:bg-white/[0.03] px-2.5 py-1.5 text-left text-[11px] font-medium text-slate-800 dark:text-slate-100 hover:border-cyan-500/40 hover:bg-cyan-500/10 transition-colors"
+            >
+              <span className="flex items-center gap-1.5 truncate">
+                <Factory className="h-3 w-3 shrink-0 text-cyan-600 dark:text-cyan-400" aria-hidden="true" />
+                <span className="truncate">16 Industries</span>
+              </span>
+              <kbd className="font-mono text-[9.5px] text-slate-400">I</kbd>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                onClosePopovers();
+                onToggleWeatherPanel();
+              }}
+              className="flex items-center justify-between gap-1.5 rounded-lg border border-slate-900/8 dark:border-white/8 bg-slate-900/[0.025] dark:bg-white/[0.03] px-2.5 py-1.5 text-left text-[11px] font-medium text-slate-800 dark:text-slate-100 hover:border-rose-500/40 hover:bg-rose-500/10 transition-colors"
+            >
+              <span className="flex items-center gap-1.5 truncate">
+                <CloudLightning className="h-3 w-3 shrink-0 text-rose-500 dark:text-rose-400" aria-hidden="true" />
+                <span className="truncate">Weather Watch</span>
+              </span>
+              <kbd className="font-mono text-[9.5px] text-slate-400">W</kbd>
+            </button>
+          </div>
         </div>
       )}
 
@@ -848,8 +916,8 @@ export function TopBar({
             </kbd>
           )}
           <AnimatePresence>
-            {searchOpen && (
-              <FloatingOverlay>{renderResultsList(searchBox)}</FloatingOverlay>
+            {searchOpen && searchBox.ready && (
+              <FloatingOverlay>{renderResultsList(searchBox, 'hidden md:block')}</FloatingOverlay>
             )}
           </AnimatePresence>
         </div>
@@ -1154,7 +1222,7 @@ export function TopBar({
 
                     {/* Subtle Keyboard Cheat Strip */}
                     <div className="mt-2.5 border-t border-slate-900/10 dark:border-white/10 pt-2 text-[9.5px] tracking-tight text-slate-500 dark:text-slate-400 font-mono whitespace-nowrap">
-                      / Search · D Desk · G 2D/3D · T Theme · H Zen
+                      / Search · D Desk · M Maps · I Industry · W Watch · G 2D/3D
                     </div>
                   </motion.div>
                 </FloatingOverlay>
@@ -1663,7 +1731,9 @@ export function TopBar({
                 </button>
               )}
             </div>
-            <FloatingOverlay>{renderResultsList(mobileSearchBox)}</FloatingOverlay>
+            {mobileSearchBox.ready && (
+              <FloatingOverlay>{renderResultsList(mobileSearchBox, 'md:hidden')}</FloatingOverlay>
+            )}
           </motion.div>
         )}
       </AnimatePresence>

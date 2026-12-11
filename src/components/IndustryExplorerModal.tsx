@@ -525,8 +525,8 @@ export function IndustryExplorerModal({
                 <h2 className="font-display text-sm font-bold tracking-tight text-slate-950 dark:text-white sm:text-base">
                   Industry &amp; Industrialization Deep-Dive
                 </h2>
-                <span className="hidden rounded-full border border-emerald-500/30 bg-emerald-500/12 px-2 py-0.5 font-mono text-[10px] font-semibold text-emerald-800 dark:text-emerald-200 sm:inline-block">
-                  World Bank WDI · ILO · Public Filings
+                <span className="hidden font-mono text-[10.5px] font-medium text-emerald-700 dark:text-emerald-300 sm:inline">
+                  · World Bank WDI · ILO
                 </span>
               </div>
               <p className="truncate text-[11.5px] text-slate-600 dark:text-slate-400">
@@ -646,7 +646,7 @@ export function IndustryExplorerModal({
                   aria-label="Filter industries or sub-sectors"
                   value={sectorFilterQuery}
                   onChange={(e) => setSectorFilterQuery(e.target.value)}
-                  placeholder="Filter industries or sub-sectors…"
+                  placeholder="Filter industries…"
                   className="w-full rounded-xl border border-slate-900/10 dark:border-white/10 bg-white dark:bg-slate-900/80 py-1.5 pl-8 pr-7 text-xs text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:border-cyan-500 focus:outline-none"
                 />
                 {sectorFilterQuery && (
@@ -740,8 +740,8 @@ export function IndustryExplorerModal({
                     <h3 className="font-display text-sm font-bold text-slate-950 dark:text-white sm:text-lg">
                       {sectorMeta.label}
                     </h3>
-                    <span className="rounded-md border border-slate-900/10 dark:border-white/10 bg-slate-900/[0.04] dark:bg-white/[0.05] px-2 py-0.5 text-[11px] font-medium text-slate-600 dark:text-slate-300">
-                      {getRegionLabel(scopeRegion)} · {rankedRows.length} Ranked Economies
+                    <span className="text-xs font-medium text-slate-500 dark:text-slate-400 tabular-nums">
+                      · {getRegionLabel(scopeRegion)} · {rankedRows.length} Ranked Economies
                     </span>
                   </div>
                   <p className="mt-1 max-w-4xl line-clamp-2 sm:line-clamp-none text-xs leading-relaxed text-slate-600 dark:text-slate-300">
@@ -948,22 +948,24 @@ export function IndustryExplorerModal({
                                       {formatted.sub}
                                     </div>
                                     <div className="mt-2 grid grid-cols-2 gap-2 border-t border-slate-900/10 dark:border-white/10 pt-2 text-[11px]">
-                                      <div>
+                                      <div className="truncate">
                                         <span className="text-slate-500">Output: </span>
-                                        <span className="font-mono font-semibold text-slate-900 dark:text-slate-100">
-                                          {formatCompactCurrency(row.output.value)}
+                                        <span className="font-mono font-semibold text-slate-900 dark:text-slate-100 tabular-nums">
+                                          {row.output.value !== null ? formatCompactCurrency(row.output.value) : '—'}
                                         </span>
                                       </div>
-                                      <div>
+                                      <div className="truncate">
                                         <span className="text-slate-500">Growth: </span>
                                         <span
-                                          className={`font-mono font-semibold ${
-                                            (row.growth.value ?? 0) >= 0
-                                              ? 'text-emerald-700 dark:text-emerald-300'
-                                              : 'text-amber-700 dark:text-amber-300'
+                                          className={`font-mono font-semibold tabular-nums whitespace-nowrap ${
+                                            row.growth.value === null
+                                              ? 'text-slate-400 dark:text-slate-500'
+                                              : row.growth.value >= 0
+                                                ? 'text-emerald-700 dark:text-emerald-300'
+                                                : 'text-amber-700 dark:text-amber-300'
                                           }`}
                                         >
-                                          {formatSignedPercent(row.growth.value, 1)}
+                                          {row.growth.value !== null ? formatSignedPercent(row.growth.value, 1) : '—'}
                                         </span>
                                       </div>
                                     </div>

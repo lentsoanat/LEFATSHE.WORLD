@@ -698,6 +698,59 @@ export default function App() {
     playStampChime(true);
   }, [kidMode, drawerOpen, selectedIso3]);
 
+  const closeAllModals = useCallback(() => {
+    setDailyDeskOpen(false);
+    setCompareOpen(false);
+    setIndustriesOpen(false);
+    setSourcesOpen(false);
+    setKidPlanetLabOpen(false);
+    setGamesModal((prev) => (prev.open ? { ...prev, open: false } : prev));
+    setFlowPopup((prev) => (prev.open ? { ...prev, open: false } : prev));
+  }, []);
+
+  const handleOpenDailyDesk = useCallback(() => {
+    setOverlayState((prev) => dismissTransientOverlays(prev, isMobile));
+    closeAllModals();
+    setDailyDeskOpen(true);
+  }, [isMobile, closeAllModals]);
+
+  const handleOpenCompare = useCallback(() => {
+    setOverlayState((prev) => dismissTransientOverlays(prev, isMobile));
+    closeAllModals();
+    setCompareOpen(true);
+  }, [isMobile, closeAllModals]);
+
+  const handleOpenIndustries = useCallback(
+    (sectorId?: IndustrySectorId, subSectorId?: string | null) => {
+      setOverlayState((prev) => dismissTransientOverlays(prev, isMobile));
+      closeAllModals();
+      if (sectorId) {
+        setActiveSectorId(sectorId);
+        if (subSectorId !== undefined) setActiveSubSectorId(subSectorId);
+      } else {
+        setActiveSectorId((prev) => (prev === 'all' ? 'manufacturing' : prev));
+      }
+      setIndustriesOpen(true);
+    },
+    [isMobile, closeAllModals]
+  );
+
+  const handleOpenSources = useCallback(() => {
+    setOverlayState((prev) => dismissTransientOverlays(prev, isMobile));
+    closeAllModals();
+    setSourcesOpen(true);
+  }, [isMobile, closeAllModals]);
+
+  // Keep <html> synced with active projection so document.body portals (TopBar menus, modals)
+  // inherit 3D GPU-safe surface rules and never run backdrop-filter blur over live WebGL.
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    document.documentElement.dataset.projection = projectionMode;
+    return () => {
+      delete document.documentElement.dataset.projection;
+    };
+  }, [projectionMode]);
+
   const handleToggleKidMode = useCallback(() => {
     const next = !kidMode;
     setKidMode(next);
@@ -707,26 +760,21 @@ export default function App() {
         setVisualTheme('light');
       }
       setOverlayState((o) => dismissTransientOverlays(o, isMobile));
-      setIndustriesOpen(false);
-      setCompareOpen(false);
-      setFlowPopup((f) => ({ ...f, open: false }));
+      closeAllModals();
       setYoutubeOpen(false);
     } else if (preKidThemeRef.current) {
       setVisualTheme(preKidThemeRef.current);
       preKidThemeRef.current = null;
     }
-  }, [kidMode, visualTheme, isMobile]);
+  }, [kidMode, visualTheme, isMobile, closeAllModals]);
 
   const handleOpenGames = useCallback(
     (game: AtlasGameTab) => {
       setOverlayState((prev) => dismissTransientOverlays(prev, isMobile));
-      setIndustriesOpen(false);
-      setCompareOpen(false);
-      setSourcesOpen(false);
-      setFlowPopup((f) => ({ ...f, open: false }));
+      closeAllModals();
       setGamesModal({ open: true, initialGame: game });
     },
-    [isMobile]
+    [isMobile, closeAllModals]
   );
 
   useEffect(() => {
@@ -1074,12 +1122,16 @@ export default function App() {
       } else if (e.key === 'c' || e.key === 'C') {
         setCinematicFlyover((prev) => !prev);
       } else if (e.key === 'i' || e.key === 'I') {
-        setIndustriesOpen((prev) => !prev);
+        if (industriesOpen) {
+          setIndustriesOpen(false);
+        } else {
+          handleOpenIndustries();
+        }
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, []);
+  }, [industriesOpen, handleOpenIndustries]);
 
   useEffect(() => {
     if (cinematicFlyover) {
@@ -1543,7 +1595,7 @@ export default function App() {
       // Keep the map calm and unobstructed: do not auto-pop the floating YouTube video window
       // on every country click. If the user explicitly opened News TV, keep it synced to this country.
       if (presentation === 'drawer') {
-        setFlowPopup((prev) => ({ ...prev, open: false }));
+        closeAllModals();
         setOverlayState((prev) => dismissTransientOverlays(prev, isMobile || isTablet));
         setDrawerOpen(true);
       }
@@ -1584,6 +1636,7 @@ export default function App() {
       viewVisibility.countryLiveFeed,
       isMobile,
       isTablet,
+      closeAllModals,
       buildCountryYouTubeContext,
       handleChangeRegion,
       ensureCountryIndicators,
@@ -1661,9 +1714,7 @@ export default function App() {
   const handleSelectUniversalSuggestion = useCallback(
     (suggestion: UniversalSearchSuggestion) => {
       if (suggestion.openIndustryExplorer) {
-        setActiveSectorId(suggestion.targetSector ?? 'manufacturing');
-        setActiveSubSectorId(null);
-        setIndustriesOpen(true);
+        handleOpenIndustries(suggestion.targetSector ?? 'manufacturing', null);
         return;
       }
       openCountryWithTarget(
@@ -1672,7 +1723,7 @@ export default function App() {
         suggestion.targetSector ?? 'all'
       );
     },
-    [openCountryWithTarget]
+    [openCountryWithTarget, handleOpenIndustries]
   );
 
   // Hydrate deep-linked country once country metadata arrives
@@ -1809,6 +1860,8 @@ export default function App() {
     [countriesByIso3, handleSelectCountry]
   );
 
+  const recentDiscoveriesRef = useRef<string[]>([]);
+
   const handleExploreRandom = useCallback(() => {
     if (kidMode) {
       const unvisited = countries.filter(
@@ -1822,11 +1875,21 @@ export default function App() {
         }
       }
     }
-    const next = pickNextDiscoveryCountry(countries, regionFocus, subregion, selectedIso3);
+    // Prefer data-rich nations with valid GDP + population coverage and avoid immediate repeats
+    const richPool = countries.filter((c) => {
+      const ov = overviewByIso3[c.cca3];
+      return Boolean(ov?.gdp?.value && ov?.population?.value && ov.population.value >= 250_000);
+    });
+    const sourcePool = richPool.length >= 6 ? richPool : countries;
+    const recentSet = new Set(recentDiscoveriesRef.current.slice(-12));
+    const freshPool = sourcePool.filter((c) => !recentSet.has(c.cca3));
+    const candidatePool = freshPool.length >= 4 ? freshPool : sourcePool;
+    const next = pickNextDiscoveryCountry(candidatePool, regionFocus, subregion, selectedIso3);
     if (next) {
+      recentDiscoveriesRef.current = [...recentDiscoveriesRef.current.slice(-15), next.cca3];
       handleSelectCountry(next);
     }
-  }, [kidMode, countries, regionFocus, subregion, selectedIso3, handleSelectCountry]);
+  }, [kidMode, countries, overviewByIso3, regionFocus, subregion, selectedIso3, handleSelectCountry]);
 
   const handleExploreKidContinent = useCallback(
     (region: string) => {
@@ -2281,7 +2344,13 @@ export default function App() {
       if (e.key === 'r' || e.key === 'R') {
         handleExploreRandom();
       } else if (e.key === 'd' || e.key === 'D') {
-        setDailyDeskOpen((v) => !v);
+        if (dailyDeskOpen) {
+          setDailyDeskOpen(false);
+        } else {
+          handleOpenDailyDesk();
+        }
+      } else if (e.key === 'w' || e.key === 'W') {
+        handleToggleWeatherPanel();
       } else if (e.key === 'b' || e.key === 'B') {
         handleOpenLiveRadio();
       } else if (e.key === 'm' || e.key === 'M') {
@@ -2320,6 +2389,8 @@ export default function App() {
     return () => window.removeEventListener('keydown', onShortcutKey);
   }, [
     handleExploreRandom,
+    handleOpenDailyDesk,
+    handleToggleWeatherPanel,
     handleOpenLiveRadio,
     handleToggleMapGallery,
     handleCloseMapGallery,
@@ -2683,24 +2754,14 @@ export default function App() {
               onSelectCountry={handleSelectCountry}
               onSelectSuggestion={handleSelectUniversalSuggestion}
               industriesOpen={industriesOpen}
-              onOpenIndustries={() => {
-                setOverlayState((prev) => dismissTransientOverlays(prev, isMobile));
-                if (activeSectorId === 'all') setActiveSectorId('manufacturing');
-                setIndustriesOpen(true);
-              }}
-              onOpenCompare={() => {
-                setOverlayState((prev) => dismissTransientOverlays(prev, isMobile));
-                setCompareOpen(true);
-              }}
+              onOpenIndustries={() => handleOpenIndustries()}
+              onOpenCompare={handleOpenCompare}
               kidMode={kidMode}
               gamesOpen={gamesModal.open}
               onToggleKidMode={handleToggleKidMode}
               onOpenGames={handleOpenGames}
               onRefreshLive={() => void handleRefreshLive()}
-              onOpenSources={() => {
-                setOverlayState((prev) => dismissTransientOverlays(prev, isMobile));
-                setSourcesOpen(true);
-              }}
+              onOpenSources={handleOpenSources}
               onCopyShareLink={handleCopyShareLink}
               freshnessLabel={metricFreshnessLabel}
               isOnline={isOnline}
@@ -2710,10 +2771,7 @@ export default function App() {
               pinnedIso3s={pinnedIso3s}
               recentIso3s={recentIso3s}
               dailyDeskOpen={dailyDeskOpen}
-              onOpenDailyDesk={() => {
-                setOverlayState((prev) => dismissTransientOverlays(prev, isMobile));
-                setDailyDeskOpen(true);
-              }}
+              onOpenDailyDesk={handleOpenDailyDesk}
               onReplayIntro={handleReplayIntro}
             />
           )}
@@ -2801,6 +2859,7 @@ export default function App() {
             photorealOverlayOpacity={photorealOverlayOpacity}
             globeAutoSpin={
               globeAutoSpin &&
+              overlayState.topPopover === 'none' &&
               !kidPlanetLabOpen &&
               !gamesModal.open &&
               !compareOpen &&
@@ -3102,22 +3161,19 @@ export default function App() {
               );
             }}
             onToggleLiveFeed={() => handleToggleViewVisibility('countryLiveFeed')}
-            onOpenIndustries={() => {
-              if (activeSectorId === 'all') setActiveSectorId('manufacturing');
-              setIndustriesOpen(true);
-            }}
-            onOpenCompare={() => setCompareOpen(true)}
+            onOpenIndustries={() => handleOpenIndustries()}
+            onOpenCompare={handleOpenCompare}
             onOpenWeather={handleOpenWeatherPanel}
             onOpenDisplay={() => handleToggleTopPopover('display')}
             onCopyShareLink={handleCopyShareLink}
             onToggleFocusMode={() => setFocusMode((v) => !v)}
-            onOpenSources={() => setSourcesOpen(true)}
+            onOpenSources={handleOpenSources}
             onRefreshLive={() => void handleRefreshLive()}
             kidMode={kidMode}
             onToggleKidMode={handleToggleKidMode}
             onOpenGames={handleOpenGames}
             pinnedCount={pinnedIso3s.length}
-            onOpenDailyDesk={() => setDailyDeskOpen(true)}
+            onOpenDailyDesk={handleOpenDailyDesk}
             onReplayIntro={handleReplayIntro}
           />
         )}
@@ -3393,14 +3449,10 @@ export default function App() {
         }}
         onSelectNeighborCountry={handleSelectCountryInDrawer}
         onToggleCompare={handleToggleCompare}
-        onOpenCompare={() => setCompareOpen(true)}
+        onOpenCompare={handleOpenCompare}
         isPinnedToDesk={Boolean(selectedIso3 && pinnedIso3s.includes(selectedIso3.toUpperCase()))}
         onTogglePinToDesk={handleTogglePinCountry}
-        onOpenIndustryExplorer={(secId, subSecId) => {
-          setActiveSectorId(secId);
-          setActiveSubSectorId(subSecId ?? null);
-          setIndustriesOpen(true);
-        }}
+        onOpenIndustryExplorer={(secId, subSecId) => handleOpenIndustries(secId, subSecId ?? null)}
         onStepCountry={handleStepRankedCountry}
         onRefreshAi={() => {
           if (selectedCountry) void ensureCountryAiIntel(selectedCountry, true);
@@ -3547,6 +3599,7 @@ export default function App() {
         loadingWorkforceKeys={loadingWorkforceKeys}
         workforceErrors={workforceErrorByKey}
         compareIso3s={compareSlots}
+        pinnedIso3s={pinnedIso3s}
         defaultSectorCountryIso3={selectedIso3}
         onChangeSlot={handleChangeCompareSlot}
         onSelectPreset={handleSelectComparePreset}

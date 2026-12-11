@@ -26,6 +26,15 @@ function computeFloatingBox(
     };
   }
   const rect = anchor.getBoundingClientRect();
+  if (rect.width === 0 && rect.height === 0) {
+    return {
+      top: 0,
+      left: 8,
+      maxHeight: 320,
+      width: preferredWidth,
+      ready: false,
+    };
+  }
   const margin = 10;
   const width = Math.min(preferredWidth, window.innerWidth - margin * 2);
   const rawLeft = align === 'right' ? rect.right - width : rect.left;

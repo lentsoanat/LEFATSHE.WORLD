@@ -751,46 +751,62 @@ export function CountryDrawer({
       </div>
 
       <LayoutGroup id={`country-drawer-${country.cca3}`}>
-      {/* Tab Navigation Bar with Shared-Layout Active Indicator */}
-      <nav
-        role="tablist"
-        aria-label="Country intelligence sections"
-        className="shrink-0 flex items-center gap-0.5 overflow-x-auto border-b border-slate-900/10 dark:border-white/10 px-3.5 py-2 atlas-scroll"
-      >
-        {TABS.map((tab) => {
-          const active = activeTab === tab.id;
-          return (
-            <button
-              key={tab.id}
-              type="button"
-              role="tab"
-              aria-selected={active}
-              data-testid={`drawer-tab-${tab.id}`}
-              onClick={() => {
-                if (tabPanelRef.current) {
-                  tabPanelRef.current.scrollTop = 0;
-                }
-                onChangeTab(tab.id);
-              }}
-              className={`relative rounded-lg px-2.5 py-1.5 text-[11.5px] font-medium transition-colors whitespace-nowrap shrink-0 ${
-                active
-                  ? 'text-cyan-950 dark:text-cyan-100'
-                  : 'text-slate-600 dark:text-slate-400 hover:bg-slate-900/[0.06] dark:hover:bg-white/5 hover:text-slate-950 dark:hover:text-slate-200'
-              }`}
-            >
-              {active && (
-                <motion.span
-                  layoutId="drawer-active-tab-pill"
-                  transition={IOS_SNAPPY_SPRING}
-                  aria-hidden="true"
-                  className="absolute inset-0 rounded-lg bg-cyan-600/15 dark:bg-cyan-500/20 border border-cyan-600/35 dark:border-cyan-400/35"
-                />
-              )}
-              <span className="relative z-10">{tab.label}</span>
-            </button>
-          );
-        })}
-      </nav>
+      {/* Tab Navigation Bar with Shared-Layout Active Indicator & Smooth Edge Fade */}
+      <div className="relative shrink-0 border-b border-slate-900/10 dark:border-white/10">
+        <nav
+          role="tablist"
+          aria-label="Country intelligence sections"
+          onWheel={(e) => {
+            if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) {
+              e.currentTarget.scrollLeft += e.deltaY;
+            }
+          }}
+          className="flex items-center gap-0.5 overflow-x-auto px-3.5 pr-8 py-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+        >
+          {TABS.map((tab) => {
+            const active = activeTab === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                role="tab"
+                aria-selected={active}
+                data-testid={`drawer-tab-${tab.id}`}
+                onClick={(e) => {
+                  e.currentTarget.scrollIntoView({
+                    behavior: 'smooth',
+                    block: 'nearest',
+                    inline: 'center',
+                  });
+                  if (tabPanelRef.current) {
+                    tabPanelRef.current.scrollTop = 0;
+                  }
+                  onChangeTab(tab.id);
+                }}
+                className={`relative rounded-lg px-2.5 py-1.5 text-[11.5px] font-medium transition-colors whitespace-nowrap shrink-0 ${
+                  active
+                    ? 'text-cyan-950 dark:text-cyan-100'
+                    : 'text-slate-600 dark:text-slate-400 hover:bg-slate-900/[0.06] dark:hover:bg-white/5 hover:text-slate-950 dark:hover:text-slate-200'
+                }`}
+              >
+                {active && (
+                  <motion.span
+                    layoutId="drawer-active-tab-pill"
+                    transition={IOS_SNAPPY_SPRING}
+                    aria-hidden="true"
+                    className="absolute inset-0 rounded-lg bg-cyan-600/15 dark:bg-cyan-500/20 border border-cyan-600/35 dark:border-cyan-400/35"
+                  />
+                )}
+                <span className="relative z-10">{tab.label}</span>
+              </button>
+            );
+          })}
+        </nav>
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-y-0 right-0 w-9 bg-gradient-to-l from-white/95 via-white/60 to-transparent dark:from-[#0a1222]/95 dark:via-[#0a1222]/60"
+        />
+      </div>
 
       {/* Scrollable Tab Content */}
       <motion.div

@@ -42,6 +42,7 @@ interface CompareModalProps {
   loadingWorkforceKeys: Record<string, boolean>;
   workforceErrors: Record<string, string | null>;
   compareIso3s: [string | null, string | null, string | null];
+  pinnedIso3s?: string[];
   defaultSectorCountryIso3: string | null;
   onChangeSlot: (slotIndex: 0 | 1 | 2, iso3: string | null) => void;
   onSelectPreset: (isos: [string, string, string | null]) => void;
@@ -60,9 +61,10 @@ const QUICK_COMPARE_PRESETS: Array<{
   label: string;
   isos: [string, string, string | null];
 }> = [
+  { label: 'United States · China · Germany', isos: ['USA', 'CHN', 'DEU'] },
   { label: 'Nigeria · South Africa · Kenya', isos: ['NGA', 'ZAF', 'KEN'] },
-  { label: 'Egypt · Morocco · Ethiopia', isos: ['EGY', 'MAR', 'ETH'] },
-  { label: 'Rwanda · Mauritius · Ghana', isos: ['RWA', 'MUS', 'GHA'] },
+  { label: 'Japan · South Korea · Singapore', isos: ['JPN', 'KOR', 'SGP'] },
+  { label: 'Brazil · India · Indonesia', isos: ['BRA', 'IND', 'IDN'] },
 ];
 
 const SECTOR_COMPARE_OPTIONS = INDUSTRY_SECTOR_CATALOG.filter((s) => s.id !== 'all');
@@ -78,6 +80,7 @@ export function CompareModal({
   loadingWorkforceKeys,
   workforceErrors,
   compareIso3s,
+  pinnedIso3s = [],
   defaultSectorCountryIso3,
   onChangeSlot,
   onSelectPreset,
@@ -616,10 +619,37 @@ export function CompareModal({
                     Select 2 or 3 nations above to compare live AI readiness, GDP, demographics, and sector structure side by side.
                   </p>
                   <p className="mt-1.5 text-xs text-slate-600 dark:text-slate-400">
-                    Or launch an instant 3-country African benchmark comparison:
+                    Or launch an instant 3-nation global or regional benchmark:
                   </p>
                   <div className="mt-5 flex flex-wrap items-center justify-center gap-2">
-                    {QUICK_COMPARE_PRESETS.map((preset) => (
+                    {(() => {
+                      const validPinned = pinnedIso3s
+                        .filter((iso) => Boolean(countriesByIso3[iso]))
+                        .slice(0, 3);
+                      if (validPinned.length < 2) return null;
+                      const label = validPinned
+                        .map((iso) => countriesByIso3[iso]?.name ?? iso)
+                        .join(' · ');
+                      return (
+                        <button
+                          key="pinned-preset"
+                          type="button"
+                          onClick={() =>
+                            onSelectPreset([
+                              validPinned[0]!,
+                              validPinned[1]!,
+                              validPinned[2] ?? null,
+                            ])
+                          }
+                          className="glass-interactive rounded-lg border border-amber-500/40 bg-amber-500/15 px-3.5 py-2 text-xs font-semibold text-amber-900 dark:text-amber-100 hover:bg-amber-500/22 whitespace-nowrap"
+                        >
+                          Pinned Desk: {label}
+                        </button>
+                      );
+                    })()}
+                    {QUICK_COMPARE_PRESETS.filter((preset) =>
+                      preset.isos.every((iso) => !iso || Boolean(countriesByIso3[iso]))
+                    ).map((preset) => (
                       <button
                         key={preset.label}
                         type="button"

@@ -57,23 +57,15 @@ export function LivingOceanCanvas({
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
 
-    const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
+    const dpr = 1;
     canvas.width = Math.round(width * dpr);
     canvas.height = Math.round(height * dpr);
 
-    const prefersReducedMotion =
-      typeof window !== 'undefined' &&
-      window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
-
-    let rafId = 0;
-    let lastDraw = 0;
-    const startTime = performance.now();
-
-    const drawFrame = (now: number) => {
+    const drawFrame = () => {
       const s = stateRef.current;
       if (!s.enabled || s.width <= 0 || s.height <= 0) return;
 
-      const t = prefersReducedMotion ? 1.4 : (now - startTime) / 1000;
+      const t = 1.4;
       const w = s.width;
       const h = s.height;
       const theme = s.visualTheme;
@@ -199,41 +191,8 @@ export function LivingOceanCanvas({
       }
     };
 
-    if (prefersReducedMotion) {
-      drawFrame(startTime);
-      return;
-    }
-
-    const loop = (now: number) => {
-      if (document.hidden) {
-        rafId = 0;
-        return;
-      }
-      if (now - lastDraw >= 36) {
-        lastDraw = now;
-        drawFrame(now);
-      }
-      rafId = window.requestAnimationFrame(loop);
-    };
-
-    const onVisibility = () => {
-      if (!document.hidden && rafId === 0) {
-        lastDraw = 0;
-        rafId = window.requestAnimationFrame(loop);
-      }
-    };
-
-    document.addEventListener('visibilitychange', onVisibility);
-    drawFrame(startTime);
-    if (!document.hidden) {
-      rafId = window.requestAnimationFrame(loop);
-    }
-
-    return () => {
-      document.removeEventListener('visibilitychange', onVisibility);
-      if (rafId) window.cancelAnimationFrame(rafId);
-    };
-  }, [enabled, width, height, visualTheme]);
+    drawFrame();
+  }, [enabled, width, height, visualTheme, pan2d.x, pan2d.y, zoom2d, oceanTurmoil, projection]);
 
   if (!enabled) return null;
 
