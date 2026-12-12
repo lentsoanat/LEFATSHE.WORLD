@@ -584,7 +584,9 @@ export default function App() {
   kidStampsRef.current = kidStamps;
   const [kidQuizStars, setKidQuizStars] = useState<string[]>(() => loadKidQuizStars());
   const [kidEarthPledges, setKidEarthPledges] = useState<string[]>(() => loadKidEarthPledges());
-  const [kidPlanetLabOpen, setKidPlanetLabOpen] = useState<boolean>(false);
+  const [kidPlanetLabOpen, setKidPlanetLabOpen] = useState<boolean>(
+    initialDeepLink.panel === 'planet-lab'
+  );
   const [planetLabTab, setPlanetLabTab] = useState<PlanetLabTab>('inside');
   const [learningDepth, setLearningDepth] = useState<LearningDepth>(() =>
     loadLearningDepth(kidMode ? 'young' : 'researcher')

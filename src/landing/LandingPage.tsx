@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type ComponentType, type MouseEvent } from 'react';
 import {
   ArrowRight,
+  Atom,
   BarChart3,
   BookOpen,
   Clock,
@@ -9,6 +10,7 @@ import {
   ExternalLink,
   GitCompareArrows,
   Globe2,
+  Layers,
   Map as MapIcon,
   Moon,
   Newspaper,
@@ -41,7 +43,7 @@ const APPEARANCE: Array<{
 
 const NAV_SECTIONS = [
   { id: 'what-is-an-atlas', label: 'What Is an Atlas?' },
-  { id: 'features', label: 'Features' },
+  { id: 'features', label: 'Explore' },
   { id: 'live-pulse', label: 'Global Pulse' },
   { id: 'sources', label: 'Data Sources' },
 ] as const;
@@ -217,10 +219,20 @@ const SOURCES = [
   },
 ];
 
+const PLANET_LAB_MODULES = [
+  { index: '01', name: 'Inside Earth', detail: 'Cutaway crust, mantle & 5,500 °C core' },
+  { index: '02', name: 'Day & Seasons', detail: '23.4° axial tilt, equinoxes & photoperiod' },
+  { index: '03', name: 'Plate Tectonics', detail: '4 live fault regimes, volcanoes & uplift' },
+  { index: '04', name: 'Atmosphere', detail: 'Sea level to ISS 408 km & auroras' },
+  { index: '05', name: 'Oceans & Continents', detail: '5 ocean basins, trenches & 7 continents' },
+  { index: '06', name: 'World Weather', detail: 'Live global wind, storms & climate zones' },
+  { index: '07', name: 'Distance & Time', detail: 'Great-circle routes & live time zones' },
+] as const;
+
 const QUICK_HIGHLIGHTS = [
   { value: '195+', label: 'Countries & territories across every continent' },
+  { value: '7 Sims', label: 'Interactive 3D Planet Lab Earth science studio' },
   { value: 'World Desk', label: 'World clocks, live ECB rates & flight estimator' },
-  { value: '2D & 3D', label: '27 map types, 3D globe & NASA satellite view' },
   { value: 'Live Radio', label: 'Public radio stations streaming worldwide' },
 ];
 
@@ -392,10 +404,10 @@ export default function LandingPage() {
     };
 
   const primaryHref = atlasHref(theme);
+  const planetLabHref = atlasHref(theme, 'panel=planet-lab');
   const kidModeHref = '/atlas?kid=1&theme=light';
   const globeHref = atlasHref(theme, 'projection=3d');
   const deskHref = atlasHref(theme, 'panel=desk');
-  const compareHref = atlasHref(theme, 'panel=compare');
   const radioHref = atlasHref(theme, 'country=KEN&tab=radio');
 
   return (
@@ -513,19 +525,19 @@ export default function LandingPage() {
             {/* Left Column: Clear Global Value Proposition & Big Primary CTA */}
             <div>
               <p
-                className={`text-xs sm:text-sm font-semibold tracking-wide ${
+                className={`inline-flex items-center gap-2 text-xs sm:text-sm font-semibold tracking-wide ${
                   light ? 'text-cyan-800' : 'text-cyan-300'
                 }`}
               >
-                World Data Atlas
-                <span aria-hidden="true" className="mx-2 opacity-60">·</span>
-                195+ Countries
-                <span aria-hidden="true" className="mx-2 opacity-60">·</span>
-                2D &amp; 3D
+                <span>World Data Atlas</span>
+                <span aria-hidden="true" className="opacity-45">·</span>
+                <span>Planet Lab 3D</span>
+                <span aria-hidden="true" className="opacity-45">·</span>
+                <span>195+ Countries</span>
               </p>
 
               <h1
-                className={`mt-4 font-display text-4xl font-bold leading-[1.06] tracking-tight text-balance sm:text-5xl lg:text-[3.6rem] ${
+                className={`mt-4 font-display text-4xl font-bold leading-[1.04] tracking-tight text-balance sm:text-5xl lg:text-[3.7rem] ${
                   light ? 'text-slate-950' : 'text-white'
                 }`}
               >
@@ -546,9 +558,9 @@ export default function LandingPage() {
                   light ? 'text-slate-800' : 'text-slate-100/95'
                 }`}
               >
-                See how every country compares at a glance. Explore economies, world clocks, live
-                ECB currency rates, world radio, industries, and weather hazards on one
-                interactive 2D map and 3D globe.
+                Explore every country&rsquo;s economy, world clocks, live ECB rates, world radio,
+                weather hazards, and interactive 3D Earth science simulations—all on one seamless
+                2D map and 3D globe.
               </p>
 
               {/* Big, Unmistakable Primary Call-to-Action */}
@@ -662,21 +674,29 @@ export default function LandingPage() {
                 </a>
 
                 <a
-                  href="#what-is-an-atlas"
-                  onClick={handleSectionAnchorClick('what-is-an-atlas')}
-                  className={`liquid-glass-card glass-interactive inline-flex min-h-[54px] w-full sm:w-auto items-center justify-center gap-2 rounded-2xl px-6 py-3.5 text-sm font-semibold whitespace-nowrap ${
+                  href={planetLabHref}
+                  onClick={handleSpaClick(planetLabHref)}
+                  onPointerEnter={prefetchAtlasBundle}
+                  onFocus={prefetchAtlasBundle}
+                  onTouchStart={prefetchAtlasBundle}
+                  data-testid="landing-planet-lab-cta"
+                  className={`liquid-glass-card glass-interactive group inline-flex min-h-[58px] w-full sm:w-auto items-center justify-center gap-2.5 rounded-2xl px-6 py-3.5 text-sm sm:text-base font-semibold whitespace-nowrap ${
                     light
-                      ? 'text-slate-900 hover:border-cyan-600/40'
-                      : 'text-slate-100 hover:border-cyan-300/45'
+                      ? 'text-slate-900 hover:border-cyan-600/50 hover:text-cyan-950'
+                      : 'text-slate-100 hover:border-cyan-300/50 hover:text-white'
                   }`}
                 >
-                  <BookOpen className="h-4 w-4 shrink-0 text-cyan-500" aria-hidden="true" />
-                  <span>What is an atlas?</span>
+                  <Atom className="h-4.5 w-4.5 shrink-0 text-cyan-500 dark:text-cyan-300" aria-hidden="true" />
+                  <span>Explore Planet Lab</span>
+                  <ArrowRight
+                    className="h-4 w-4 shrink-0 opacity-70 transition-transform duration-200 group-hover:translate-x-0.5 group-hover:opacity-100"
+                    aria-hidden="true"
+                  />
                 </a>
               </div>
 
               <div
-                className={`mt-4 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs sm:text-[13px] font-medium ${
+                className={`mt-4 flex flex-wrap items-center gap-x-3 gap-y-1.5 text-xs sm:text-[13px] font-medium ${
                   light ? 'text-slate-700' : 'text-slate-300'
                 }`}
               >
@@ -684,7 +704,18 @@ export default function LandingPage() {
                 <span aria-hidden="true">·</span>
                 <span>Every figure cites its source &amp; year</span>
                 <span aria-hidden="true">·</span>
-                <span>Offline-ready map geometry</span>
+                <a
+                  href="#what-is-an-atlas"
+                  onClick={handleSectionAnchorClick('what-is-an-atlas')}
+                  className={`inline-flex items-center gap-1 underline decoration-dotted underline-offset-4 transition-colors ${
+                    light
+                      ? 'text-cyan-800 hover:text-cyan-950'
+                      : 'text-cyan-300 hover:text-cyan-200'
+                  }`}
+                >
+                  <BookOpen className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>What is an atlas?</span>
+                </a>
               </div>
 
               {/* Interactive Map Style Switcher + Direct Kid Mode Launcher */}
@@ -780,7 +811,7 @@ export default function LandingPage() {
                   light ? 'text-slate-950' : 'text-white'
                 }`}
               >
-                One world atlas for economies, everyday clocks, live radio, and global events.
+                One world atlas for economies, 3D Earth science, everyday clocks, and live radio.
               </h2>
 
               {/* Hairline-divided 2x2 stat grid (zero nested rounded boxes) */}
@@ -834,9 +865,24 @@ export default function LandingPage() {
                 </p>
                 <div className="mt-2.5 grid grid-cols-2 gap-2">
                   <a
+                    href={planetLabHref}
+                    onClick={handleSpaClick(planetLabHref)}
+                    className={`glass-interactive inline-flex min-h-[44px] items-center justify-between gap-2 rounded-xl border px-3.5 py-2 text-xs font-semibold whitespace-nowrap ${
+                      light
+                        ? 'border-cyan-600/25 bg-cyan-500/[0.08] text-cyan-950 hover:border-cyan-600/50 hover:bg-cyan-500/[0.14]'
+                        : 'border-cyan-400/25 bg-cyan-400/[0.08] text-cyan-100 hover:border-cyan-300/55 hover:bg-cyan-400/[0.14]'
+                    }`}
+                  >
+                    <span className="inline-flex items-center gap-2 min-w-0">
+                      <Atom className="h-3.5 w-3.5 shrink-0 text-cyan-500 dark:text-cyan-300" aria-hidden="true" />
+                      <span className="truncate">Planet Lab</span>
+                    </span>
+                    <ArrowRight className="h-3 w-3 shrink-0 opacity-60" aria-hidden="true" />
+                  </a>
+                  <a
                     href={globeHref}
                     onClick={handleSpaClick(globeHref)}
-                    className={`glass-interactive inline-flex min-h-[40px] items-center justify-between gap-2 rounded-xl border px-3.5 py-2 text-xs font-semibold whitespace-nowrap ${
+                    className={`glass-interactive inline-flex min-h-[44px] items-center justify-between gap-2 rounded-xl border px-3.5 py-2 text-xs font-semibold whitespace-nowrap ${
                       light
                         ? 'border-slate-900/10 bg-white/65 text-slate-800 hover:border-cyan-600/45 hover:text-cyan-900'
                         : 'border-white/12 bg-white/[0.04] text-slate-100 hover:border-cyan-300/45 hover:bg-white/[0.09]'
@@ -851,14 +897,14 @@ export default function LandingPage() {
                   <a
                     href={deskHref}
                     onClick={handleSpaClick(deskHref)}
-                    className={`glass-interactive inline-flex min-h-[40px] items-center justify-between gap-2 rounded-xl border px-3.5 py-2 text-xs font-semibold whitespace-nowrap ${
+                    className={`glass-interactive inline-flex min-h-[44px] items-center justify-between gap-2 rounded-xl border px-3.5 py-2 text-xs font-semibold whitespace-nowrap ${
                       light
                         ? 'border-slate-900/10 bg-white/65 text-slate-800 hover:border-emerald-600/45 hover:text-emerald-900'
                         : 'border-white/12 bg-white/[0.04] text-slate-100 hover:border-emerald-300/45 hover:bg-white/[0.09]'
                     }`}
                   >
                     <span className="inline-flex items-center gap-2 min-w-0">
-                      <Clock className="h-3.5 w-3.5 shrink-0 text-emerald-400" aria-hidden="true" />
+                      <Clock className="h-3.5 w-3.5 shrink-0 text-emerald-500 dark:text-emerald-400" aria-hidden="true" />
                       <span className="truncate">World Desk</span>
                     </span>
                     <ArrowRight className="h-3 w-3 shrink-0 opacity-50" aria-hidden="true" />
@@ -866,30 +912,15 @@ export default function LandingPage() {
                   <a
                     href={radioHref}
                     onClick={handleSpaClick(radioHref)}
-                    className={`glass-interactive inline-flex min-h-[40px] items-center justify-between gap-2 rounded-xl border px-3.5 py-2 text-xs font-semibold whitespace-nowrap ${
+                    className={`glass-interactive inline-flex min-h-[44px] items-center justify-between gap-2 rounded-xl border px-3.5 py-2 text-xs font-semibold whitespace-nowrap ${
                       light
                         ? 'border-slate-900/10 bg-white/65 text-slate-800 hover:border-sky-600/45 hover:text-sky-900'
                         : 'border-white/12 bg-white/[0.04] text-slate-100 hover:border-sky-300/45 hover:bg-white/[0.09]'
                     }`}
                   >
                     <span className="inline-flex items-center gap-2 min-w-0">
-                      <Radio className="h-3.5 w-3.5 shrink-0 text-sky-400" aria-hidden="true" />
+                      <Radio className="h-3.5 w-3.5 shrink-0 text-sky-500 dark:text-sky-400" aria-hidden="true" />
                       <span className="truncate">Live Radio</span>
-                    </span>
-                    <ArrowRight className="h-3 w-3 shrink-0 opacity-50" aria-hidden="true" />
-                  </a>
-                  <a
-                    href={compareHref}
-                    onClick={handleSpaClick(compareHref)}
-                    className={`glass-interactive inline-flex min-h-[40px] items-center justify-between gap-2 rounded-xl border px-3.5 py-2 text-xs font-semibold whitespace-nowrap ${
-                      light
-                        ? 'border-slate-900/10 bg-white/65 text-slate-800 hover:border-amber-600/45 hover:text-amber-900'
-                        : 'border-white/12 bg-white/[0.04] text-slate-100 hover:border-amber-300/45 hover:bg-white/[0.09]'
-                    }`}
-                  >
-                    <span className="inline-flex items-center gap-2 min-w-0">
-                      <GitCompareArrows className="h-3.5 w-3.5 shrink-0 text-amber-400" aria-hidden="true" />
-                      <span className="truncate">Compare</span>
                     </span>
                     <ArrowRight className="h-3 w-3 shrink-0 opacity-50" aria-hidden="true" />
                   </a>
@@ -1040,7 +1071,129 @@ export default function LandingPage() {
             </p>
           </div>
 
-          <div className="mt-10 grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
+          {/* Featured Asymmetric Planet Lab Marquee Card */}
+          <div
+            data-testid="landing-planet-lab-showcase"
+            className="liquid-glass-card mt-10 overflow-hidden rounded-3xl p-6 sm:p-8 lg:p-9"
+          >
+            <div className="grid gap-8 lg:grid-cols-[1.02fr_0.98fr] lg:items-center">
+              <div>
+                <div className="flex items-center gap-2.5">
+                  <span
+                    className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border ${
+                      light
+                        ? 'border-cyan-600/30 bg-cyan-500/12 text-cyan-800'
+                        : 'border-cyan-400/30 bg-cyan-400/15 text-cyan-300'
+                    }`}
+                  >
+                    <Layers className="h-5 w-5" aria-hidden="true" />
+                  </span>
+                  <div>
+                    <p
+                      className={`text-xs font-semibold tracking-wide ${
+                        light ? 'text-cyan-800' : 'text-cyan-300'
+                      }`}
+                    >
+                      Interactive 3D Earth Science Studio
+                    </p>
+                    <p className={`text-[11px] font-mono ${light ? 'text-slate-600' : 'text-slate-400'}`}>
+                      7 Hands-On Simulators · Guided Experiments
+                    </p>
+                  </div>
+                </div>
+
+                <h3
+                  className={`mt-4 font-display text-2xl font-bold tracking-tight text-balance sm:text-3xl ${
+                    light ? 'text-slate-950' : 'text-white'
+                  }`}
+                >
+                  Planet Lab: dissect Earth from inner core to orbit.
+                </h3>
+
+                <p
+                  className={`mt-3 text-sm sm:text-base leading-relaxed ${
+                    light ? 'text-slate-700' : 'text-slate-200/90'
+                  }`}
+                >
+                  Slice open the planet&rsquo;s 6,371 km interior, tilt the seasons across 12
+                  months, push tectonic plates to raise the Himalayas or ignite volcanic arcs, and
+                  climb through every atmospheric layer to the ISS—smoothly tuned for desktop and
+                  mobile.
+                </p>
+
+                <div className="mt-6 flex flex-wrap items-center gap-3">
+                  <a
+                    href={planetLabHref}
+                    onClick={handleSpaClick(planetLabHref)}
+                    onPointerEnter={prefetchAtlasBundle}
+                    onFocus={prefetchAtlasBundle}
+                    onTouchStart={prefetchAtlasBundle}
+                    className={`glass-interactive group inline-flex min-h-[46px] items-center gap-2 rounded-xl px-5 py-2.5 text-sm font-bold whitespace-nowrap transition-colors ${
+                      light
+                        ? 'bg-slate-950 text-white hover:bg-cyan-900'
+                        : 'bg-cyan-300 text-slate-950 hover:bg-cyan-200'
+                    }`}
+                  >
+                    <Atom className="h-4 w-4 shrink-0" aria-hidden="true" />
+                    <span>Launch Planet Lab</span>
+                    <ArrowRight
+                      className="h-4 w-4 shrink-0 transition-transform duration-200 group-hover:translate-x-0.5"
+                      aria-hidden="true"
+                    />
+                  </a>
+                  <span
+                    className={`text-xs font-medium ${
+                      light ? 'text-slate-600' : 'text-slate-400'
+                    }`}
+                  >
+                    Interactive 3D orbits · Real scientific constants
+                  </span>
+                </div>
+              </div>
+
+              {/* Clean Hairline-Divided 7-Module Editorial Index */}
+              <div
+                className={`divide-y lg:border-l lg:pl-8 ${
+                  light
+                    ? 'divide-slate-900/10 lg:border-slate-900/10'
+                    : 'divide-white/10 lg:border-white/12'
+                }`}
+              >
+                {PLANET_LAB_MODULES.map((mod) => (
+                  <div
+                    key={mod.index}
+                    className="flex items-baseline justify-between gap-3 py-2.5 first:pt-0 last:pb-0"
+                  >
+                    <div className="flex items-baseline gap-2.5 min-w-0">
+                      <span
+                        className={`font-mono text-[11px] font-semibold tabular-nums shrink-0 ${
+                          light ? 'text-cyan-800' : 'text-cyan-300'
+                        }`}
+                      >
+                        {mod.index}
+                      </span>
+                      <span
+                        className={`font-display text-sm font-bold shrink-0 ${
+                          light ? 'text-slate-950' : 'text-white'
+                        }`}
+                      >
+                        {mod.name}
+                      </span>
+                    </div>
+                    <span
+                      className={`text-right text-xs truncate ${
+                        light ? 'text-slate-600' : 'text-slate-300'
+                      }`}
+                    >
+                      {mod.detail}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          </div>
+
+          <div className="mt-5 grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
             {APP_FEATURES.map((feature) => {
               const Icon = feature.Icon;
               const target = atlasHref(theme, feature.query);
@@ -1345,11 +1498,11 @@ export default function LandingPage() {
                 light ? 'text-slate-800' : 'text-slate-200/95'
               }`}
             >
-              Spin the 3D globe, check world clocks and ECB exchange rates in World Desk, listen
-              to live radio stations worldwide, compare economies side by side, and share any view
-              with a single link.
+              Spin the 3D globe, experiment inside Planet Lab, check world clocks and ECB exchange
+              rates in World Desk, listen to live radio worldwide, and share any view with a single
+              link.
             </p>
-            <div className="mt-7 flex justify-center">
+            <div className="mt-7 flex flex-col items-center justify-center gap-3 sm:flex-row">
               <a
                 href={primaryHref}
                 onClick={handleSpaClick(primaryHref)}
@@ -1357,12 +1510,31 @@ export default function LandingPage() {
                 onFocus={prefetchAtlasBundle}
                 onTouchStart={prefetchAtlasBundle}
                 data-testid="landing-bottom-open-atlas-cta"
-                className="glass-interactive group inline-flex min-h-[62px] items-center justify-center gap-3.5 rounded-2xl bg-gradient-to-r from-cyan-300 via-cyan-400 to-sky-400 px-10 py-4.5 sm:px-12 sm:py-5 font-display text-lg sm:text-xl font-bold text-slate-950 shadow-[0_18px_46px_-8px_rgba(34,211,238,0.65)] ring-1 ring-white/50 hover:-translate-y-0.5 hover:from-cyan-200 hover:to-sky-300 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cyan-300 whitespace-nowrap"
+                className="glass-interactive group inline-flex min-h-[62px] w-full sm:w-auto items-center justify-center gap-3.5 rounded-2xl bg-gradient-to-r from-cyan-300 via-cyan-400 to-sky-400 px-10 py-4.5 sm:px-12 sm:py-5 font-display text-lg sm:text-xl font-bold text-slate-950 shadow-[0_18px_46px_-8px_rgba(34,211,238,0.65)] ring-1 ring-white/50 hover:-translate-y-0.5 hover:from-cyan-200 hover:to-sky-300 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cyan-300 whitespace-nowrap"
               >
                 <Globe2 className="h-6 w-6 shrink-0" aria-hidden="true" />
                 <span>Open the Atlas</span>
                 <ArrowRight
                   className="h-6 w-6 shrink-0 transition-transform duration-200 group-hover:translate-x-1"
+                  aria-hidden="true"
+                />
+              </a>
+              <a
+                href={planetLabHref}
+                onClick={handleSpaClick(planetLabHref)}
+                onPointerEnter={prefetchAtlasBundle}
+                onFocus={prefetchAtlasBundle}
+                onTouchStart={prefetchAtlasBundle}
+                className={`glass-interactive group inline-flex min-h-[58px] w-full sm:w-auto items-center justify-center gap-2.5 rounded-2xl border px-7 py-4 text-sm sm:text-base font-semibold whitespace-nowrap ${
+                  light
+                    ? 'border-slate-900/15 bg-white/75 text-slate-900 hover:border-cyan-600/50 hover:text-cyan-950'
+                    : 'border-white/15 bg-white/[0.06] text-slate-100 hover:border-cyan-300/50 hover:bg-white/[0.11]'
+                }`}
+              >
+                <Atom className="h-4.5 w-4.5 shrink-0 text-cyan-500 dark:text-cyan-300" aria-hidden="true" />
+                <span>Open Planet Lab</span>
+                <ArrowRight
+                  className="h-4 w-4 shrink-0 opacity-70 transition-transform duration-200 group-hover:translate-x-0.5 group-hover:opacity-100"
                   aria-hidden="true"
                 />
               </a>

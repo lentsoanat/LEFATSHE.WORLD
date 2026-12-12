@@ -576,7 +576,15 @@ export interface UniversalSearchSuggestion {
   badgeText?: string;
 }
 
-export type SharePanel = 'compare' | 'sources' | 'weather' | 'tv' | 'industries' | 'radio' | 'desk';
+export type SharePanel =
+  | 'compare'
+  | 'sources'
+  | 'weather'
+  | 'tv'
+  | 'industries'
+  | 'radio'
+  | 'desk'
+  | 'planet-lab';
 
 export interface DeepLinkState {
   country?: string | null;

@@ -147,13 +147,14 @@ export function computeSunDirectionForHour(
   hour24: number,
   solarDeclinationDeg: number
 ): Vec3Tuple {
-  // At 12:00 (noon), Sun shines directly from +Z (viewer-facing meridian).
+  // At 06:00 (sunrise), Sun rises in the East (+X); at 12:00 (noon), Sun shines from +Z
+  // (viewer-facing meridian); at 18:00 (sunset), Sun sets in the West (-X).
   const hourAngle = ((hour24 - 12) / 24) * Math.PI * 2;
   const declRad = solarDeclinationDeg * DEG_TO_RAD;
   const cosDecl = Math.cos(declRad);
 
   return {
-    x: Math.sin(hourAngle) * cosDecl,
+    x: -Math.sin(hourAngle) * cosDecl,
     y: Math.sin(declRad),
     z: Math.cos(hourAngle) * cosDecl,
   };

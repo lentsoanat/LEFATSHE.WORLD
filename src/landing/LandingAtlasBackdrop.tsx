@@ -7,6 +7,7 @@ import type { Topology, GeometryCollection } from 'topojson-specification';
 import type { FeatureCollection, Geometry } from 'geojson';
 import type { VisualTheme } from '../types/atlas';
 import { acquireWebGL2Context, detectWebGLCapability } from '../utils/webglSupport';
+import { detectThermalPerformanceProfile, scaleSegments } from '../utils/devicePerformance';
 import {
   computeHeatmapPulseAlpha,
   createHeatmapPulseState,
@@ -195,9 +196,10 @@ function paintEarthCanvas(
   }
 }
 
-function buildWaterRoughnessTexture(img: HTMLImageElement): THREE.CanvasTexture {
-  const w = 1024;
-  const h = 512;
+function buildWaterRoughnessTexture(img: HTMLImageElement, textureScale = 1): THREE.CanvasTexture {
+  const s = Math.max(0.5, Math.min(1, textureScale));
+  const w = Math.round(1024 * s);
+  const h = Math.round(512 * s);
   const canvas = document.createElement('canvas');
   canvas.width = w;
   canvas.height = h;
@@ -225,8 +227,8 @@ function buildWaterRoughnessTexture(img: HTMLImageElement): THREE.CanvasTexture 
   return tex;
 }
 
-function createStarfieldPoints(): THREE.Points {
-  const count = 420;
+function createStarfieldPoints(particleScale = 1): THREE.Points {
+  const count = Math.max(160, Math.round(420 * particleScale));
   const positions = new Float32Array(count * 3);
   let seed = 9137;
   const rand = () => {
@@ -256,9 +258,10 @@ function createStarfieldPoints(): THREE.Points {
   return pts;
 }
 
-function createCloudTexture(): THREE.CanvasTexture {
-  const w = 1024;
-  const h = 512;
+function createCloudTexture(textureScale = 1): THREE.CanvasTexture {
+  const s = Math.max(0.5, Math.min(1, textureScale));
+  const w = Math.round(1024 * s);
+  const h = Math.round(512 * s);
   const canvas = document.createElement('canvas');
   canvas.width = w;
   canvas.height = h;
@@ -270,11 +273,12 @@ function createCloudTexture(): THREE.CanvasTexture {
       seed = (seed * 16807) % 2147483647;
       return (seed - 1) / 2147483646;
     };
-    for (let i = 0; i < 240; i++) {
+    const cloudCount = Math.round(240 * (0.55 + 0.45 * s));
+    for (let i = 0; i < cloudCount; i++) {
       const cx = rand() * w;
-      const cy = 36 + rand() * (h - 72);
-      const rx = 24 + rand() * 96;
-      const ry = 6 + rand() * 20;
+      const cy = 36 * s + rand() * (h - 72 * s);
+      const rx = (24 + rand() * 96) * s;
+      const ry = (6 + rand() * 20) * s;
       const alpha = 0.045 + rand() * 0.09;
       const grad = ctx.createRadialGradient(cx, cy, 2, cx, cy, rx);
       grad.addColorStop(0, `rgba(255, 255, 255, ${alpha})`);
@@ -334,10 +338,11 @@ function mountCanvas2DOrthographicGlobe(
     return () => {};
   }
 
+  const thermal2d = detectThermalPerformanceProfile(false);
   let disposed = false;
   let width = Math.max(1, host.clientWidth || window.innerWidth);
   let height = Math.max(1, host.clientHeight || window.innerHeight);
-  let dpr = Math.min(window.devicePixelRatio || 1, 2);
+  let dpr = thermal2d.effectiveDpr;
   let worldGeo: FeatureCollection<Geometry> | null = null;
   let eligibleIndices: number[] = [];
   let pulseState: HeatmapPulseSchedulerState = createHeatmapPulseState(performance.now());
@@ -346,7 +351,7 @@ function mountCanvas2DOrthographicGlobe(
   const handleResize = () => {
     width = Math.max(1, host.clientWidth || window.innerWidth);
     height = Math.max(1, host.clientHeight || window.innerHeight);
-    dpr = Math.min(window.devicePixelRatio || 1, 2);
+    dpr = detectThermalPerformanceProfile(false).effectiveDpr;
     canvas.width = Math.round(width * dpr);
     canvas.height = Math.round(height * dpr);
   };
@@ -376,11 +381,23 @@ function mountCanvas2DOrthographicGlobe(
   let currentLon = -18 + scrollY * 0.085;
   let currentLat = -12 - scrollProgress * 14;
   let lastTime = performance.now();
+  let lastDrawTime = 0;
   let rafId = 0;
   let isHidden = document.hidden;
 
   const renderFrame = (now: number) => {
     if (disposed) return;
+    if (
+      thermal2d.minFrameIntervalMs > 0 &&
+      lastDrawTime > 0 &&
+      now - lastDrawTime < thermal2d.minFrameIntervalMs
+    ) {
+      if (!disposed && !isHidden) {
+        rafId = requestAnimationFrame(renderFrame);
+      }
+      return;
+    }
+    lastDrawTime = now;
     const dt = Math.min((now - lastTime) / 1000, 0.05);
     lastTime = now;
 
@@ -663,11 +680,14 @@ export function LandingAtlasBackdrop({ theme }: { theme: VisualTheme }) {
       );
     }
 
+    const isSoftwareGl = capability.isSoftwareGl;
+    const thermal = detectThermalPerformanceProfile(isSoftwareGl);
+
     const canvas = document.createElement('canvas');
     const context = acquireWebGL2Context(canvas, {
       alpha: true,
-      antialias: !capability.isSoftwareGl,
-      powerPreference: 'high-performance',
+      antialias: thermal.antialias,
+      powerPreference: thermal.powerPreference,
     });
 
     if (!context) {
@@ -681,9 +701,9 @@ export function LandingAtlasBackdrop({ theme }: { theme: VisualTheme }) {
       renderer = new THREE.WebGLRenderer({
         canvas,
         context,
-        antialias: !capability.isSoftwareGl,
+        antialias: thermal.antialias,
         alpha: true,
-        powerPreference: 'high-performance',
+        powerPreference: thermal.powerPreference,
       });
     } catch {
       renderer = null;
@@ -695,9 +715,7 @@ export function LandingAtlasBackdrop({ theme }: { theme: VisualTheme }) {
       );
     }
 
-    const isSoftwareGl = capability.isSoftwareGl;
-
-    renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 2));
+    renderer.setPixelRatio(thermal.effectiveDpr);
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 1.08;
@@ -731,19 +749,23 @@ export function LandingAtlasBackdrop({ theme }: { theme: VisualTheme }) {
     const globeGroup = new THREE.Group();
     scene.add(globeGroup);
 
+    const texScale = thermal.textureScale;
+    const maxAniso = Math.min(thermal.maxAnisotropy, renderer.capabilities.getMaxAnisotropy());
     const earthCanvas = document.createElement('canvas');
-    earthCanvas.width = 2048;
-    earthCanvas.height = 1024;
+    earthCanvas.width = Math.round(2048 * texScale);
+    earthCanvas.height = Math.round(1024 * texScale);
     paintEarthCanvas(earthCanvas, themeRef.current, null);
 
     const earthTex = new THREE.CanvasTexture(earthCanvas);
     earthTex.colorSpace = THREE.SRGBColorSpace;
-    earthTex.anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy());
+    earthTex.anisotropy = maxAniso;
     earthTex.wrapS = THREE.RepeatWrapping;
     earthTex.wrapT = THREE.ClampToEdgeWrapping;
     earthTex.needsUpdate = true;
 
-    const earthGeo = new THREE.SphereGeometry(GLOBE_RADIUS, isSoftwareGl ? 48 : 64, isSoftwareGl ? 36 : 48);
+    const sphereW = scaleSegments(64, thermal.geometryScale, 36);
+    const sphereH = scaleSegments(48, thermal.geometryScale, 28);
+    const earthGeo = new THREE.SphereGeometry(GLOBE_RADIUS, sphereW, sphereH);
     const earthMat = new THREE.MeshStandardMaterial({
       map: earthTex,
       roughness: 0.72,
@@ -753,8 +775,9 @@ export function LandingAtlasBackdrop({ theme }: { theme: VisualTheme }) {
     globeGroup.add(earthMesh);
 
     // Lightweight transparent country heatmap pulse overlay sphere (zero extra network bandwidth)
-    const HEATMAP_TEX_W = 1024;
-    const HEATMAP_TEX_H = 512;
+    const HEATMAP_TEX_W = Math.round(1024 * texScale);
+    const HEATMAP_TEX_H = Math.round(512 * texScale);
+    const heatmapStrokeScale = HEATMAP_TEX_W / 1024;
     const heatmapCanvas = document.createElement('canvas');
     heatmapCanvas.width = HEATMAP_TEX_W;
     heatmapCanvas.height = HEATMAP_TEX_H;
@@ -767,8 +790,8 @@ export function LandingAtlasBackdrop({ theme }: { theme: VisualTheme }) {
 
     const heatmapGeo = new THREE.SphereGeometry(
       GLOBE_RADIUS * 1.0165,
-      isSoftwareGl ? 48 : 64,
-      isSoftwareGl ? 36 : 48
+      sphereW,
+      sphereH
     );
     const heatmapMat = new THREE.MeshBasicMaterial({
       map: heatmapTex,
@@ -781,8 +804,12 @@ export function LandingAtlasBackdrop({ theme }: { theme: VisualTheme }) {
     globeGroup.add(heatmapMesh);
 
     // Subtle drifting cloud veil
-    const cloudTex = createCloudTexture();
-    const cloudGeo = new THREE.SphereGeometry(GLOBE_RADIUS * 1.014, 40, 30);
+    const cloudTex = createCloudTexture(texScale);
+    const cloudGeo = new THREE.SphereGeometry(
+      GLOBE_RADIUS * 1.014,
+      scaleSegments(40, thermal.geometryScale, 26),
+      scaleSegments(30, thermal.geometryScale, 20)
+    );
     const cloudMat = new THREE.MeshStandardMaterial({
       map: cloudTex,
       transparent: true,
@@ -795,7 +822,11 @@ export function LandingAtlasBackdrop({ theme }: { theme: VisualTheme }) {
     globeGroup.add(cloudMesh);
 
     // Fresnel atmospheric rim halo
-    const atmoGeo = new THREE.SphereGeometry(GLOBE_RADIUS * 1.075, 44, 32);
+    const atmoGeo = new THREE.SphereGeometry(
+      GLOBE_RADIUS * 1.075,
+      scaleSegments(44, thermal.geometryScale, 28),
+      scaleSegments(32, thermal.geometryScale, 20)
+    );
     const atmoUniforms = {
       uGlowColor: { value: new THREE.Color(0x38bdf8) },
       uIntensity: { value: 0.78 },
@@ -831,7 +862,8 @@ export function LandingAtlasBackdrop({ theme }: { theme: VisualTheme }) {
     globeGroup.add(atmoMesh);
 
     // Subtle inclined orbital meridian rings
-    const ringGeo1 = createOrbitRingGeometry(GLOBE_RADIUS * 1.15);
+    const ringSegs = scaleSegments(128, thermal.geometryScale, 72);
+    const ringGeo1 = createOrbitRingGeometry(GLOBE_RADIUS * 1.15, ringSegs);
     const ringMat1 = new THREE.LineBasicMaterial({
       color: 0x38bdf8,
       transparent: true,
@@ -841,7 +873,7 @@ export function LandingAtlasBackdrop({ theme }: { theme: VisualTheme }) {
     ring1.rotation.set(0.42, 0.25, 0.18);
     globeGroup.add(ring1);
 
-    const ringGeo2 = createOrbitRingGeometry(GLOBE_RADIUS * 1.24);
+    const ringGeo2 = createOrbitRingGeometry(GLOBE_RADIUS * 1.24, ringSegs);
     const ringMat2 = new THREE.LineBasicMaterial({
       color: 0x7dd3fc,
       transparent: true,
@@ -852,7 +884,7 @@ export function LandingAtlasBackdrop({ theme }: { theme: VisualTheme }) {
     globeGroup.add(ring2);
 
     // Subtle orbital deep-space starfield (shown in Satellite mode to mirror the in-app photoreal globe)
-    const starfield = createStarfieldPoints();
+    const starfield = createStarfieldPoints(thermal.particleScale);
     scene.add(starfield);
 
     let disposed = false;
@@ -982,7 +1014,7 @@ export function LandingAtlasBackdrop({ theme }: { theme: VisualTheme }) {
         waterImg.crossOrigin = 'anonymous';
         waterImg.onload = () => {
           if (disposed) return;
-          waterRoughnessTexture = buildWaterRoughnessTexture(waterImg);
+          waterRoughnessTexture = buildWaterRoughnessTexture(waterImg, texScale);
           waterRoughnessTexture.anisotropy = maxAniso;
           if (themeRef.current === 'photoreal') {
             earthMat.roughnessMap = waterRoughnessTexture;
@@ -1059,6 +1091,7 @@ export function LandingAtlasBackdrop({ theme }: { theme: VisualTheme }) {
     cloudMesh.rotation.set(currentRotX, currentRotY + 0.15, 0.08);
 
     let lastTickMs = performance.now();
+    let lastRenderMs = 0;
     let rafId = 0;
     let swTimerId: ReturnType<typeof setTimeout> | null = null;
     let isPageHidden = document.hidden;
@@ -1110,13 +1143,26 @@ export function LandingAtlasBackdrop({ theme }: { theme: VisualTheme }) {
     };
 
     const tick = () => {
-      if (disposed || !renderer) return;
+      if (disposed || !renderer || isPageHidden) return;
 
-      if (appliedTheme !== themeRef.current) {
+      const nowMs = performance.now();
+      const themeChanged = appliedTheme !== themeRef.current;
+      if (
+        !isSoftwareGl &&
+        !themeChanged &&
+        thermal.minFrameIntervalMs > 0 &&
+        lastRenderMs > 0 &&
+        nowMs - lastRenderMs < thermal.minFrameIntervalMs
+      ) {
+        scheduleNextFrame();
+        return;
+      }
+      lastRenderMs = nowMs;
+
+      if (themeChanged) {
         applyThemeLook(themeRef.current);
       }
 
-      const nowMs = performance.now();
       const dt = Math.min((nowMs - lastTickMs) / 1000, 0.05);
       lastTickMs = nowMs;
       if (!prefersReducedMotion) {
@@ -1141,9 +1187,9 @@ export function LandingAtlasBackdrop({ theme }: { theme: VisualTheme }) {
       ring1.rotation.y = currentRotY * 0.28;
       ring2.rotation.y = -currentRotY * 0.18;
 
-      // Update lightweight orange country heatmap & border flashes (throttled for smooth GPU budget)
+      // Update lightweight orange country heatmap & border flashes (throttled per thermal budget)
       if (!prefersReducedMotion && heatmapCtx && eligibleHeatmapIndices.length > 0) {
-        const minInterval = isSoftwareGl ? 80 : 42;
+        const minInterval = thermal.heatmapUploadIntervalMs;
         if (nowMs - lastHeatmapPaintMs >= minInterval) {
           lastHeatmapPaintMs = nowMs;
           const stepped = stepHeatmapPulses(
@@ -1168,11 +1214,11 @@ export function LandingAtlasBackdrop({ theme }: { theme: VisualTheme }) {
               heatmapCtx.fillStyle = colors.fill;
               heatmapCtx.fill(cachedPath);
               heatmapCtx.strokeStyle = colors.outerBorder;
-              heatmapCtx.lineWidth = isSatNow ? 4.8 : 4.2;
+              heatmapCtx.lineWidth = (isSatNow ? 4.8 : 4.2) * heatmapStrokeScale;
               heatmapCtx.lineJoin = 'round';
               heatmapCtx.stroke(cachedPath);
               heatmapCtx.strokeStyle = colors.innerBorder;
-              heatmapCtx.lineWidth = isSatNow ? 2.1 : 1.7;
+              heatmapCtx.lineWidth = (isSatNow ? 2.1 : 1.7) * heatmapStrokeScale;
               heatmapCtx.stroke(cachedPath);
             }
             heatmapTex.needsUpdate = true;

@@ -26,6 +26,8 @@ import {
 import { CONTINENT_POLYGONS } from '../utils/planetLabTextures';
 import type { DayClimateViewMode } from './PlanetLabThreeStage';
 
+import { detectThermalPerformanceProfile } from '../utils/devicePerformance';
+
 export interface PlanetLabCanvasFallbackProps {
   activeTab: PlanetLabTab;
   selectedLayerId: EarthLayerSpec['id'];
@@ -47,6 +49,7 @@ export interface PlanetLabCanvasFallbackProps {
   pledgesCount: number;
   totalPledges: number;
   isPlaying: boolean;
+  simSpeed?: number;
   resetCounter: number;
   onAnimateHour?: (nextHour: number) => void;
   onAnimateMonth?: (nextMonth: number) => void;
@@ -346,18 +349,21 @@ export function PlanetLabCanvasFallback(props: PlanetLabCanvasFallbackProps) {
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
 
+    const thermal = detectThermalPerformanceProfile(false);
     let rafId = 0;
     let lastMs = performance.now();
+    let lastDrawMs = 0;
     let elapsed = 0;
     let animAcc = 0;
     let oceanLon = -155;
     let oceanLat = 2;
+    let isHidden = typeof document !== 'undefined' && document.hidden;
 
     let resizeRaf = 0;
     const resize = () => {
       const parent = canvas.parentElement;
       if (!parent) return;
-      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      const dpr = thermal.effectiveDpr;
       const w = Math.max(280, Math.round(parent.clientWidth));
       const h = Math.max(260, Math.round(parent.clientHeight));
       const targetW = Math.round(w * dpr);
@@ -435,16 +441,40 @@ export function PlanetLabCanvasFallback(props: PlanetLabCanvasFallbackProps) {
     canvas.addEventListener('pointermove', onPointerMove);
     canvas.addEventListener('pointerup', onPointerUp);
 
+    const onVisibilityChange = () => {
+      isHidden = document.hidden;
+      if (!isHidden) {
+        lastMs = performance.now();
+        lastDrawMs = 0;
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibilityChange);
+
     const renderFrame = (nowMs: number) => {
+      if (isHidden) {
+        rafId = requestAnimationFrame(renderFrame);
+        return;
+      }
+      if (
+        thermal.minFrameIntervalMs > 0 &&
+        lastDrawMs > 0 &&
+        nowMs - lastDrawMs < thermal.minFrameIntervalMs
+      ) {
+        rafId = requestAnimationFrame(renderFrame);
+        return;
+      }
+      lastDrawMs = nowMs;
+
       const dt = Math.min(0.05, Math.max(0.001, (nowMs - lastMs) / 1000));
       lastMs = nowMs;
       const p = propsRef.current;
+      const speed = p.simSpeed ?? 1;
 
       if (p.isPlaying) {
-        elapsed += dt;
+        elapsed += dt * speed;
       }
 
-      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      const dpr = thermal.effectiveDpr;
       const w = canvas.width / dpr;
       const h = canvas.height / dpr;
       const cx = w * 0.5;
@@ -617,14 +647,14 @@ export function PlanetLabCanvasFallback(props: PlanetLabCanvasFallbackProps) {
             0,
             0,
             baseR,
-            15 + orbitRef.current.lonOffset + elapsed * 10,
+            15 + orbitRef.current.lonOffset - elapsed * 10,
             orbitRef.current.latOffset * 0.35,
             {
               sunX: sunDir.x,
               sunY: -sunDir.y,
               sunZ: sunDir.z,
               showNightLights: true,
-              cloudOffsetDeg: elapsed * 14,
+              cloudOffsetDeg: -elapsed * 14,
             }
           );
 
@@ -718,7 +748,7 @@ export function PlanetLabCanvasFallback(props: PlanetLabCanvasFallbackProps) {
           ctx.lineTo(0, eR * 1.45);
           ctx.stroke();
 
-          drawRealisticEarthGlobe(ctx, 0, 0, eR, elapsed * 35, 10, {
+          drawRealisticEarthGlobe(ctx, 0, 0, eR, -elapsed * 35, 10, {
             sunX: -earthPos.x / toSunLen,
             sunY: -earthPos.z / toSunLen * 0.5,
             sunZ: 0.65,
@@ -1170,12 +1200,12 @@ export function PlanetLabCanvasFallback(props: PlanetLabCanvasFallbackProps) {
           cx,
           cy,
           baseR * 0.94,
-          15 + orbitRef.current.lonOffset + elapsed * 14,
+          15 + orbitRef.current.lonOffset - elapsed * 14,
           10 + orbitRef.current.latOffset * 0.4,
           {
             atmosphereColor: `rgba(52, 211, 153, ${0.4 + ratio * 0.45})`,
             biosphereBoost: ratio,
-            cloudOffsetDeg: elapsed * 18,
+            cloudOffsetDeg: -elapsed * 18,
           }
         );
 
@@ -1217,6 +1247,7 @@ export function PlanetLabCanvasFallback(props: PlanetLabCanvasFallbackProps) {
       cancelAnimationFrame(rafId);
       if (resizeRaf) cancelAnimationFrame(resizeRaf);
       ro.disconnect();
+      document.removeEventListener('visibilitychange', onVisibilityChange);
       canvas.removeEventListener('pointerdown', onPointerDown);
       canvas.removeEventListener('pointermove', onPointerMove);
       canvas.removeEventListener('pointerup', onPointerUp);

@@ -7,6 +7,7 @@ import {
   CloudRain,
   Compass,
   Droplets,
+  FlaskConical,
   Globe2,
   GraduationCap,
   HeartHandshake,
@@ -152,8 +153,12 @@ export function KidPlanetLabModal({
   const [toCode, setToCode] = useState<string>('JPN');
   const [simLon, setSimLon] = useState<number>(28);
 
-  // 3D Playback state
+  // 3D Playback, speed & layout state
   const [isPlaying, setIsPlaying] = useState<boolean>(true);
+  const [simSpeed, setSimSpeed] = useState<number>(1);
+  const [isStageExpanded, setIsStageExpanded] = useState<boolean>(false);
+  const [cameraResetSignal, setCameraResetSignal] = useState<number>(0);
+  const [activeExperimentId, setActiveExperimentId] = useState<string | null>(null);
 
   useEffect(() => {
     if (open) {
@@ -162,9 +167,30 @@ export function KidPlanetLabModal({
   }, [open, initialTab]);
 
   useEffect(() => {
+    setActiveExperimentId(null);
+  }, [activeTab]);
+
+  useEffect(() => {
     if (!open) return;
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') onClose();
+      if (event.key === 'Escape') {
+        onClose();
+        return;
+      }
+      const target = event.target as HTMLElement | null;
+      const tag = target?.tagName?.toLowerCase();
+      if (tag === 'input' || tag === 'select' || tag === 'textarea') return;
+
+      if (event.code === 'Space' && tag !== 'button') {
+        event.preventDefault();
+        setIsPlaying((p) => !p);
+      } else if (event.key === 'r' || event.key === 'R') {
+        setCameraResetSignal((s) => s + 1);
+      } else if (event.key >= '1' && event.key <= '7') {
+        const idx = Number(event.key) - 1;
+        const tab = LAB_TABS[idx];
+        if (tab) setActiveTab(tab.id);
+      }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
@@ -332,6 +358,186 @@ export function KidPlanetLabModal({
     pledges.length,
   ]);
 
+  // Curated interactive guided experiments per simulator to invite discovery
+  const guidedExperiments = useMemo((): ReadonlyArray<{
+    id: string;
+    label: string;
+    run: () => void;
+  }> => {
+    switch (activeTab) {
+      case 'inside':
+        return [
+          {
+            id: 'core-probe',
+            label: 'Inspect Inner Core',
+            run: () => {
+              setSelectedLayerId('inner-core');
+              setExplodeFactor(0.75);
+              setIsPlaying(true);
+            },
+          },
+          {
+            id: 'geodynamo',
+            label: 'Liquid Geodynamo',
+            run: () => {
+              setSelectedLayerId('outer-core');
+              setExplodeFactor(0.42);
+              setIsPlaying(true);
+            },
+          },
+          {
+            id: 'sealed-crust',
+            label: 'Assembled Earth',
+            run: () => {
+              setSelectedLayerId('crust');
+              setExplodeFactor(0);
+            },
+          },
+        ];
+      case 'day-climate':
+        return [
+          {
+            id: 'midnight-sun',
+            label: 'Arctic Midnight Sun',
+            run: () => {
+              setDayClimateView('planet');
+              setSimLat(75);
+              setSimMonth(5);
+              setSimHour(0);
+              setIsPlaying(false);
+            },
+          },
+          {
+            id: 'equinox-noon',
+            label: 'Equatorial Noon',
+            run: () => {
+              setDayClimateView('planet');
+              setSimLat(0);
+              setSimMonth(2);
+              setSimHour(12);
+              setIsPlaying(false);
+            },
+          },
+          {
+            id: 'dec-orbit',
+            label: 'Southern Summer Orbit',
+            run: () => {
+              setDayClimateView('orbit');
+              setSimMonth(11);
+              setSimLat(-34);
+              setIsPlaying(true);
+            },
+          },
+        ];
+      case 'tectonics':
+        return [
+          {
+            id: 'ring-of-fire',
+            label: 'Ring of Fire Volcanoes',
+            run: () => {
+              setSelectedTectonic('subduction');
+              setIsPlaying(true);
+            },
+          },
+          {
+            id: 'himalayas',
+            label: 'Uplift Himalayas',
+            run: () => {
+              setSelectedTectonic('collision');
+              setIsPlaying(true);
+            },
+          },
+          {
+            id: 'africa-rift',
+            label: 'Split a Continent',
+            run: () => {
+              setSelectedTectonic('divergent');
+              setIsPlaying(true);
+            },
+          },
+        ];
+      case 'atmosphere':
+        return [
+          {
+            id: 'iss-orbit',
+            label: 'Climb to ISS (408 km)',
+            run: () => {
+              setSimAltitudeKm(408);
+              setIsPlaying(true);
+            },
+          },
+          {
+            id: 'ozone-shield',
+            label: 'Ozone Shield (25 km)',
+            run: () => {
+              setSimAltitudeKm(25);
+            },
+          },
+          {
+            id: 'meteor-zone',
+            label: 'Meteor Shield (75 km)',
+            run: () => {
+              setSimAltitudeKm(75);
+              setIsPlaying(true);
+            },
+          },
+        ];
+      case 'oceans':
+        return [
+          {
+            id: 'pacific-trench',
+            label: 'Mariana Trench Basin',
+            run: () => setFocusedDestinationId('pacific'),
+          },
+          {
+            id: 'southern-current',
+            label: 'Antarctic Current',
+            run: () => setFocusedDestinationId('southern'),
+          },
+          {
+            id: 'africa-cross',
+            label: 'Equator & Prime Meridian',
+            run: () => setFocusedDestinationId('africa'),
+          },
+        ];
+      case 'distance-time':
+        return [
+          {
+            id: 'zaf-jpn',
+            label: 'South Africa → Japan',
+            run: () => {
+              setFromCode('ZAF');
+              setToCode('JPN');
+              setSimLon(139);
+              setIsPlaying(true);
+            },
+          },
+          {
+            id: 'gbr-usa',
+            label: 'Transatlantic Arc',
+            run: () => {
+              setFromCode('GBR');
+              setToCode('USA');
+              setSimLon(-74);
+              setIsPlaying(true);
+            },
+          },
+          {
+            id: 'bra-aus',
+            label: 'Southern Hemisphere Hop',
+            run: () => {
+              setFromCode('BRA');
+              setToCode('AUS');
+              setSimLon(151);
+              setIsPlaying(true);
+            },
+          },
+        ];
+      case 'protect':
+        return [];
+    }
+  }, [activeTab]);
+
   return (
     <AnimatePresence>
       {open && (
@@ -435,10 +641,14 @@ export function KidPlanetLabModal({
               })}
             </nav>
 
-            {/* Main Studio Workspace: Dominant 3D Viewport (Left 7 cols) + Tactile Controls & Brief (Right 5 cols) */}
+            {/* Main Studio Workspace: Dominant 3D Viewport + Tactile Controls & Brief */}
             <div className="grid min-h-0 flex-1 grid-cols-1 overflow-y-auto lg:grid-cols-12 lg:overflow-hidden">
               {/* LEFT COLUMN: Unified Three.js 3D Stage + Live Telemetry Strip */}
-              <div className="flex flex-col gap-3 p-4 sm:p-5 lg:col-span-7 lg:min-h-0 lg:border-r lg:border-slate-200 dark:lg:border-slate-800">
+              <div
+                className={`flex flex-col gap-3 p-3.5 sm:p-5 lg:min-h-0 lg:border-r lg:border-slate-200 dark:lg:border-slate-800 ${
+                  isStageExpanded ? 'lg:col-span-8' : 'lg:col-span-7'
+                }`}
+              >
                 <div className="flex-1 lg:min-h-0">
                   <PlanetLabThreeStage
                     activeTab={activeTab}
@@ -463,6 +673,11 @@ export function KidPlanetLabModal({
                     totalPledges={EARTH_PROTECTOR_ACTIONS.length}
                     isPlaying={isPlaying}
                     onTogglePlaying={() => setIsPlaying((p) => !p)}
+                    simSpeed={simSpeed}
+                    onChangeSimSpeed={setSimSpeed}
+                    isStageExpanded={isStageExpanded}
+                    onToggleStageExpanded={() => setIsStageExpanded((v) => !v)}
+                    cameraResetSignal={cameraResetSignal}
                     onAnimateHour={setSimHour}
                     onAnimateMonth={setSimMonth}
                   />
@@ -487,7 +702,48 @@ export function KidPlanetLabModal({
               </div>
 
               {/* RIGHT COLUMN: Scrollable Parameter Console & Scientific Briefing */}
-              <div className="flex flex-col gap-5 p-4 sm:p-5 lg:col-span-5 lg:min-h-0 lg:overflow-y-auto">
+              <div
+                className={`flex flex-col gap-4 p-4 sm:p-5 lg:min-h-0 lg:overflow-y-auto ${
+                  isStageExpanded ? 'lg:col-span-4' : 'lg:col-span-5'
+                }`}
+              >
+                {/* Guided Interactive Experiments Bar */}
+                {guidedExperiments.length > 0 && (
+                  <div className="rounded-xl border border-sky-500/20 bg-sky-50/50 p-3 dark:border-sky-400/20 dark:bg-sky-950/25">
+                    <div className="mb-2 flex items-center justify-between gap-2">
+                      <span className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-sky-700 dark:text-sky-300">
+                        <FlaskConical className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                        <span>Try an Experiment</span>
+                      </span>
+                      <span className="hidden text-[10px] font-medium text-slate-500 sm:inline dark:text-slate-400">
+                        Space · Play/Pause · R · Reset
+                      </span>
+                    </div>
+                    <div className="flex flex-wrap gap-1.5">
+                      {guidedExperiments.map((exp) => {
+                        const isActiveExp = activeExperimentId === exp.id;
+                        return (
+                          <button
+                            key={exp.id}
+                            type="button"
+                            onClick={() => {
+                              setActiveExperimentId(exp.id);
+                              exp.run();
+                            }}
+                            className={`min-h-[32px] whitespace-nowrap rounded-lg border px-2.5 py-1 text-xs font-semibold transition-all ${
+                              isActiveExp
+                                ? 'border-sky-500 bg-sky-500 text-slate-950 shadow-sm'
+                                : 'border-slate-200 bg-white text-slate-700 hover:border-sky-400 hover:text-sky-700 dark:border-slate-700 dark:bg-slate-900/90 dark:text-slate-200 dark:hover:border-sky-400/70 dark:hover:text-sky-300'
+                            }`}
+                          >
+                            {exp.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+
                 {/* ==================== 1. INSIDE EARTH ==================== */}
                 {activeTab === 'inside' && (
                   <div className="space-y-4">
@@ -545,6 +801,42 @@ export function KidPlanetLabModal({
                         >
                           Exploded Specimen
                         </button>
+                      </div>
+                    </div>
+
+                    {/* Planetary Radius Depth & Thermal Scale Bar */}
+                    <div className="rounded-xl border border-slate-200 bg-white p-3.5 dark:border-slate-800 dark:bg-slate-900/70">
+                      <div className="mb-2 flex items-center justify-between text-[11px]">
+                        <span className="font-semibold text-slate-700 dark:text-slate-200">
+                          Surface to Center Depth (0 → 6,371 km)
+                        </span>
+                        <span className="font-mono font-semibold tabular-nums text-amber-600 dark:text-amber-300">
+                          {activeLayer.tempLabel}
+                        </span>
+                      </div>
+                      <div className="flex h-3 w-full overflow-hidden rounded-md bg-slate-200 dark:bg-slate-800">
+                        {(
+                          [
+                            { id: 'crust', pct: 6, color: '#0ea5e9' },
+                            { id: 'mantle', pct: 44, color: '#ea580c' },
+                            { id: 'outer-core', pct: 32, color: '#f59e0b' },
+                            { id: 'inner-core', pct: 18, color: '#fde047' },
+                          ] as const
+                        ).map((seg) => {
+                          const active = selectedLayerId === seg.id;
+                          return (
+                            <button
+                              key={seg.id}
+                              type="button"
+                              onClick={() => setSelectedLayerId(seg.id)}
+                              aria-label={`Select ${seg.id.replace('-', ' ')}`}
+                              style={{ width: `${seg.pct}%`, backgroundColor: seg.color }}
+                              className={`h-full transition-opacity ${
+                                active ? 'opacity-100 ring-2 ring-inset ring-white' : 'opacity-45 hover:opacity-80'
+                              }`}
+                            />
+                          );
+                        })}
                       </div>
                     </div>
 
@@ -800,6 +1092,24 @@ export function KidPlanetLabModal({
                             {p.label}
                           </button>
                         ))}
+                      </div>
+
+                      {/* Visual 24-Hour Daylight vs Night Photoperiod Bar */}
+                      <div className="mt-3 border-t border-slate-100 pt-3 dark:border-slate-800">
+                        <div className="mb-1.5 flex items-center justify-between text-[11px]">
+                          <span className="font-semibold text-slate-600 dark:text-slate-300">
+                            Daylight at {Math.abs(simLat)}°{simLat >= 0 ? 'N' : 'S'}
+                          </span>
+                          <span className="font-mono font-bold tabular-nums text-amber-600 dark:text-amber-300">
+                            {seasonInfo.daylightHoursAtLat}h day · {(24 - seasonInfo.daylightHoursAtLat).toFixed(1)}h night
+                          </span>
+                        </div>
+                        <div className="flex h-2 w-full overflow-hidden rounded-full bg-slate-800">
+                          <div
+                            className="h-full bg-gradient-to-r from-amber-400 to-sky-400 transition-[width] duration-300"
+                            style={{ width: `${Math.min(100, Math.max(0, (seasonInfo.daylightHoursAtLat / 24) * 100))}%` }}
+                          />
+                        </div>
                       </div>
 
                       <div className="mt-3 grid grid-cols-2 gap-2 border-t border-slate-100 pt-3 text-xs dark:border-slate-800">

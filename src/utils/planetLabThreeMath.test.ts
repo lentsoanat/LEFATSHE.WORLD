@@ -56,13 +56,22 @@ test('computeOrbitEarthPosition places June at -X (North tilts toward Sun) and D
   assert.ok(Math.abs(jun.z) < 1e-6);
 });
 
-test('computeSunDirectionForHour returns unit vector facing +Z at solar noon', () => {
+test('computeSunDirectionForHour places sunrise in East (+X), noon at +Z, sunset in West (-X), midnight at -Z', () => {
+  const sunriseEq = computeSunDirectionForHour(6, 0);
+  assert.ok(Math.abs(sunriseEq.x - 1) < 1e-6);
+  assert.ok(Math.abs(sunriseEq.z) < 1e-6);
+
   const noonEq = computeSunDirectionForHour(12, 0);
   assert.ok(Math.abs(noonEq.z - 1) < 1e-6);
   assert.ok(Math.abs(noonEq.x) < 1e-6);
 
+  const sunsetEq = computeSunDirectionForHour(18, 0);
+  assert.ok(Math.abs(sunsetEq.x + 1) < 1e-6);
+  assert.ok(Math.abs(sunsetEq.z) < 1e-6);
+
   const midnightEq = computeSunDirectionForHour(0, 0);
   assert.ok(Math.abs(midnightEq.z + 1) < 1e-6);
+  assert.ok(Math.abs(midnightEq.x) < 1e-6);
 });
 
 test('altitudeKmToNormalizedHeight is strictly monotonic from 0 km to 600 km', () => {

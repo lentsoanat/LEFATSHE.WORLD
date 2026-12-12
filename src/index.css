@@ -267,6 +267,39 @@
   -webkit-backdrop-filter: none;
 }
 
+/* Mobile & touch thermal protection: avoid live backdrop-filter blur compositing over active WebGL canvases */
+@media (max-width: 767px), (pointer: coarse) {
+  .glass-panel,
+  .liquid-glass,
+  .liquid-glass-nav,
+  .liquid-glass-card {
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+  }
+  .liquid-glass,
+  .liquid-glass-card {
+    background: linear-gradient(
+      148deg,
+      rgba(255, 255, 255, 0.93) 0%,
+      rgba(242, 249, 255, 0.91) 100%
+    );
+  }
+  .liquid-glass-nav {
+    background: rgba(246, 251, 255, 0.95);
+  }
+  .dark .liquid-glass,
+  .dark .liquid-glass-card {
+    background: linear-gradient(
+      148deg,
+      rgba(14, 24, 44, 0.9) 0%,
+      rgba(8, 15, 30, 0.93) 100%
+    );
+  }
+  .dark .liquid-glass-nav {
+    background: rgba(9, 16, 32, 0.94);
+  }
+}
+
 /* Frosted high-legibility glass data surface for dense charts, workforce profiles & tables */
 .content-surface {
   background: linear-gradient(155deg, rgba(255, 255, 255, 0.88) 0%, rgba(246, 250, 255, 0.82) 100%);

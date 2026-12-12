@@ -18,6 +18,7 @@ import {
   type SolarPlanetSpec,
 } from '../utils/solarSystemIntro';
 import { acquireWebGL2Context, detectWebGLCapability } from '../utils/webglSupport';
+import { detectThermalPerformanceProfile, scaleSegments } from '../utils/devicePerformance';
 
 export interface SolarSystemIntroCanvasProps {
   width: number;
@@ -55,17 +56,20 @@ function seededRand(seed: number): () => number {
 function createPlanetTexture(
   planet: SolarPlanetSpec,
   maxAnisotropy: number,
-  palette: SolarIntroThemePalette
+  palette: SolarIntroThemePalette,
+  textureScale = 1
 ): THREE.CanvasTexture {
+  const s = Math.max(0.5, Math.min(1, textureScale));
   const w = planet.isEarth ? 1024 : 320;
   const h = planet.isEarth ? 512 : 160;
   const canvas = document.createElement('canvas');
-  canvas.width = w;
-  canvas.height = h;
+  canvas.width = Math.round(w * s);
+  canvas.height = Math.round(h * s);
   const ctx = canvas.getContext('2d');
   const rand = seededRand(planet.order * 9173 + 41);
 
   if (ctx) {
+    if (s !== 1) ctx.scale(s, s);
     if (planet.isEarth) {
       const grad = ctx.createLinearGradient(0, 0, 0, h);
       const stops = palette.earthOceanStops;
@@ -277,9 +281,10 @@ function createPlanetTexture(
  * Generates a subtle procedural ocean-current wave bump map for hero Earth so sunlight
  * catches realistic water micro-texture across the spinning blue globe.
  */
-function createOceanBumpTexture(maxAnisotropy: number): THREE.CanvasTexture {
-  const w = 512;
-  const h = 256;
+function createOceanBumpTexture(maxAnisotropy: number, textureScale = 1): THREE.CanvasTexture {
+  const s = Math.max(0.5, Math.min(1, textureScale));
+  const w = Math.round(512 * s);
+  const h = Math.round(256 * s);
   const canvas = document.createElement('canvas');
   canvas.width = w;
   canvas.height = h;
@@ -288,11 +293,12 @@ function createOceanBumpTexture(maxAnisotropy: number): THREE.CanvasTexture {
   if (ctx) {
     ctx.fillStyle = '#808080';
     ctx.fillRect(0, 0, w, h);
-    for (let i = 0; i < 160; i++) {
+    const waveCount = Math.round(160 * (0.6 + 0.4 * s));
+    for (let i = 0; i < waveCount; i++) {
       const cx = rand() * w;
-      const cy = 12 + rand() * (h - 24);
-      const rx = 18 + rand() * 54;
-      const ry = 3 + rand() * 9;
+      const cy = 12 * s + rand() * (h - 24 * s);
+      const rx = (18 + rand() * 54) * s;
+      const ry = (3 + rand() * 9) * s;
       const bright = rand() > 0.5 ? 205 : 65;
       const alpha = 0.14 + rand() * 0.18;
       const draw = (ox: number) => {
@@ -324,15 +330,17 @@ function createOceanBumpTexture(maxAnisotropy: number): THREE.CanvasTexture {
 /**
  * Generates a natural, photorealistic cratered lunar albedo texture for Earth's orbiting Moon.
  */
-function createMoonTexture(maxAnisotropy: number): THREE.CanvasTexture {
+function createMoonTexture(maxAnisotropy: number, textureScale = 1): THREE.CanvasTexture {
+  const s = Math.max(0.5, Math.min(1, textureScale));
   const w = 512;
   const h = 256;
   const canvas = document.createElement('canvas');
-  canvas.width = w;
-  canvas.height = h;
+  canvas.width = Math.round(w * s);
+  canvas.height = Math.round(h * s);
   const ctx = canvas.getContext('2d');
   const rand = seededRand(1969);
   if (ctx) {
+    if (s !== 1) ctx.scale(s, s);
     // Soft warm-silver lunar regolith base gradient
     const baseGrad = ctx.createLinearGradient(0, 0, 0, h);
     baseGrad.addColorStop(0, '#C7CBD2');
@@ -569,9 +577,14 @@ function createAnamorphicFlareTexture(isLight: boolean): THREE.CanvasTexture {
 /**
  * Generates high-detail swirling trade-wind clouds & cyclone wisps around primordial blue Earth.
  */
-function createPrimordialMistTexture(isLight: boolean, maxAnisotropy: number): THREE.CanvasTexture {
-  const w = 512;
-  const h = 256;
+function createPrimordialMistTexture(
+  isLight: boolean,
+  maxAnisotropy: number,
+  textureScale = 1
+): THREE.CanvasTexture {
+  const s = Math.max(0.5, Math.min(1, textureScale));
+  const w = Math.round(512 * s);
+  const h = Math.round(256 * s);
   const canvas = document.createElement('canvas');
   canvas.width = w;
   canvas.height = h;
@@ -581,11 +594,12 @@ function createPrimordialMistTexture(isLight: boolean, maxAnisotropy: number): T
     ctx.clearRect(0, 0, w, h);
     const rgb = isLight ? '255, 255, 255' : '224, 242, 254';
     // Equatorial trade-wind bands & atmospheric cyclone swirls
-    for (let i = 0; i < 140; i++) {
+    const wispCount = Math.round(140 * (0.6 + 0.4 * s));
+    for (let i = 0; i < wispCount; i++) {
       const cx = rand() * w;
-      const cy = 18 + rand() * (h - 36);
-      const rx = 18 + rand() * 54;
-      const ry = 3 + rand() * 9.5;
+      const cy = 18 * s + rand() * (h - 36 * s);
+      const rx = (18 + rand() * 54) * s;
+      const ry = (3 + rand() * 9.5) * s;
       const alpha = (isLight ? 0.14 : 0.11) + rand() * 0.15;
       const tilt = (rand() - 0.5) * 0.34;
       const draw = (ox: number) => {
@@ -947,6 +961,7 @@ export function SolarSystemIntroCanvas({
 
     const capability = detectWebGLCapability();
     const isSoftwareGl = capability.isSoftwareGl;
+    const thermal = detectThermalPerformanceProfile(isSoftwareGl);
 
     const canvas = document.createElement('canvas');
     canvas.style.display = 'block';
@@ -956,8 +971,8 @@ export function SolarSystemIntroCanvas({
     const glContext = capability.supported
       ? acquireWebGL2Context(canvas, {
           alpha: true,
-          antialias: !isSoftwareGl,
-          powerPreference: 'high-performance',
+          antialias: thermal.antialias,
+          powerPreference: thermal.powerPreference,
         })
       : null;
 
@@ -977,7 +992,7 @@ export function SolarSystemIntroCanvas({
         const activePalette = getSolarIntroThemePalette(p.visualTheme);
         const w = Math.max(1, p.width);
         const h = Math.max(1, p.height);
-        const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
+        const dpr = thermal.effectiveDpr;
         if (canvas.width !== Math.round(w * dpr) || canvas.height !== Math.round(h * dpr)) {
           canvas.width = Math.round(w * dpr);
           canvas.height = Math.round(h * dpr);
@@ -1117,20 +1132,18 @@ export function SolarSystemIntroCanvas({
 
     const initW = Math.max(1, propsRef.current.width);
     const initH = Math.max(1, propsRef.current.height);
-    const isCompactViewport = Math.min(initW, initH) < 640;
-    const targetDpr = isSoftwareGl
-      ? 1
-      : Math.min(window.devicePixelRatio || 1, isCompactViewport ? 1.5 : 2);
-    const starCount = isCompactViewport ? 1450 : STAR_COUNT;
-    const asteroidCount = isCompactViewport ? 220 : ASTEROID_COUNT;
-    const warpCount = isCompactViewport ? 120 : WARP_STREAK_COUNT;
+    const isCompactViewport = Math.min(initW, initH) < 640 || thermal.isMobileOrCompact;
+    const targetDpr = thermal.effectiveDpr;
+    const starCount = Math.max(480, Math.round(STAR_COUNT * thermal.particleScale));
+    const asteroidCount = Math.max(80, Math.round(ASTEROID_COUNT * thermal.particleScale));
+    const warpCount = Math.max(64, Math.round(WARP_STREAK_COUNT * thermal.particleScale));
 
     const renderer = new THREE.WebGLRenderer({
       canvas,
       context: glContext,
-      antialias: !isSoftwareGl,
+      antialias: thermal.antialias,
       alpha: true,
-      powerPreference: 'high-performance',
+      powerPreference: thermal.powerPreference,
     });
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -1152,7 +1165,7 @@ export function SolarSystemIntroCanvas({
     const camera = new THREE.PerspectiveCamera(BASE_CAMERA_FOV_DEG, initW / initH, 0.15, 2200);
     scene.add(camera);
 
-    const maxAnisotropy = renderer.capabilities.getMaxAnisotropy();
+    const maxAnisotropy = Math.min(thermal.maxAnisotropy, renderer.capabilities.getMaxAnisotropy());
 
     const disposables: Array<{ dispose: () => void }> = [];
     const track = <T extends { dispose: () => void }>(res: T): T => {
@@ -1161,7 +1174,13 @@ export function SolarSystemIntroCanvas({
     };
 
     // ---- 0. Panoramic Procedural Sky Dome (Milky Way in Dark / Painterly Sunlit Sky in Light) ----
-    const skyDomeGeo = track(new THREE.SphereGeometry(1220, 36, 24));
+    const skyDomeGeo = track(
+      new THREE.SphereGeometry(
+        1220,
+        scaleSegments(36, thermal.geometryScale, 20),
+        scaleSegments(24, thermal.geometryScale, 14)
+      )
+    );
     const skyDomeMat = track(
       new THREE.ShaderMaterial({
         uniforms: {
@@ -1173,6 +1192,7 @@ export function SolarSystemIntroCanvas({
           uMilkyStrength: { value: palette.skyMilkyWayStrength },
           uBlendToBg: { value: 0 },
           uIsLight: { value: palette.isLight ? 1.0 : 0.0 },
+          uLowDetail: { value: thermal.enableComplexShaders ? 0.0 : 1.0 },
           uTime: { value: 0 },
         },
         vertexShader: `
@@ -1191,6 +1211,7 @@ export function SolarSystemIntroCanvas({
           uniform float uMilkyStrength;
           uniform float uBlendToBg;
           uniform float uIsLight;
+          uniform float uLowDetail;
           uniform float uTime;
           varying vec3 vDir;
 
@@ -1222,7 +1243,7 @@ export function SolarSystemIntroCanvas({
             float band = exp(-galPlane * galPlane * 12.5);
             vec3 drift = vec3(uTime * 0.012, -uTime * 0.008, uTime * 0.010);
             float n1 = noise3(d * 4.2 + drift);
-            float n2 = noise3(d * 9.6 + vec3(2.4, -1.7, 3.1) - drift * 0.7);
+            float n2 = uLowDetail > 0.5 ? n1 : noise3(d * 9.6 + vec3(2.4, -1.7, 3.1) - drift * 0.7);
             float dust = smoothstep(0.28, 0.82, n1 * 0.65 + n2 * 0.35);
 
             if (uIsLight > 0.5) {
@@ -1232,7 +1253,7 @@ export function SolarSystemIntroCanvas({
               col += uNebulaB * pow(max(0.0, dot(d, normalize(vec3(-0.2, 0.15, -0.95)))), 3.6) * 0.21;
             } else {
               // Deep sapphire & violet Milky Way cloud glow with warm golden galactic core & dust rifts
-              float rift = smoothstep(0.40, 0.72, noise3(d * 14.5 + drift * 0.5));
+              float rift = uLowDetail > 0.5 ? 0.32 : smoothstep(0.40, 0.72, noise3(d * 14.5 + drift * 0.5));
               float coreDir = pow(max(0.0, dot(d, normalize(vec3(-0.55, 0.18, -0.81)))), 6.0);
               float shimmer = 0.92 + 0.08 * sin(uTime * 0.65 + n2 * 6.2);
               vec3 milky = mix(uNebulaA, uNebulaB, n2) * band * (0.45 + 0.55 * dust) * (1.0 - 0.42 * rift);
@@ -1371,7 +1392,7 @@ export function SolarSystemIntroCanvas({
     scene.add(starPoints);
 
     // ---- 1a. Foreground 3D Parallax Cosmic Dust Motes (vivid depth cues during orbital fly-through) ----
-    const dustCount = isCompactViewport ? 180 : 320;
+    const dustCount = Math.max(90, Math.round(320 * thermal.particleScale));
     const dustPositions = new Float32Array(dustCount * 3);
     const dustSizes = new Float32Array(dustCount);
     const dustPhases = new Float32Array(dustCount);
@@ -1584,12 +1605,19 @@ export function SolarSystemIntroCanvas({
 
     // ---- 2. The Sun (Animated Granulated Photosphere + Volumetric Corona Shell + Rays + Anamorphic Flare) ----
     const sunGroup = new THREE.Group();
-    const sunGeo = track(new THREE.SphereGeometry(SUN_RADIUS, 44, 34));
+    const sunGeo = track(
+      new THREE.SphereGeometry(
+        SUN_RADIUS,
+        scaleSegments(44, thermal.geometryScale, 24),
+        scaleSegments(34, thermal.geometryScale, 18)
+      )
+    );
     const sunPlasmaMat = track(
       new THREE.ShaderMaterial({
         uniforms: {
           uTime: { value: 0 },
           uOpacity: { value: 1 },
+          uLowDetail: { value: thermal.enableComplexShaders ? 0.0 : 1.0 },
         },
         transparent: true,
         depthWrite: true,
@@ -1608,6 +1636,7 @@ export function SolarSystemIntroCanvas({
         fragmentShader: `
           uniform float uTime;
           uniform float uOpacity;
+          uniform float uLowDetail;
           varying vec3 vNormal;
           varying vec3 vPos;
           varying vec3 vViewPos;
@@ -1635,11 +1664,11 @@ export function SolarSystemIntroCanvas({
             vec3 q = vPos * 5.1 + vec3(uTime * 0.22, -uTime * 0.14, uTime * 0.16);
             float n1 = noise3(q);
             float n2 = noise3(q * 2.4 - vec3(uTime * 0.28, uTime * 0.18, -uTime * 0.12));
-            float n3 = noise3(q * 5.6 + vec3(-uTime * 0.2, uTime * 0.26, uTime * 0.15));
+            float n3 = uLowDetail > 0.5 ? n2 : noise3(q * 5.6 + vec3(-uTime * 0.2, uTime * 0.26, uTime * 0.15));
             float n = n1 * 0.48 + n2 * 0.34 + n3 * 0.18;
 
             // Subtle dark solar magnetic sunspots & bright faculae filaments
-            float spotNoise = noise3(vPos * 3.4 + vec3(uTime * 0.08, 0.0, -uTime * 0.06));
+            float spotNoise = uLowDetail > 0.5 ? n1 : noise3(vPos * 3.4 + vec3(uTime * 0.08, 0.0, -uTime * 0.06));
             float sunspot = smoothstep(0.19, 0.07, spotNoise) * smoothstep(0.68, 0.22, abs(vPos.y));
 
             vec3 viewDir = normalize(-vViewPos);
@@ -1665,7 +1694,13 @@ export function SolarSystemIntroCanvas({
     sunGroup.add(sunMesh);
 
     // Volumetric animated chromosphere prominence shell around the Sun's limb
-    const sunCoronaGeo = track(new THREE.SphereGeometry(SUN_RADIUS * 1.19, 36, 26));
+    const sunCoronaGeo = track(
+      new THREE.SphereGeometry(
+        SUN_RADIUS * 1.19,
+        scaleSegments(36, thermal.geometryScale, 20),
+        scaleSegments(26, thermal.geometryScale, 16)
+      )
+    );
     const sunCoronaMat = track(
       new THREE.ShaderMaterial({
         uniforms: {
@@ -1820,49 +1855,61 @@ export function SolarSystemIntroCanvas({
     scene.add(beltGroup);
 
     // ---- 4. All 9 Orbiting Planets, Orbital Guides, Glowing Comet-Trails & Earth's Moon ----
-    const sharedUnitSphere = track(new THREE.SphereGeometry(1, isCompactViewport ? 24 : 30, isCompactViewport ? 18 : 24));
+    const sharedUnitSphere = track(
+      new THREE.SphereGeometry(
+        1,
+        scaleSegments(30, thermal.geometryScale, 18),
+        scaleSegments(24, thermal.geometryScale, 14)
+      )
+    );
     const earthSphereGeo = track(
       new THREE.SphereGeometry(
         EARTH_PLANET_SPEC.radius,
-        isCompactViewport ? 48 : 64,
-        isCompactViewport ? 36 : 48
+        scaleSegments(64, thermal.geometryScale, 36),
+        scaleSegments(48, thermal.geometryScale, 26)
       )
     );
     const earthMistGeo = track(
       new THREE.SphereGeometry(
         EARTH_PLANET_SPEC.radius * 1.014,
-        isCompactViewport ? 36 : 48,
-        isCompactViewport ? 28 : 36
+        scaleSegments(48, thermal.geometryScale, 28),
+        scaleSegments(36, thermal.geometryScale, 20)
       )
     );
     const earthAuroraGeo = track(
       new THREE.SphereGeometry(
         EARTH_PLANET_SPEC.radius * 1.022,
-        isCompactViewport ? 32 : 44,
-        isCompactViewport ? 20 : 28
+        scaleSegments(44, thermal.geometryScale, 24),
+        scaleSegments(28, thermal.geometryScale, 16)
       )
     );
     const earthInnerRimGeo = track(
       new THREE.SphereGeometry(
         EARTH_PLANET_SPEC.radius * 1.006,
-        isCompactViewport ? 36 : 48,
-        isCompactViewport ? 28 : 36
+        scaleSegments(48, thermal.geometryScale, 28),
+        scaleSegments(36, thermal.geometryScale, 20)
       )
     );
     const earthOuterHaloGeo = track(
       new THREE.SphereGeometry(
         EARTH_PLANET_SPEC.radius * 1.19,
-        isCompactViewport ? 36 : 48,
-        isCompactViewport ? 28 : 36
+        scaleSegments(48, thermal.geometryScale, 28),
+        scaleSegments(36, thermal.geometryScale, 20)
       )
     );
-    const moonSphereGeo = track(new THREE.SphereGeometry(MOON_RADIUS, 28, 22));
+    const moonSphereGeo = track(
+      new THREE.SphereGeometry(
+        MOON_RADIUS,
+        scaleSegments(28, thermal.geometryScale, 18),
+        scaleSegments(22, thermal.geometryScale, 14)
+      )
+    );
 
     const saturnRingTex = track(createPlanetRingTexture(true));
     const uranusRingTex = track(createPlanetRingTexture(false));
     const earthBeaconTex = track(createEarthBeaconTexture(palette.isLight));
-    const oceanBumpTex = track(createOceanBumpTexture(maxAnisotropy));
-    const moonTex = track(createMoonTexture(maxAnisotropy));
+    const oceanBumpTex = track(createOceanBumpTexture(maxAnisotropy, thermal.textureScale));
+    const moonTex = track(createMoonTexture(maxAnisotropy, thermal.textureScale));
 
     const moonMat = track(
       new THREE.MeshStandardMaterial({
@@ -1963,7 +2010,7 @@ export function SolarSystemIntroCanvas({
       scene.add(trail.line);
 
       const group = new THREE.Group();
-      const tex = track(createPlanetTexture(spec, maxAnisotropy, palette));
+      const tex = track(createPlanetTexture(spec, maxAnisotropy, palette, thermal.textureScale));
 
       let spinMesh: THREE.Mesh;
       let nonEarthMat: THREE.MeshStandardMaterial | undefined;
@@ -1997,7 +2044,9 @@ export function SolarSystemIntroCanvas({
         spinMesh.rotation.z = spec.axialTiltRad;
         group.add(spinMesh);
 
-        const mistTex = track(createPrimordialMistTexture(palette.isLight, maxAnisotropy));
+        const mistTex = track(
+          createPrimordialMistTexture(palette.isLight, maxAnisotropy, thermal.textureScale)
+        );
         const mistMat = track(
           new THREE.MeshStandardMaterial({
             map: mistTex,
@@ -2614,8 +2663,13 @@ export function SolarSystemIntroCanvas({
         const finalCapAlpha = capAlpha * state.canvasOpacity;
         capWrap.style.opacity = finalCapAlpha.toFixed(3);
         capWrap.style.transform = `translate3d(0, ${((1 - capAlpha) * 6).toFixed(1)}px, 0)`;
-        if (captionTelemetryRef.current) {
-          captionTelemetryRef.current.textContent = formatFlightTelemetry(progress, state.warpIntensity);
+        if (captionTelemetryRef.current && (frameIndex < 2 || elapsedSec - lastTelemetryUpdateSec >= 0.065)) {
+          lastTelemetryUpdateSec = elapsedSec;
+          const nextTelemetry = formatFlightTelemetry(progress, state.warpIntensity);
+          if (nextTelemetry !== lastTelemetryText) {
+            lastTelemetryText = nextTelemetry;
+            captionTelemetryRef.current.textContent = nextTelemetry;
+          }
         }
         if (progressBarRef.current) {
           const pct = Math.min(100, Math.max(0, (progress / 0.84) * 100));
@@ -2713,7 +2767,9 @@ export function SolarSystemIntroCanvas({
 
         if (state.orbitLinesOpacity > 0.006) {
           rig.trail.line.visible = true;
-          updateOrbitalCometTrail(rig.trail.positions, rig.trail.geo, rig.spec, progress, extraSec);
+          if (!isCompactViewport || frameIndex < 2 || frameIndex % 2 === 0) {
+            updateOrbitalCometTrail(rig.trail.positions, rig.trail.geo, rig.spec, progress, extraSec);
+          }
         } else {
           rig.trail.line.visible = false;
         }
@@ -2994,11 +3050,20 @@ export function SolarSystemIntroCanvas({
     }
 
     let smoothDtMs = 16.67;
+    let frameIndex = 0;
+    let lastTelemetryUpdateSec = -1;
+    let lastTelemetryText = '';
+    let isPageHidden = typeof document !== 'undefined' && document.hidden;
 
     const handleVisibilityChange = () => {
-      if (!document.hidden) {
+      isPageHidden = document.hidden;
+      if (!isPageHidden && !disposed && !finishedRef.current) {
         lastNow = performance.now();
         smoothDtMs = 16.67;
+        window.cancelAnimationFrame(frameId);
+        window.clearTimeout(frameId);
+        if (isSoftwareGl) afterDraw(tick, 40);
+        else frameId = window.requestAnimationFrame(tick);
       }
     };
     const handleContextLost = (ev: Event) => {
@@ -3015,15 +3080,16 @@ export function SolarSystemIntroCanvas({
     canvas.addEventListener('webglcontextlost', handleContextLost, false);
 
     function tick() {
-      if (disposed || finishedRef.current) return;
+      if (disposed || finishedRef.current || isPageHidden) return;
       const now = performance.now();
       const inHandoff = elapsedMs / SOLAR_INTRO_DURATION_MS >= HANDOFF_START_T;
-      const maxDtMs = isSoftwareGl ? (inHandoff ? 280 : 220) : 50;
+      const maxDtMs = isSoftwareGl ? (inHandoff ? 280 : 220) : frameIndex < 4 ? 20 : 46;
       const rawDtMs = Math.min(maxDtMs, Math.max(4, now - lastNow));
       lastNow = now;
+      frameIndex += 1;
       // Exponentially smooth frame delta on GPUs so isolated GC or timer blips never cause camera jumps
-      smoothDtMs = isSoftwareGl ? rawDtMs : smoothDtMs + (rawDtMs - smoothDtMs) * 0.28;
-      const dtMs = isSoftwareGl ? rawDtMs : Math.min(40, Math.max(4, smoothDtMs));
+      smoothDtMs = isSoftwareGl ? rawDtMs : smoothDtMs + (rawDtMs - smoothDtMs) * 0.22;
+      const dtMs = isSoftwareGl ? rawDtMs : Math.min(36, Math.max(4, smoothDtMs));
 
       const candidateProgress = Math.min(1, (elapsedMs + dtMs) / SOLAR_INTRO_DURATION_MS);
 
@@ -3063,8 +3129,10 @@ export function SolarSystemIntroCanvas({
     }
     renderFrame(0, 0.016, 0);
     lastNow = performance.now();
-    if (isSoftwareGl) afterDraw(tick);
-    else frameId = window.requestAnimationFrame(tick);
+    if (!isPageHidden) {
+      if (isSoftwareGl) afterDraw(tick);
+      else frameId = window.requestAnimationFrame(tick);
+    }
 
     return () => {
       disposed = true;

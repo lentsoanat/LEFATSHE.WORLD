@@ -21,6 +21,13 @@ export interface PlanetLabTextureBundle {
   dispose: () => void;
 }
 
+export interface PlanetLabTextureOptions {
+  /** Resolution multiplier (e.g. 0.5 on mobile/eco, 1 on desktop). */
+  textureScale?: number;
+  /** Maximum anisotropic filtering cap. */
+  maxAnisotropy?: number;
+}
+
 // Hand-crafted equirectangular coastline polygons ([lon, lat]) for crisp, recognizable continents
 // with zero external network dependencies.
 export const CONTINENT_POLYGONS: ReadonlyArray<{
@@ -188,9 +195,9 @@ function hash2(x: number, y: number): number {
   return s - Math.floor(s);
 }
 
-function createEarthDayTexture(maxAniso: number): THREE.CanvasTexture {
-  const w = 1024;
-  const h = 512;
+function createEarthDayTexture(maxAniso: number, scale: number): THREE.CanvasTexture {
+  const w = Math.round(1024 * scale);
+  const h = Math.round(512 * scale);
   const canvas = document.createElement('canvas');
   canvas.width = w;
   canvas.height = h;
@@ -211,7 +218,7 @@ function createEarthDayTexture(maxAniso: number): THREE.CanvasTexture {
   // Subtle abyssal ocean texture & mid-ocean ridge bathymetry shimmer
   ctx.save();
   ctx.strokeStyle = 'rgba(42, 138, 204, 0.16)';
-  ctx.lineWidth = 7;
+  ctx.lineWidth = Math.max(2, 7 * scale);
   ctx.lineCap = 'round';
   ctx.beginPath();
   // Mid-Atlantic Ridge S-curve
@@ -226,13 +233,14 @@ function createEarthDayTexture(maxAniso: number): THREE.CanvasTexture {
   });
   ctx.stroke();
 
-  // Soft ocean current currents & depth variations
-  for (let i = 0; i < 60; i++) {
+  // Soft ocean current & depth variations
+  const currentBlobs = Math.round(60 * Math.max(0.5, scale));
+  for (let i = 0; i < currentBlobs; i++) {
     const cx = hash2(i, 1.3) * w;
     const cy = (0.12 + hash2(i, 2.7) * 0.76) * h;
-    const rx = 34 + hash2(i, 4.1) * 90;
-    const ry = 14 + hash2(i, 5.9) * 34;
-    const g = ctx.createRadialGradient(cx, cy, 2, cx, cy, rx);
+    const rx = (34 + hash2(i, 4.1) * 90) * scale;
+    const ry = (14 + hash2(i, 5.9) * 34) * scale;
+    const g = ctx.createRadialGradient(cx, cy, Math.max(1, 2 * scale), cx, cy, rx);
     g.addColorStop(0, i % 2 === 0 ? 'rgba(28, 118, 186, 0.11)' : 'rgba(3, 18, 42, 0.18)');
     g.addColorStop(1, 'rgba(0, 0, 0, 0)');
     ctx.fillStyle = g;
@@ -249,10 +257,10 @@ function createEarthDayTexture(maxAniso: number): THREE.CanvasTexture {
   for (const poly of CONTINENT_POLYGONS) {
     traceContinentPath(ctx, poly.coords, w, h);
     ctx.strokeStyle = 'rgba(34, 184, 214, 0.24)';
-    ctx.lineWidth = 10;
+    ctx.lineWidth = Math.max(3, 10 * scale);
     ctx.stroke();
     ctx.strokeStyle = 'rgba(56, 212, 232, 0.28)';
-    ctx.lineWidth = 4;
+    ctx.lineWidth = Math.max(1.5, 4 * scale);
     ctx.stroke();
   }
   ctx.restore();
@@ -335,10 +343,11 @@ function createEarthDayTexture(maxAniso: number): THREE.CanvasTexture {
   paintBiomeBlob(-42, 73, 18, 13, 'rgba(238, 246, 252, 0.95)');
 
   // Fine organic terrain grain speckles for tactile realism
-  for (let i = 0; i < 900; i++) {
+  const grainCount = Math.round(900 * Math.max(0.45, scale));
+  for (let i = 0; i < grainCount; i++) {
     const gx = hash2(i, 9.1) * w;
     const gy = hash2(i, 13.7) * h;
-    const r = 1.5 + hash2(i, 17.3) * 5;
+    const r = Math.max(1, (1.5 + hash2(i, 17.3) * 5) * scale);
     ctx.fillStyle =
       i % 2 === 0 ? 'rgba(255, 255, 255, 0.06)' : 'rgba(12, 34, 18, 0.08)';
     ctx.beginPath();
@@ -367,9 +376,9 @@ function createEarthDayTexture(maxAniso: number): THREE.CanvasTexture {
   return tex;
 }
 
-function createEarthRoughnessTexture(maxAniso: number): THREE.CanvasTexture {
-  const w = 512;
-  const h = 256;
+function createEarthRoughnessTexture(maxAniso: number, scale: number): THREE.CanvasTexture {
+  const w = Math.round(512 * scale);
+  const h = Math.round(256 * scale);
   const canvas = document.createElement('canvas');
   canvas.width = w;
   canvas.height = h;
@@ -395,9 +404,9 @@ function createEarthRoughnessTexture(maxAniso: number): THREE.CanvasTexture {
   return tex;
 }
 
-function createEarthBumpTexture(maxAniso: number): THREE.CanvasTexture {
-  const w = 512;
-  const h = 256;
+function createEarthBumpTexture(maxAniso: number, scale: number): THREE.CanvasTexture {
+  const w = Math.round(512 * scale);
+  const h = Math.round(256 * scale);
   const canvas = document.createElement('canvas');
   canvas.width = w;
   canvas.height = h;
@@ -445,9 +454,9 @@ function createEarthBumpTexture(maxAniso: number): THREE.CanvasTexture {
   return tex;
 }
 
-function createEarthNightLightsTexture(maxAniso: number): THREE.CanvasTexture {
-  const w = 1024;
-  const h = 512;
+function createEarthNightLightsTexture(maxAniso: number, scale: number): THREE.CanvasTexture {
+  const w = Math.round(1024 * scale);
+  const h = Math.round(512 * scale);
   const canvas = document.createElement('canvas');
   canvas.width = w;
   canvas.height = h;
@@ -469,8 +478,10 @@ function createEarthNightLightsTexture(maxAniso: number): THREE.CanvasTexture {
   }
   ctx.clip();
 
+  const sparksPerCluster = Math.max(6, Math.round(14 * scale));
   for (let idx = 0; idx < CITY_LIGHT_CLUSTERS.length; idx++) {
-    const [lon, lat, rad, intensity] = CITY_LIGHT_CLUSTERS[idx];
+    const [lon, lat, rawRad, intensity] = CITY_LIGHT_CLUSTERS[idx];
+    const rad = Math.max(3, rawRad * scale);
     const cx = lonToX(lon, w);
     const cy = latToY(lat, h);
 
@@ -485,13 +496,14 @@ function createEarthNightLightsTexture(maxAniso: number): THREE.CanvasTexture {
     ctx.fill();
 
     // Crisp city pinpoint sparks around each metro corridor
-    for (let j = 0; j < 14; j++) {
+    for (let j = 0; j < sparksPerCluster; j++) {
       const ang = hash2(idx * 17 + j, 3.1) * Math.PI * 2;
       const dist = hash2(idx * 23 + j, 7.7) * rad * 0.82;
       const sx = cx + Math.cos(ang) * dist;
       const sy = cy + Math.sin(ang) * dist * 0.72;
       ctx.fillStyle = `rgba(255, 238, 186, ${0.65 + hash2(idx, j) * 0.35})`;
-      ctx.fillRect(sx, sy, 1.8, 1.8);
+      const dotSize = Math.max(1.2, 1.8 * scale);
+      ctx.fillRect(sx, sy, dotSize, dotSize);
     }
   }
   ctx.restore();
@@ -505,9 +517,9 @@ function createEarthNightLightsTexture(maxAniso: number): THREE.CanvasTexture {
   return tex;
 }
 
-function createEarthCloudsTexture(maxAniso: number): THREE.CanvasTexture {
-  const w = 1024;
-  const h = 512;
+function createEarthCloudsTexture(maxAniso: number, scale: number): THREE.CanvasTexture {
+  const w = Math.round(1024 * scale);
+  const h = Math.round(512 * scale);
   const canvas = document.createElement('canvas');
   canvas.width = w;
   canvas.height = h;
@@ -516,7 +528,8 @@ function createEarthCloudsTexture(maxAniso: number): THREE.CanvasTexture {
   ctx.clearRect(0, 0, w, h);
 
   // Equatorial ITCZ cloud wisps & mid-latitude cyclone swirls
-  for (let i = 0; i < 190; i++) {
+  const cloudCount = Math.round(190 * Math.max(0.55, scale));
+  for (let i = 0; i < cloudCount; i++) {
     const cx = hash2(i, 1.7) * w;
     // Favor equatorial band & mid-latitude storm tracks
     const bandChoice = i % 3;
@@ -526,8 +539,8 @@ function createEarthCloudsTexture(maxAniso: number): THREE.CanvasTexture {
         : bandChoice === 1
           ? h * (0.14 + hash2(i, 2.9) * 0.18)
           : h * (0.68 + hash2(i, 3.7) * 0.18);
-    const rx = 18 + hash2(i, 4.9) * 58;
-    const ry = 6 + hash2(i, 6.1) * 18;
+    const rx = (18 + hash2(i, 4.9) * 58) * scale;
+    const ry = (6 + hash2(i, 6.1) * 18) * scale;
     const alpha = 0.14 + hash2(i, 7.3) * 0.28;
     const rot = (hash2(i, 8.9) - 0.5) * 0.45;
 
@@ -554,8 +567,8 @@ function createEarthCloudsTexture(maxAniso: number): THREE.CanvasTexture {
   return tex;
 }
 
-function createMagmaTexture(maxAniso: number): THREE.CanvasTexture {
-  const size = 512;
+function createMagmaTexture(maxAniso: number, scale: number): THREE.CanvasTexture {
+  const size = Math.round(512 * scale);
   const canvas = document.createElement('canvas');
   canvas.width = size;
   canvas.height = size;
@@ -565,10 +578,11 @@ function createMagmaTexture(maxAniso: number): THREE.CanvasTexture {
   ctx.fillRect(0, 0, size, size);
 
   // Convective glowing magma cells (tiled smoothly across edges)
-  for (let i = 0; i < 85; i++) {
+  const cellCount = Math.round(85 * Math.max(0.55, scale));
+  for (let i = 0; i < cellCount; i++) {
     const cx = hash2(i, 11.2) * size;
     const cy = hash2(i, 19.8) * size;
-    const r = 22 + hash2(i, 29.4) * 56;
+    const r = (22 + hash2(i, 29.4) * 56) * scale;
 
     for (const ox of [-size, 0, size]) {
       for (const oy of [-size, 0, size]) {
@@ -576,9 +590,9 @@ function createMagmaTexture(maxAniso: number): THREE.CanvasTexture {
         const py = cy + oy;
         if (px + r < 0 || px - r > size || py + r < 0 || py - r > size) continue;
         const g = ctx.createRadialGradient(px, py, r * 0.06, px, py, r);
-        g.addColorStop(0, i % 3 === 0 ? 'rgba(255, 240, 148, 0.9)' : 'rgba(255, 160, 42, 0.85)');
-        g.addColorStop(0.45, 'rgba(234, 88, 12, 0.62)');
-        g.addColorStop(0.8, 'rgba(124, 24, 8, 0.25)');
+        g.addColorStop(0, i % 3 === 0 ? 'rgba(255, 244, 168, 0.94)' : 'rgba(255, 164, 46, 0.88)');
+        g.addColorStop(0.45, 'rgba(234, 88, 12, 0.65)');
+        g.addColorStop(0.8, 'rgba(124, 24, 8, 0.28)');
         g.addColorStop(1, 'rgba(60, 10, 4, 0)');
         ctx.fillStyle = g;
         ctx.beginPath();
@@ -597,9 +611,9 @@ function createMagmaTexture(maxAniso: number): THREE.CanvasTexture {
   return tex;
 }
 
-function createRockStrataTexture(maxAniso: number): THREE.CanvasTexture {
-  const w = 512;
-  const h = 256;
+function createRockStrataTexture(maxAniso: number, scale: number): THREE.CanvasTexture {
+  const w = Math.round(512 * scale);
+  const h = Math.round(256 * scale);
   const canvas = document.createElement('canvas');
   canvas.width = w;
   canvas.height = h;
@@ -622,10 +636,11 @@ function createRockStrataTexture(maxAniso: number): THREE.CanvasTexture {
   for (let row = 0; row < 16; row++) {
     const baseY = (row / 16) * h;
     ctx.strokeStyle = row % 2 === 0 ? 'rgba(255, 242, 224, 0.12)' : 'rgba(12, 16, 24, 0.18)';
-    ctx.lineWidth = 2 + (row % 3);
+    ctx.lineWidth = Math.max(1, (2 + (row % 3)) * scale);
     ctx.beginPath();
-    for (let x = 0; x <= w; x += 16) {
-      const wave = Math.sin((x / w) * Math.PI * 4 + row) * 3.5;
+    const step = Math.max(8, Math.round(16 * scale));
+    for (let x = 0; x <= w; x += step) {
+      const wave = Math.sin((x / w) * Math.PI * 4 + row) * 3.5 * scale;
       if (x === 0) ctx.moveTo(x, baseY + wave);
       else ctx.lineTo(x, baseY + wave);
     }
@@ -633,11 +648,12 @@ function createRockStrataTexture(maxAniso: number): THREE.CanvasTexture {
   }
 
   // Mineral speckle grain
-  for (let i = 0; i < 600; i++) {
+  const specks = Math.round(600 * Math.max(0.45, scale));
+  for (let i = 0; i < specks; i++) {
     const x = hash2(i, 4.4) * w;
     const y = hash2(i, 8.8) * h;
     ctx.fillStyle = i % 2 === 0 ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.12)';
-    ctx.fillRect(x, y, 2.2, 1.5);
+    ctx.fillRect(x, y, Math.max(1, 2.2 * scale), Math.max(1, 1.5 * scale));
   }
 
   const tex = new THREE.CanvasTexture(canvas);
@@ -649,8 +665,8 @@ function createRockStrataTexture(maxAniso: number): THREE.CanvasTexture {
   return tex;
 }
 
-function createSunSurfaceTexture(maxAniso: number): THREE.CanvasTexture {
-  const size = 512;
+function createSunSurfaceTexture(maxAniso: number, scale: number): THREE.CanvasTexture {
+  const size = Math.round(512 * scale);
   const canvas = document.createElement('canvas');
   canvas.width = size;
   canvas.height = size;
@@ -659,10 +675,11 @@ function createSunSurfaceTexture(maxAniso: number): THREE.CanvasTexture {
   ctx.fillStyle = '#f59e0b';
   ctx.fillRect(0, 0, size, size);
 
-  for (let i = 0; i < 140; i++) {
+  const granules = Math.round(140 * Math.max(0.5, scale));
+  for (let i = 0; i < granules; i++) {
     const cx = hash2(i, 31.1) * size;
     const cy = hash2(i, 41.7) * size;
-    const r = 12 + hash2(i, 53.3) * 38;
+    const r = (12 + hash2(i, 53.3) * 38) * scale;
     const g = ctx.createRadialGradient(cx, cy, 1, cx, cy, r);
     if (i % 4 === 0) {
       g.addColorStop(0, 'rgba(255, 253, 224, 0.95)');
@@ -709,17 +726,20 @@ function createGlowSpriteTexture(): THREE.CanvasTexture {
 }
 
 export function createPlanetLabTextures(
-  renderer: THREE.WebGLRenderer
+  renderer: THREE.WebGLRenderer,
+  options?: PlanetLabTextureOptions
 ): PlanetLabTextureBundle {
-  const maxAniso = Math.min(8, renderer.capabilities.getMaxAnisotropy() || 1);
-  const earthDayMap = createEarthDayTexture(maxAniso);
-  const earthRoughnessMap = createEarthRoughnessTexture(maxAniso);
-  const earthBumpMap = createEarthBumpTexture(maxAniso);
-  const earthNightMap = createEarthNightLightsTexture(maxAniso);
-  const earthCloudsMap = createEarthCloudsTexture(maxAniso);
-  const magmaMap = createMagmaTexture(maxAniso);
-  const strataMap = createRockStrataTexture(maxAniso);
-  const sunMap = createSunSurfaceTexture(maxAniso);
+  const scale = Math.max(0.35, Math.min(1, options?.textureScale ?? 1));
+  const capAniso = options?.maxAnisotropy ?? 8;
+  const maxAniso = Math.min(capAniso, renderer.capabilities.getMaxAnisotropy() || 1);
+  const earthDayMap = createEarthDayTexture(maxAniso, scale);
+  const earthRoughnessMap = createEarthRoughnessTexture(maxAniso, scale);
+  const earthBumpMap = createEarthBumpTexture(maxAniso, scale);
+  const earthNightMap = createEarthNightLightsTexture(maxAniso, scale);
+  const earthCloudsMap = createEarthCloudsTexture(maxAniso, scale);
+  const magmaMap = createMagmaTexture(maxAniso, scale);
+  const strataMap = createRockStrataTexture(maxAniso, scale);
+  const sunMap = createSunSurfaceTexture(maxAniso, scale);
   const glowSprite = createGlowSpriteTexture();
 
   return {

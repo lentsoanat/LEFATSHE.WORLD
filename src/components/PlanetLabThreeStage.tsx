@@ -10,8 +10,12 @@ import { useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import {
+  Camera,
   Compass,
+  Gauge,
   Globe2,
+  Maximize2,
+  Minimize2,
   Orbit,
   Pause,
   Play,
@@ -20,6 +24,7 @@ import {
 import {
   EARTH_AXIAL_TILT_DEG,
   EARTH_CONTINENTS,
+  EARTH_LAYERS,
   EARTH_OCEANS,
   type EarthFeatureDestination,
   type EarthLayerSpec,
@@ -27,6 +32,10 @@ import {
   type TectonicBoundaryId,
   type WaterCycleStage,
 } from '../utils/kidPlanetLab';
+import {
+  detectThermalPerformanceProfile,
+  scaleSegments,
+} from '../utils/devicePerformance';
 import {
   altitudeKmToNormalizedHeight,
   buildGreatCircleArcPoints,
@@ -80,6 +89,11 @@ export interface PlanetLabThreeStageProps {
   // Playback controls
   isPlaying: boolean;
   onTogglePlaying: () => void;
+  simSpeed?: number;
+  onChangeSimSpeed?: (speed: number) => void;
+  isStageExpanded?: boolean;
+  onToggleStageExpanded?: () => void;
+  cameraResetSignal?: number;
   // Optional callbacks for live animated sliders
   onAnimateHour?: (nextHour: number) => void;
   onAnimateMonth?: (nextMonth: number) => void;
@@ -104,6 +118,7 @@ interface StageLiveState {
   pledgesCount: number;
   totalPledges: number;
   isPlaying: boolean;
+  simSpeed: number;
 }
 
 const DEG2RAD = Math.PI / 180;
@@ -226,10 +241,10 @@ function createDayNightEarthMaterial(
   });
 }
 
-function createStarfield(glowSprite: THREE.Texture): THREE.Points {
-  const count = 420;
-  const positions = new Float32Array(count * 3);
-  const colors = new Float32Array(count * 3);
+function createStarfield(glowSprite: THREE.Texture, count: number = 420): THREE.Points {
+  const safeCount = Math.max(120, Math.round(count));
+  const positions = new Float32Array(safeCount * 3);
+  const colors = new Float32Array(safeCount * 3);
   const palette = [
     new THREE.Color('#e2f0ff'),
     new THREE.Color('#ffffff'),
@@ -237,9 +252,9 @@ function createStarfield(glowSprite: THREE.Texture): THREE.Points {
     new THREE.Color('#bae6fd'),
   ];
 
-  for (let i = 0; i < count; i++) {
+  for (let i = 0; i < safeCount; i++) {
     // Golden-ratio spherical shell between radius 18 and 30
-    const u = (i + 0.5) / count;
+    const u = (i + 0.5) / safeCount;
     const phi = Math.acos(1 - 2 * u);
     const theta = Math.PI * (1 + Math.sqrt(5)) * i;
     const r = 18 + ((i * 73) % 13);
@@ -373,53 +388,95 @@ function createLatitudeRing(
   return mesh;
 }
 
+interface CameraAngleOption {
+  id: string;
+  label: string;
+  pos: [number, number, number];
+  target: [number, number, number];
+}
+
+function getCameraAngleOptions(
+  tab: PlanetLabTab,
+  dayClimateView: DayClimateViewMode
+): readonly CameraAngleOption[] {
+  switch (tab) {
+    case 'inside':
+      return [
+        { id: 'default', label: 'Cutaway', pos: [3.75, 2.05, 3.85], target: [0, 0, 0] },
+        { id: 'core', label: 'Core Zoom', pos: [2.25, 0.95, 2.35], target: [0.15, 0.05, 0.15] },
+        { id: 'polar', label: 'Polar', pos: [0.35, 5.2, 1.3], target: [0, 0, 0] },
+      ];
+    case 'day-climate':
+      if (dayClimateView === 'orbit') {
+        return [
+          { id: 'default', label: 'Oblique', pos: [0.4, 5.2, 7.6], target: [0, 0, 0] },
+          { id: 'top', label: 'Top Orbit', pos: [0, 8.9, 1.6], target: [0, 0, 0] },
+          { id: 'ecliptic', label: 'Side Tilt', pos: [0, 1.35, 8.2], target: [0, 0, 0] },
+        ];
+      }
+      return [
+        { id: 'default', label: 'Front', pos: [0.6, 1.05, 5.25], target: [0, 0, 0] },
+        { id: 'polar', label: 'Arctic', pos: [0.4, 4.45, 2.2], target: [0, 0, 0] },
+        { id: 'side', label: 'Terminator', pos: [4.95, 0.65, 1.4], target: [0, 0, 0] },
+      ];
+    case 'tectonics':
+      return [
+        { id: 'default', label: 'Diorama', pos: [0.6, 2.65, 5.75], target: [0, 0.05, 0] },
+        { id: 'section', label: 'Side Cut', pos: [0, 0.55, 5.45], target: [0, -0.08, 0] },
+        { id: 'aerial', label: 'Aerial', pos: [0.2, 5.6, 2.1], target: [0, 0, 0] },
+      ];
+    case 'atmosphere':
+      return [
+        { id: 'default', label: 'Column', pos: [0.35, 0.35, 6.2], target: [0, 0.1, 0] },
+        { id: 'surface', label: 'Surface', pos: [0.45, -1.35, 3.65], target: [0, -1.45, 0] },
+        { id: 'orbit', label: 'Space Edge', pos: [0.55, 1.9, 3.9], target: [0, 1.35, 0] },
+      ];
+    case 'oceans':
+      return [
+        { id: 'default', label: 'Globe', pos: [0, 0.55, 5.1], target: [0, 0, 0] },
+        { id: 'close', label: 'Close', pos: [0, 0.35, 3.65], target: [0, 0, 0] },
+        { id: 'polar', label: 'Polar', pos: [0, 4.75, 1.6], target: [0, 0, 0] },
+      ];
+    case 'distance-time':
+      return [
+        { id: 'default', label: 'Route', pos: [0.35, 1.05, 5.25], target: [0, 0, 0] },
+        { id: 'high', label: 'Wide Arc', pos: [0.45, 2.35, 5.65], target: [0, 0, 0] },
+      ];
+    case 'protect':
+      return [
+        { id: 'default', label: 'Biosphere', pos: [0.4, 0.9, 5.15], target: [0, 0, 0] },
+        { id: 'rings', label: 'Wide Orbit', pos: [0.9, 2.4, 6.2], target: [0, 0, 0] },
+      ];
+  }
+}
+
 function getCameraPresetForMode(
   tab: PlanetLabTab,
   dayClimateView: DayClimateViewMode
 ): { pos: THREE.Vector3; target: THREE.Vector3 } {
-  switch (tab) {
-    case 'inside':
-      return {
-        pos: new THREE.Vector3(3.75, 2.05, 3.85),
-        target: new THREE.Vector3(0, 0, 0),
-      };
-    case 'day-climate':
-      if (dayClimateView === 'orbit') {
-        return {
-          pos: new THREE.Vector3(0.4, 5.2, 7.6),
-          target: new THREE.Vector3(0, 0, 0),
-        };
-      }
-      return {
-        pos: new THREE.Vector3(0.6, 1.05, 5.25),
-        target: new THREE.Vector3(0, 0, 0),
-      };
-    case 'tectonics':
-      return {
-        pos: new THREE.Vector3(0.6, 2.65, 5.75),
-        target: new THREE.Vector3(0, 0.05, 0),
-      };
-    case 'atmosphere':
-      return {
-        pos: new THREE.Vector3(0.35, 0.35, 6.2),
-        target: new THREE.Vector3(0, 0.1, 0),
-      };
-    case 'oceans':
-      return {
-        pos: new THREE.Vector3(0, 0.55, 5.1),
-        target: new THREE.Vector3(0, 0, 0),
-      };
-    case 'distance-time':
-      return {
-        pos: new THREE.Vector3(0.35, 1.05, 5.25),
-        target: new THREE.Vector3(0, 0, 0),
-      };
-    case 'protect':
-      return {
-        pos: new THREE.Vector3(0.4, 0.9, 5.15),
-        target: new THREE.Vector3(0, 0, 0),
-      };
-  }
+  const first = getCameraAngleOptions(tab, dayClimateView)[0];
+  return {
+    pos: new THREE.Vector3(...first.pos),
+    target: new THREE.Vector3(...first.target),
+  };
+}
+
+/** Creates a sleek 3D directional arrow indicator for plate tectonics motion vectors. */
+function createTectonicVectorArrow(colorHex: string): THREE.Group {
+  const group = new THREE.Group();
+  const mat = new THREE.MeshBasicMaterial({
+    color: colorHex,
+    transparent: true,
+    opacity: 0.92,
+  });
+  const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.036, 0.036, 0.58, 10), mat);
+  shaft.rotation.z = Math.PI / 2;
+  shaft.position.x = -0.14;
+  const head = new THREE.Mesh(new THREE.ConeGeometry(0.11, 0.28, 12), mat);
+  head.rotation.z = -Math.PI / 2;
+  head.position.x = 0.24;
+  group.add(shaft, head);
+  return group;
 }
 
 export function PlanetLabThreeStage({
@@ -445,14 +502,28 @@ export function PlanetLabThreeStage({
   totalPledges,
   isPlaying,
   onTogglePlaying,
+  simSpeed: controlledSimSpeed,
+  onChangeSimSpeed,
+  isStageExpanded = false,
+  onToggleStageExpanded,
+  cameraResetSignal = 0,
   onAnimateHour,
   onAnimateMonth,
 }: PlanetLabThreeStageProps) {
   const mountRef = useRef<HTMLDivElement | null>(null);
+  const calloutRef = useRef<HTMLDivElement | null>(null);
+  const calloutTitleRef = useRef<HTMLSpanElement | null>(null);
+  const calloutSubRef = useRef<HTMLSpanElement | null>(null);
   const [webglUnavailable, setWebglUnavailable] = useState(false);
   const [fallbackResetCounter, setFallbackResetCounter] = useState(0);
   const [hoverHint, setHoverHint] = useState<string | null>(null);
+  const [internalSpeed, setInternalSpeed] = useState<number>(1);
+  const [activeAngleId, setActiveAngleId] = useState<string>('default');
+  const effectiveSpeed = controlledSimSpeed ?? internalSpeed;
+
+  const setCamAngleRef = useRef<((pos: [number, number, number], target: [number, number, number]) => void) | null>(null);
   const resetCamRef = useRef<(() => void) | null>(null);
+  const wakeStageRef = useRef<(() => void) | null>(null);
 
   const stateRef = useRef<StageLiveState>({
     activeTab,
@@ -473,6 +544,7 @@ export function PlanetLabThreeStage({
     pledgesCount,
     totalPledges,
     isPlaying,
+    simSpeed: effectiveSpeed,
   });
 
   const callbacksRef = useRef({
@@ -481,6 +553,18 @@ export function PlanetLabThreeStage({
     onAnimateHour,
     onAnimateMonth,
   });
+
+  useEffect(() => {
+    setActiveAngleId('default');
+  }, [activeTab, dayClimateView]);
+
+  useEffect(() => {
+    if (cameraResetSignal > 0) {
+      resetCamRef.current?.();
+      setActiveAngleId('default');
+      setFallbackResetCounter((c) => c + 1);
+    }
+  }, [cameraResetSignal]);
 
   useEffect(() => {
     stateRef.current = {
@@ -502,7 +586,9 @@ export function PlanetLabThreeStage({
       pledgesCount,
       totalPledges,
       isPlaying,
+      simSpeed: effectiveSpeed,
     };
+    wakeStageRef.current?.();
   }, [
     activeTab,
     selectedLayerId,
@@ -522,6 +608,7 @@ export function PlanetLabThreeStage({
     pledgesCount,
     totalPledges,
     isPlaying,
+    effectiveSpeed,
   ]);
 
   useEffect(() => {
@@ -540,6 +627,7 @@ export function PlanetLabThreeStage({
 
     const capability = detectWebGLCapability();
     const isSoftwareGl = capability.isSoftwareGl;
+    const thermal = detectThermalPerformanceProfile(isSoftwareGl);
 
     const canvas = document.createElement('canvas');
     canvas.style.width = '100%';
@@ -547,11 +635,11 @@ export function PlanetLabThreeStage({
     canvas.style.display = 'block';
     canvas.style.touchAction = 'none';
 
-    // Progressive WebGL2 acquisition cascade (handles alpha, antialias & software GPUs cleanly)
+    // Progressive WebGL2 acquisition cascade (thermal-aware powerPreference & antialias)
     let gl: WebGL2RenderingContext | null = acquireWebGL2Context(canvas, {
       alpha: true,
-      antialias: !isSoftwareGl,
-      powerPreference: 'default',
+      antialias: thermal.antialias,
+      powerPreference: thermal.powerPreference,
       failIfMajorPerformanceCaveat: false,
       preserveDrawingBuffer: false,
     });
@@ -559,6 +647,7 @@ export function PlanetLabThreeStage({
       gl = acquireWebGL2Context(canvas, {
         alpha: true,
         antialias: false,
+        powerPreference: 'low-power',
         failIfMajorPerformanceCaveat: false,
       });
     }
@@ -584,8 +673,8 @@ export function PlanetLabThreeStage({
         canvas,
         context: gl,
         alpha: true,
-        antialias: !isSoftwareGl,
-        powerPreference: 'default',
+        antialias: thermal.antialias,
+        powerPreference: thermal.powerPreference,
       });
     } catch {
       setWebglUnavailable(true);
@@ -595,10 +684,7 @@ export function PlanetLabThreeStage({
     container.innerHTML = '';
     container.appendChild(canvas);
 
-    const dpr = isSoftwareGl
-      ? 1
-      : Math.min(window.devicePixelRatio || 1, 2);
-    renderer.setPixelRatio(dpr);
+    renderer.setPixelRatio(thermal.effectiveDpr);
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 1.12;
     renderer.outputColorSpace = THREE.SRGBColorSpace;
@@ -628,30 +714,41 @@ export function PlanetLabThreeStage({
 
     const controls = new OrbitControls(camera, canvas);
     controls.enableDamping = true;
-    controls.dampingFactor = 0.065;
+    controls.dampingFactor = 0.068;
     controls.enablePan = false;
-    controls.minDistance = 2.6;
+    controls.minDistance = 2.4;
     controls.maxDistance = 13.5;
     controls.target.copy(initialPreset.target);
     controls.update();
 
     // Shared 3-point warm/cool scientific studio lighting
-    const hemiLight = new THREE.HemisphereLight('#bae6fd', '#0f172a', 0.62);
+    const hemiLight = new THREE.HemisphereLight('#bae6fd', '#0f172a', 0.66);
     scene.add(hemiLight);
 
-    const keyLight = new THREE.DirectionalLight('#fff7ed', 2.2);
+    const keyLight = new THREE.DirectionalLight('#fff7ed', 2.25);
     keyLight.position.set(5, 4, 6);
     scene.add(keyLight);
 
-    const rimLight = new THREE.DirectionalLight('#38bdf8', 0.95);
+    const rimLight = new THREE.DirectionalLight('#38bdf8', 0.98);
     rimLight.position.set(-5, -2, -5);
     scene.add(rimLight);
 
-    // Procedural PBR textures
-    const textures = createPlanetLabTextures(renderer);
+    // Adaptive procedural PBR textures (half-res on mobile to stay cool & fast)
+    const textures = createPlanetLabTextures(renderer, {
+      textureScale: thermal.textureScale,
+      maxAnisotropy: thermal.maxAnisotropy,
+    });
+
+    const sphereSegW = scaleSegments(64, thermal.geometryScale, 32);
+    const sphereSegH = scaleSegments(48, thermal.geometryScale, 24);
+    const cloudSegW = scaleSegments(52, thermal.geometryScale, 26);
+    const cloudSegH = scaleSegments(38, thermal.geometryScale, 20);
 
     // Subtle deep-space starfield backdrop
-    const starfield = createStarfield(textures.glowSprite);
+    const starfield = createStarfield(
+      textures.glowSprite,
+      Math.round(420 * thermal.particleScale)
+    );
     scene.add(starfield);
 
     // =========================================================================
@@ -709,8 +806,8 @@ export function PlanetLabThreeStage({
       const grp = insideLayerGroups[layerId];
       const shellGeo = new THREE.SphereGeometry(
         outerR,
-        56,
-        40,
+        scaleSegments(56, thermal.geometryScale, 28),
+        scaleSegments(40, thermal.geometryScale, 20),
         Math.PI,
         Math.PI * 1.5,
         0,
@@ -721,10 +818,11 @@ export function PlanetLabThreeStage({
       grp.add(shellMesh);
 
       // Seal the two 90-degree vertical cutaway faces using RingGeometry (semi-annulus from -PI/2 to +PI/2)
+      const capSegs = scaleSegments(44, thermal.geometryScale, 24);
       const capGeo =
         innerR > 0.01
-          ? new THREE.RingGeometry(innerR, outerR, 44, 1, -Math.PI / 2, Math.PI)
-          : new THREE.CircleGeometry(outerR, 44, -Math.PI / 2, Math.PI);
+          ? new THREE.RingGeometry(innerR, outerR, capSegs, 1, -Math.PI / 2, Math.PI)
+          : new THREE.CircleGeometry(outerR, capSegs, -Math.PI / 2, Math.PI);
 
       // Wall 1: x >= 0, z = 0, facing +Z
       const cap1 = new THREE.Mesh(capGeo, capMat);
@@ -890,13 +988,13 @@ export function PlanetLabThreeStage({
 
     const dayNightEarthMat = createDayNightEarthMaterial(textures);
     const planetEarthMesh = new THREE.Mesh(
-      new THREE.SphereGeometry(1.75, 64, 48),
+      new THREE.SphereGeometry(1.75, sphereSegW, sphereSegH),
       dayNightEarthMat
     );
     planetTiltGroup.add(planetEarthMesh);
 
     const planetCloudsMesh = new THREE.Mesh(
-      new THREE.SphereGeometry(1.785, 56, 40),
+      new THREE.SphereGeometry(1.785, cloudSegW, cloudSegH),
       new THREE.MeshStandardMaterial({
         map: textures.earthCloudsMap,
         transparent: true,
@@ -908,7 +1006,7 @@ export function PlanetLabThreeStage({
     planetTiltGroup.add(planetCloudsMesh);
 
     const planetHalo = new THREE.Mesh(
-      new THREE.SphereGeometry(1.9, 48, 36),
+      new THREE.SphereGeometry(1.9, cloudSegW, cloudSegH),
       createAtmosphereHaloMaterial('#38bdf8', 0.72, 3.4)
     );
     planetTiltGroup.add(planetHalo);
@@ -1126,14 +1224,15 @@ export function PlanetLabThreeStage({
       roughness: 0.88,
       metalness: 0.04,
     });
+    // Single-pass glossy clearcoat ocean (avoids expensive WebGL transmission multi-pass on mobile!)
     const oceanWaterMat = new THREE.MeshPhysicalMaterial({
       color: '#0284c7',
-      roughness: 0.16,
+      roughness: 0.14,
       metalness: 0.08,
-      transmission: 0.55,
+      clearcoat: 0.85,
+      clearcoatRoughness: 0.12,
       transparent: true,
-      opacity: 0.72,
-      ior: 1.33,
+      opacity: 0.78,
     });
 
     // Left Tectonic Plate assembly
@@ -1247,10 +1346,17 @@ export function PlanetLabThreeStage({
     seismicRipple.position.set(0, 0.48, 0);
     tectonicsGroup.add(seismicRipple);
 
-    // InstancedMesh for rising magma droplets & volcanic ash plumes (36 instances)
-    const magmaParticleCount = 36;
+    // Directional 3D tectonic plate motion arrows (visually clarify force vectors in all 4 regimes)
+    const leftForceArrow = createTectonicVectorArrow('#38bdf8');
+    leftForceArrow.position.set(-1.35, 0.96, 0.1);
+    const rightForceArrow = createTectonicVectorArrow('#fb923c');
+    rightForceArrow.position.set(1.35, 0.96, 0.1);
+    tectonicsGroup.add(leftForceArrow, rightForceArrow);
+
+    // InstancedMesh for rising magma droplets & volcanic ash plumes
+    const magmaParticleCount = Math.max(16, Math.round(36 * thermal.particleScale));
     const magmaParticles = new THREE.InstancedMesh(
-      new THREE.SphereGeometry(0.065, 10, 10),
+      new THREE.SphereGeometry(0.065, 8, 8),
       new THREE.MeshBasicMaterial({ color: '#fb923c', transparent: true, opacity: 0.9 }),
       magmaParticleCount
     );
@@ -1520,7 +1626,7 @@ export function PlanetLabThreeStage({
     oceansGroup.add(oceansGlobePivot);
 
     const oceansEarthMesh = new THREE.Mesh(
-      new THREE.SphereGeometry(1.78, 64, 48),
+      new THREE.SphereGeometry(1.78, sphereSegW, sphereSegH),
       new THREE.MeshStandardMaterial({
         map: textures.earthDayMap,
         roughnessMap: textures.earthRoughnessMap,
@@ -1533,7 +1639,7 @@ export function PlanetLabThreeStage({
     oceansGlobePivot.add(oceansEarthMesh);
 
     const oceansCloudsMesh = new THREE.Mesh(
-      new THREE.SphereGeometry(1.815, 48, 36),
+      new THREE.SphereGeometry(1.815, cloudSegW, cloudSegH),
       new THREE.MeshStandardMaterial({
         map: textures.earthCloudsMap,
         transparent: true,
@@ -1546,7 +1652,7 @@ export function PlanetLabThreeStage({
 
     oceansGlobePivot.add(
       new THREE.Mesh(
-        new THREE.SphereGeometry(1.93, 48, 36),
+        new THREE.SphereGeometry(1.93, cloudSegW, cloudSegH),
         createAtmosphereHaloMaterial('#0ea5e9', 0.82, 3.2)
       )
     );
@@ -1603,14 +1709,14 @@ export function PlanetLabThreeStage({
 
     const distanceEarthMat = createDayNightEarthMaterial(textures);
     const distanceEarthMesh = new THREE.Mesh(
-      new THREE.SphereGeometry(1.72, 64, 48),
+      new THREE.SphereGeometry(1.72, sphereSegW, sphereSegH),
       distanceEarthMat
     );
     distanceGlobePivot.add(distanceEarthMesh);
 
     distanceGlobePivot.add(
       new THREE.Mesh(
-        new THREE.SphereGeometry(1.86, 48, 36),
+        new THREE.SphereGeometry(1.86, cloudSegW, cloudSegH),
         createAtmosphereHaloMaterial('#38bdf8', 0.65, 3.5)
       )
     );
@@ -1707,13 +1813,13 @@ export function PlanetLabThreeStage({
 
     const protectEarthMat = createDayNightEarthMaterial(textures);
     const protectEarthMesh = new THREE.Mesh(
-      new THREE.SphereGeometry(1.72, 64, 48),
+      new THREE.SphereGeometry(1.72, sphereSegW, sphereSegH),
       protectEarthMat
     );
     protectGroup.add(protectEarthMesh);
 
     const protectClouds = new THREE.Mesh(
-      new THREE.SphereGeometry(1.76, 48, 36),
+      new THREE.SphereGeometry(1.76, cloudSegW, cloudSegH),
       new THREE.MeshStandardMaterial({
         map: textures.earthCloudsMap,
         transparent: true,
@@ -1726,7 +1832,7 @@ export function PlanetLabThreeStage({
 
     const protectHaloMat = createAtmosphereHaloMaterial('#34d399', 0.78, 3.1);
     const protectHalo = new THREE.Mesh(
-      new THREE.SphereGeometry(1.89, 48, 36),
+      new THREE.SphereGeometry(1.89, cloudSegW, cloudSegH),
       protectHaloMat
     );
     protectGroup.add(protectHalo);
@@ -1755,6 +1861,15 @@ export function PlanetLabThreeStage({
       stewardshipOrbits.push({ ring, sat, speed: 0.45 + i * 0.12 });
     }
 
+    // Pre-compile shaders on hardware GPU so switching between all 7 tabs never stutters
+    if (!isSoftwareGl) {
+      try {
+        renderer.compile(scene, camera);
+      } catch {
+        // Ignore optional pre-warm failure
+      }
+    }
+
     // =========================================================================
     // CAMERA TRANSITIONS, RAYCAST INTERACTION & RESIZE HANDLING
     // =========================================================================
@@ -1763,6 +1878,12 @@ export function PlanetLabThreeStage({
     let isTransitioningCamera = false;
     let lastTab = stateRef.current.activeTab;
     let lastDayView = stateRef.current.dayClimateView;
+    let dirtyFrames = 36;
+
+    const wakeStage = () => {
+      dirtyFrames = Math.max(dirtyFrames, 36);
+    };
+    wakeStageRef.current = wakeStage;
 
     const triggerCameraReset = () => {
       const preset = getCameraPresetForMode(
@@ -1772,18 +1893,32 @@ export function PlanetLabThreeStage({
       desiredCamPos.copy(preset.pos);
       desiredTarget.copy(preset.target);
       isTransitioningCamera = true;
+      wakeStage();
     };
     resetCamRef.current = triggerCameraReset;
 
+    setCamAngleRef.current = (pos, target) => {
+      desiredCamPos.set(pos[0], pos[1], pos[2]);
+      desiredTarget.set(target[0], target[1], target[2]);
+      isTransitioningCamera = true;
+      wakeStage();
+    };
+
     const handleUserOrbitStart = () => {
       isTransitioningCamera = false;
+      wakeStage();
+    };
+    const handleControlsChange = () => {
+      wakeStage();
     };
     controls.addEventListener('start', handleUserOrbitStart);
+    controls.addEventListener('change', handleControlsChange);
 
-    // Raycaster for 3D click & hover picking
+    // Raycaster for 3D click & throttled desktop hover picking
     const raycaster = new THREE.Raycaster();
     const pointerNdc = new THREE.Vector2();
     let pointerDownPos = { x: 0, y: 0 };
+    let lastHoverRaycastMs = 0;
 
     const updatePointerNdc = (ev: PointerEvent) => {
       const rect = canvas.getBoundingClientRect();
@@ -1793,6 +1928,7 @@ export function PlanetLabThreeStage({
 
     const handlePointerDown = (ev: PointerEvent) => {
       pointerDownPos = { x: ev.clientX, y: ev.clientY };
+      wakeStage();
     };
 
     const handlePointerUp = (ev: PointerEvent) => {
@@ -1811,6 +1947,7 @@ export function PlanetLabThreeStage({
             | undefined;
           if (hitLayer) {
             callbacksRef.current.onSelectLayer?.(hitLayer);
+            wakeStage();
           }
         }
       } else if (st.activeTab === 'oceans') {
@@ -1820,12 +1957,18 @@ export function PlanetLabThreeStage({
           const found = ALL_DESTINATIONS.find((d) => d.id === destId);
           if (found) {
             callbacksRef.current.onSelectDestination?.(found);
+            wakeStage();
           }
         }
       }
     };
 
     const handlePointerMove = (ev: PointerEvent) => {
+      if (!thermal.enableHoverRaycast || ev.pointerType === 'touch') return;
+      const now = performance.now();
+      if (now - lastHoverRaycastMs < 55) return;
+      lastHoverRaycastMs = now;
+
       const st = stateRef.current;
       if (st.activeTab !== 'inside' && st.activeTab !== 'oceans') {
         canvas.style.cursor = 'grab';
@@ -1856,17 +1999,28 @@ export function PlanetLabThreeStage({
     canvas.addEventListener('pointerup', handlePointerUp);
     canvas.addEventListener('pointermove', handlePointerMove);
 
-    // WebGL context loss safety
+    // WebGL context loss safety + tab visibility pause
     let contextLost = false;
+    let isTabHidden = typeof document !== 'undefined' && document.hidden;
     const handleContextLost = (e: Event) => {
       e.preventDefault();
       contextLost = true;
     };
     const handleContextRestored = () => {
       contextLost = false;
+      wakeStage();
+    };
+    const handleVisibilityChange = () => {
+      isTabHidden = document.hidden;
+      if (!isTabHidden) {
+        lastTimeMs = performance.now();
+        lastDrawMs = 0;
+        wakeStage();
+      }
     };
     canvas.addEventListener('webglcontextlost', handleContextLost);
     canvas.addEventListener('webglcontextrestored', handleContextRestored);
+    document.addEventListener('visibilitychange', handleVisibilityChange);
 
     // ResizeObserver (rAF-coalesced so canvas resizing never triggers a ResizeObserver loop)
     let resizeRaf = 0;
@@ -1887,30 +2041,78 @@ export function PlanetLabThreeStage({
         camera.aspect = lastW / lastH;
         camera.updateProjectionMatrix();
         renderer.setSize(lastW, lastH, false);
+        wakeStage();
       });
     });
     resizeObserver.observe(container);
 
     // =========================================================================
-    // ZERO-GC ANIMATION LOOP WITH SOFTWARE-GL PACING
+    // ZERO-GC ANIMATION LOOP WITH MOBILE THERMAL PACING & PAUSED-IDLE SLEEP
     // =========================================================================
     const dummy = new THREE.Object3D();
     const tmpVecA = new THREE.Vector3();
     const tmpVecB = new THREE.Vector3();
     const tmpUp = new THREE.Vector3();
+    const tmpProj = new THREE.Vector3();
 
     let rafId = 0;
     let disposed = false;
     let lastTimeMs = performance.now();
+    let lastDrawMs = 0;
     let elapsedSec = 0;
-    let simAnimAccumulator = 0;
     let flightProgress = 0;
+
+    // Silky continuous sub-hour & sub-month accumulators for Day & Seasons
+    let smoothHour = stateRef.current.simHour;
+    let lastObservedHour = stateRef.current.simHour;
+    let smoothMonth = stateRef.current.simMonth;
+    let lastObservedMonth = stateRef.current.simMonth;
+    let lastCalloutKey = '';
 
     // Pre-seed ocean globe target angles
     let currentOceanRotY = -Math.PI / 2;
     let currentOceanRotX = 0.05;
     let currentDistRotY = -Math.PI / 2;
     let currentDistRotX = 0.12;
+
+    const updateProjectedCallout = (
+      worldPos: THREE.Vector3 | null,
+      title: string,
+      subtitle: string
+    ) => {
+      const el = calloutRef.current;
+      if (!el) return;
+      if (!worldPos) {
+        if (lastCalloutKey !== '') {
+          el.style.opacity = '0';
+          lastCalloutKey = '';
+        }
+        return;
+      }
+      tmpProj.copy(worldPos).project(camera);
+      const visible =
+        tmpProj.z >= -1 &&
+        tmpProj.z <= 1 &&
+        Math.abs(tmpProj.x) <= 0.92 &&
+        Math.abs(tmpProj.y) <= 0.88;
+      if (!visible) {
+        el.style.opacity = '0';
+        return;
+      }
+      const px = (tmpProj.x * 0.5 + 0.5) * lastW;
+      const py = (-tmpProj.y * 0.5 + 0.5) * lastH;
+      const clampedX = Math.max(82, Math.min(lastW - 82, px));
+      const clampedY = Math.max(54, Math.min(lastH - 58, py - 24));
+      el.style.transform = `translate3d(${clampedX.toFixed(1)}px, ${clampedY.toFixed(1)}px, 0) translate(-50%, -100%)`;
+      el.style.opacity = '1';
+
+      const nextKey = `${title}|${subtitle}`;
+      if (nextKey !== lastCalloutKey) {
+        lastCalloutKey = nextKey;
+        if (calloutTitleRef.current) calloutTitleRef.current.textContent = title;
+        if (calloutSubRef.current) calloutSubRef.current.textContent = subtitle;
+      }
+    };
 
     const scheduleNextFrame = (fn: FrameRequestCallback) => {
       if (disposed) return;
@@ -1925,13 +2127,13 @@ export function PlanetLabThreeStage({
             }
             const status = gl.clientWaitSync(sync, 0, 0);
             if (status === gl.TIMEOUT_EXPIRED) {
-              setTimeout(poll, 12);
+              setTimeout(poll, 14);
             } else {
               gl.deleteSync(sync);
               rafId = requestAnimationFrame(fn);
             }
           };
-          setTimeout(poll, 16);
+          setTimeout(poll, 18);
           return;
         }
       }
@@ -1940,19 +2142,52 @@ export function PlanetLabThreeStage({
 
     const animate = (nowMs: number) => {
       if (disposed) return;
-      const dt = Math.min(0.05, Math.max(0.001, (nowMs - lastTimeMs) / 1000));
-      lastTimeMs = nowMs;
+
+      // Pause cleanly while tab is hidden (zero GPU burn in background)
+      if (isTabHidden) {
+        rafId = requestAnimationFrame(animate);
+        return;
+      }
+
+      // Mobile / Eco thermal FPS pacing
+      if (
+        thermal.minFrameIntervalMs > 0 &&
+        lastDrawMs > 0 &&
+        nowMs - lastDrawMs < thermal.minFrameIntervalMs
+      ) {
+        rafId = requestAnimationFrame(animate);
+        return;
+      }
 
       const st = stateRef.current;
-      if (st.isPlaying) {
-        elapsedSec += dt;
-      }
 
       // Detect tab or sub-view change -> smooth camera transition
       if (st.activeTab !== lastTab || st.dayClimateView !== lastDayView) {
         lastTab = st.activeTab;
         lastDayView = st.dayClimateView;
         triggerCameraReset();
+      }
+
+      // When paused and camera/transitions have settled, sleep GPU until user interacts
+      const needsRender = st.isPlaying || isTransitioningCamera || dirtyFrames > 0;
+      if (!needsRender) {
+        lastTimeMs = nowMs;
+        rafId = requestAnimationFrame(animate);
+        return;
+      }
+
+      lastDrawMs = nowMs;
+      if (!st.isPlaying && dirtyFrames > 0) {
+        dirtyFrames -= 1;
+      }
+
+      const rawDt = Math.min(0.05, Math.max(0.001, (nowMs - lastTimeMs) / 1000));
+      lastTimeMs = nowMs;
+      const dt = rawDt;
+      const speed = Math.max(0.25, Math.min(3, st.simSpeed || 1));
+
+      if (st.isPlaying) {
+        elapsedSec += dt * speed;
       }
 
       // Toggle active scene visibility
@@ -1966,6 +2201,10 @@ export function PlanetLabThreeStage({
 
       // Subtle background starfield drift
       starfield.rotation.y = elapsedSec * 0.008;
+
+      let calloutWorld: THREE.Vector3 | null = null;
+      let calloutTitle = '';
+      let calloutSub = '';
 
       // -----------------------------------------------------------------------
       // UPDATE ACTIVE 3D SCENE
@@ -1983,9 +2222,9 @@ export function PlanetLabThreeStage({
         (['crust', 'mantle', 'outer-core', 'inner-core'] as const).forEach((layerId) => {
           const offset = computeExplodedLayerOffset(layerId, st.explodeFactor);
           const grp = insideLayerGroups[layerId];
-          grp.position.x = THREE.MathUtils.damp(grp.position.x, offset.x, 7, dt);
-          grp.position.y = THREE.MathUtils.damp(grp.position.y, offset.y, 7, dt);
-          grp.position.z = THREE.MathUtils.damp(grp.position.z, offset.z, 7, dt);
+          grp.position.x = THREE.MathUtils.damp(grp.position.x, offset.x, 7.5, dt);
+          grp.position.y = THREE.MathUtils.damp(grp.position.y, offset.y, 7.5, dt);
+          grp.position.z = THREE.MathUtils.damp(grp.position.z, offset.z, 7.5, dt);
 
           const isSelected = st.selectedLayerId === layerId;
           insideLayerMaterials[layerId].forEach((m) => {
@@ -1997,7 +2236,7 @@ export function PlanetLabThreeStage({
                   : layerId === 'outer-core'
                     ? 0.95
                     : 1.5;
-            const targetEmissive = isSelected ? baseEmissive + 0.55 : baseEmissive * 0.65;
+            const targetEmissive = isSelected ? baseEmissive + 0.58 : baseEmissive * 0.65;
             m.emissiveIntensity = THREE.MathUtils.damp(
               m.emissiveIntensity,
               targetEmissive,
@@ -2009,26 +2248,65 @@ export function PlanetLabThreeStage({
 
         const corePulse = 1.72 + Math.sin(elapsedSec * 3.0) * 0.15;
         innerCoreGlow.scale.set(corePulse, corePulse, 1);
+
+        // Project active selected layer cutaway point for floating 3D callout
+        const activeLayerMeta = EARTH_LAYERS.find((l) => l.id === st.selectedLayerId);
+        if (activeLayerMeta) {
+          const layerRadiusAnchor =
+            st.selectedLayerId === 'crust'
+              ? 1.78
+              : st.selectedLayerId === 'mantle'
+                ? 1.24
+                : st.selectedLayerId === 'outer-core'
+                  ? 0.72
+                  : 0.12;
+          const activeGrp = insideLayerGroups[st.selectedLayerId];
+          tmpVecB.set(layerRadiusAnchor * 0.72, 0.32, layerRadiusAnchor * 0.72);
+          activeGrp.localToWorld(tmpVecB);
+          calloutWorld = tmpVecB;
+          calloutTitle = activeLayerMeta.name;
+          calloutSub = activeLayerMeta.thicknessLabel;
+        }
       } else if (st.activeTab === 'day-climate') {
         planetViewGroup.visible = st.dayClimateView === 'planet';
         orbitViewGroup.visible = st.dayClimateView === 'orbit';
 
-        // Gently advance hour or month when playing
+        // Sync continuous visual hour/month whenever user manually scrubs slider
+        if (st.simHour !== lastObservedHour) {
+          smoothHour = st.simHour;
+          lastObservedHour = st.simHour;
+        }
+        if (st.simMonth !== lastObservedMonth) {
+          smoothMonth = st.simMonth;
+          lastObservedMonth = st.simMonth;
+        }
+
+        // Silky continuous sub-hour / sub-month orbital & diurnal motion
         if (st.isPlaying) {
-          simAnimAccumulator += dt;
-          if (st.dayClimateView === 'planet' && simAnimAccumulator >= 0.45) {
-            simAnimAccumulator = 0;
-            callbacksRef.current.onAnimateHour?.((st.simHour + 1) % 24);
-          } else if (st.dayClimateView === 'orbit' && simAnimAccumulator >= 0.9) {
-            simAnimAccumulator = 0;
-            callbacksRef.current.onAnimateMonth?.((st.simMonth + 1) % 12);
+          if (st.dayClimateView === 'planet') {
+            smoothHour = (smoothHour + dt * 2.1 * speed) % 24;
+            const nextIntHour = Math.floor(smoothHour) % 24;
+            if (nextIntHour !== lastObservedHour) {
+              lastObservedHour = nextIntHour;
+              callbacksRef.current.onAnimateHour?.(nextIntHour);
+            }
+          } else {
+            smoothMonth = (smoothMonth + dt * 1.1 * speed) % 12;
+            const nextIntMonth = Math.floor(smoothMonth) % 12;
+            if (nextIntMonth !== lastObservedMonth) {
+              lastObservedMonth = nextIntMonth;
+              callbacksRef.current.onAnimateMonth?.(nextIntMonth);
+            }
           }
         }
 
         if (st.dayClimateView === 'planet') {
-          const sunDir = computeSunDirectionForHour(st.simHour, st.solarDeclinationDeg);
+          const sunDir = computeSunDirectionForHour(smoothHour, st.solarDeclinationDeg);
           tmpVecA.set(sunDir.x, sunDir.y, sunDir.z).normalize();
-          dayNightEarthMat.uniforms.uSunDir.value.lerp(tmpVecA, Math.min(1, dt * 8));
+          if (dayNightEarthMat.uniforms.uSunDir.value.dot(tmpVecA) < -0.98) {
+            dayNightEarthMat.uniforms.uSunDir.value.x += 0.15;
+          }
+          dayNightEarthMat.uniforms.uSunDir.value.lerp(tmpVecA, Math.min(1, dt * 10)).normalize();
           planetSunOrb.position.copy(dayNightEarthMat.uniforms.uSunDir.value).multiplyScalar(3.4);
 
           planetEarthMesh.rotation.y = elapsedSec * 0.08;
@@ -2044,23 +2322,23 @@ export function PlanetLabThreeStage({
 
           latBeaconGroup.position.set(0, activeLatRing.position.y, 1.79 * curScale);
         } else {
-          // Orbit Seasons View
+          // Smooth continuous Heliocentric Orbit Seasons View
           textures.sunMap.offset.x = (elapsedSec * 0.025) % 1;
           sunMesh.rotation.y = elapsedSec * 0.16;
-          const targetPos = computeOrbitEarthPosition(st.simMonth, 3.55, 3.2);
+          const targetPos = computeOrbitEarthPosition(smoothMonth, 3.55, 3.2);
           orbitEarthAnchor.position.x = THREE.MathUtils.damp(
             orbitEarthAnchor.position.x,
             targetPos.x,
-            6,
+            8,
             dt
           );
           orbitEarthAnchor.position.z = THREE.MathUtils.damp(
             orbitEarthAnchor.position.z,
             targetPos.z,
-            6,
+            8,
             dt
           );
-          orbitEarthMesh.rotation.y = elapsedSec * 0.6;
+          orbitEarthMesh.rotation.y = elapsedSec * 0.65;
 
           // Sun direction vector from Earth toward origin (0,0,0)
           tmpVecA
@@ -2074,6 +2352,7 @@ export function PlanetLabThreeStage({
 
         const mode = st.selectedTectonic;
         const cycle = (Math.sin(elapsedSec * 1.15) + 1) * 0.5; // 0..1 rhythmic motion
+        const arrowBob = Math.sin(elapsedSec * 2.4) * 0.06;
 
         // Smooth plate target positions per tectonic regime
         let lX = -1.35;
@@ -2086,28 +2365,44 @@ export function PlanetLabThreeStage({
         if (mode === 'divergent') {
           lX = -1.42 - cycle * 0.36;
           rX = 1.42 + cycle * 0.36;
+          leftForceArrow.position.set(lX - 0.12 - arrowBob, 0.96, 0.2);
+          leftForceArrow.rotation.set(0, Math.PI, 0);
+          rightForceArrow.position.set(rX + 0.12 + arrowBob, 0.96, 0.2);
+          rightForceArrow.rotation.set(0, 0, 0);
         } else if (mode === 'subduction') {
           lX = -1.36 + cycle * 0.18;
           lY = -0.14;
           rX = 1.24;
           rY = 0.06;
+          leftForceArrow.position.set(lX + 0.2 + arrowBob, 0.88, 0.2);
+          leftForceArrow.rotation.set(0, 0, -0.35);
+          rightForceArrow.position.set(rX - 0.12 - arrowBob, 1.04, 0.2);
+          rightForceArrow.rotation.set(0, Math.PI, 0);
         } else if (mode === 'collision') {
           lX = -1.32 + cycle * 0.22;
           rX = 1.32 - cycle * 0.22;
+          leftForceArrow.position.set(lX + 0.12 + arrowBob, 1.0, 0.2);
+          leftForceArrow.rotation.set(0, 0, 0);
+          rightForceArrow.position.set(rX - 0.12 - arrowBob, 1.0, 0.2);
+          rightForceArrow.rotation.set(0, Math.PI, 0);
         } else if (mode === 'transform') {
           lX = -1.31;
           rX = 1.31;
           const shear = Math.sin(elapsedSec * 1.4) * 0.42;
           lZ = -shear;
           rZ = shear;
+          leftForceArrow.position.set(lX, 0.96, lZ - 0.18);
+          leftForceArrow.rotation.set(0, Math.PI / 2, 0);
+          rightForceArrow.position.set(rX, 0.96, rZ + 0.18);
+          rightForceArrow.rotation.set(0, -Math.PI / 2, 0);
         }
 
-        leftPlateGroup.position.x = THREE.MathUtils.damp(leftPlateGroup.position.x, lX, 6, dt);
-        leftPlateGroup.position.y = THREE.MathUtils.damp(leftPlateGroup.position.y, lY, 6, dt);
-        leftPlateGroup.position.z = THREE.MathUtils.damp(leftPlateGroup.position.z, lZ, 6, dt);
-        rightPlateGroup.position.x = THREE.MathUtils.damp(rightPlateGroup.position.x, rX, 6, dt);
-        rightPlateGroup.position.y = THREE.MathUtils.damp(rightPlateGroup.position.y, rY, 6, dt);
-        rightPlateGroup.position.z = THREE.MathUtils.damp(rightPlateGroup.position.z, rZ, 6, dt);
+        leftPlateGroup.position.x = THREE.MathUtils.damp(leftPlateGroup.position.x, lX, 6.5, dt);
+        leftPlateGroup.position.y = THREE.MathUtils.damp(leftPlateGroup.position.y, lY, 6.5, dt);
+        leftPlateGroup.position.z = THREE.MathUtils.damp(leftPlateGroup.position.z, lZ, 6.5, dt);
+        rightPlateGroup.position.x = THREE.MathUtils.damp(rightPlateGroup.position.x, rX, 6.5, dt);
+        rightPlateGroup.position.y = THREE.MathUtils.damp(rightPlateGroup.position.y, rY, 6.5, dt);
+        rightPlateGroup.position.z = THREE.MathUtils.damp(rightPlateGroup.position.z, rZ, 6.5, dt);
 
         // Mode-specific feature visibility & uplift scaling
         leftWater.visible = mode === 'divergent' || mode === 'subduction';
@@ -2151,7 +2446,6 @@ export function PlanetLabThreeStage({
               const sc = Math.sin(phase * Math.PI) * 1.1;
               dummy.scale.setScalar(Math.max(0.01, sc));
             } else {
-              // Subduction: magma rises from diving slab up through volcanic vents
               const ventIdx = i % 3;
               const vx = ventIdx === 0 ? 0.95 : ventIdx === 1 ? 1.15 : 0.88;
               const vz = ventIdx === 0 ? -0.72 : ventIdx === 1 ? 0.08 : 0.78;
@@ -2177,7 +2471,7 @@ export function PlanetLabThreeStage({
         altitudeProbeGroup.position.y = THREE.MathUtils.damp(
           altitudeProbeGroup.position.y,
           targetProbeY,
-          7,
+          8,
           dt
         );
         probeBody.rotation.y = elapsedSec * 1.4;
@@ -2212,25 +2506,21 @@ export function PlanetLabThreeStage({
 
         for (let i = 0; i < waterParticleCount; i++) {
           const p = (elapsedSec * 0.45 + i / waterParticleCount) % 1;
-          const bucket = i % 4; // 0=evap, 1=condense, 2=precip, 3=collection
+          const bucket = i % 4;
           let px = 0;
           let py = colBottomY;
           let pz = ((i % 5) - 2) * 0.26;
 
           if (bucket === 0) {
-            // Rise from ocean
             px = -1.45 + (i % 7) * 0.18;
             py = colBottomY + 0.08 + p * 0.68;
           } else if (bucket === 1) {
-            // Swirl across clouds toward mountain
             px = -0.8 + p * 1.95;
             py = colBottomY + 0.72 + Math.sin(p * Math.PI * 2 + i) * 0.1;
           } else if (bucket === 2) {
-            // Fall as rain over mountains
             px = 0.6 + (i % 6) * 0.18 - p * 0.12;
             py = colBottomY + 0.76 - p * 0.62;
           } else {
-            // Flow back down coastal slope to sea
             px = 1.25 - p * 1.9;
             py = colBottomY + 0.32 - p * 0.24;
           }
@@ -2247,6 +2537,21 @@ export function PlanetLabThreeStage({
           waterParticles.setMatrixAt(i, dummy.matrix);
         }
         waterParticles.instanceMatrix.needsUpdate = true;
+
+        // Floating 3D altitude probe callout
+        tmpVecB.set(0.35, altitudeProbeGroup.position.y + 0.12, 0.25);
+        calloutWorld = tmpVecB;
+        calloutTitle = `Altitude Probe · ${st.simAltitudeKm} km`;
+        calloutSub =
+          st.simAltitudeKm <= 12
+            ? 'Troposphere'
+            : st.simAltitudeKm <= 50
+              ? 'Stratosphere'
+              : st.simAltitudeKm <= 85
+                ? 'Mesosphere'
+                : st.simAltitudeKm <= 500
+                  ? 'Thermosphere'
+                  : 'Exosphere';
       } else if (st.activeTab === 'oceans') {
         oceansCloudsMesh.rotation.y = elapsedSec * 0.045;
         const focused = ALL_DESTINATIONS.find((d) => d.id === st.focusedDestinationId);
@@ -2258,7 +2563,7 @@ export function PlanetLabThreeStage({
           oceansGlobePivot.rotation.y = currentOceanRotY;
           oceansGlobePivot.rotation.x = currentOceanRotX;
         } else if (st.isPlaying) {
-          oceansGlobePivot.rotation.y += dt * 0.2;
+          oceansGlobePivot.rotation.y += dt * 0.2 * speed;
         }
 
         const pulse = 1.0 + Math.sin(elapsedSec * 4.0) * 0.22;
@@ -2268,6 +2573,12 @@ export function PlanetLabThreeStage({
           b.ring.scale.setScalar(targetS);
           (b.ring.material as THREE.MeshBasicMaterial).opacity = isFocused ? 0.95 : 0.32;
           b.core.scale.setScalar(isFocused ? 1.35 : 0.9);
+          if (isFocused && focused) {
+            b.core.getWorldPosition(tmpVecB);
+            calloutWorld = tmpVecB;
+            calloutTitle = focused.name;
+            calloutSub = focused.kind === 'ocean' ? 'Ocean Basin' : 'Continent';
+          }
         });
       } else if (st.activeTab === 'distance-time') {
         rebuildFlightArcIfNeeded(st.fromPoint, st.toPoint);
@@ -2287,7 +2598,7 @@ export function PlanetLabThreeStage({
         // Animate miniature plane along the Great-Circle arc
         if (flightCurve) {
           if (st.isPlaying) {
-            flightProgress = (flightProgress + dt * 0.22) % 1;
+            flightProgress = (flightProgress + dt * 0.22 * speed) % 1;
           }
           flightCurve.getPointAt(flightProgress, tmpVecA);
           flightCurve.getPointAt(Math.min(0.999, flightProgress + 0.015), tmpVecB);
@@ -2295,6 +2606,11 @@ export function PlanetLabThreeStage({
           tmpUp.copy(tmpVecA).normalize();
           flightPlane.up.copy(tmpUp);
           flightPlane.lookAt(tmpVecB);
+
+          flightPlane.getWorldPosition(tmpVecB);
+          calloutWorld = tmpVecB;
+          calloutTitle = `${st.fromPoint.name} → ${st.toPoint.name}`;
+          calloutSub = `${Math.round(flightProgress * 100)}% of arc`;
         }
       } else if (st.activeTab === 'protect') {
         const ratio = st.totalPledges > 0 ? st.pledgesCount / st.totalPledges : 0;
@@ -2304,7 +2620,7 @@ export function PlanetLabThreeStage({
           5,
           dt
         );
-        protectHaloMat.uniforms.uIntensity.value = 0.58 + ratio * 0.45;
+        protectHaloMat.uniforms.uIntensity.value = 0.58 + ratio * 0.48;
         if (st.isPlaying) {
           protectEarthMesh.rotation.y = elapsedSec * 0.16;
           protectClouds.rotation.y = elapsedSec * 0.21;
@@ -2313,7 +2629,7 @@ export function PlanetLabThreeStage({
         stewardshipOrbits.forEach((orb, idx) => {
           const unlocked = idx < st.pledgesCount;
           const mat = orb.ring.material as THREE.MeshBasicMaterial;
-          mat.opacity = THREE.MathUtils.damp(mat.opacity, unlocked ? 0.55 : 0.09, 6, dt);
+          mat.opacity = THREE.MathUtils.damp(mat.opacity, unlocked ? 0.58 : 0.09, 6, dt);
           orb.sat.visible = unlocked;
           if (unlocked) {
             const ang = elapsedSec * orb.speed + idx * 1.1;
@@ -2344,6 +2660,7 @@ export function PlanetLabThreeStage({
 
       if (!contextLost) {
         renderer.render(scene, camera);
+        updateProjectedCallout(calloutWorld, calloutTitle, calloutSub);
       }
 
       scheduleNextFrame(animate);
@@ -2357,7 +2674,9 @@ export function PlanetLabThreeStage({
       if (resizeRaf) cancelAnimationFrame(resizeRaf);
       resizeObserver.disconnect();
       controls.removeEventListener('start', handleUserOrbitStart);
+      controls.removeEventListener('change', handleControlsChange);
       controls.dispose();
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
       canvas.removeEventListener('pointerdown', handlePointerDown);
       canvas.removeEventListener('pointerup', handlePointerUp);
       canvas.removeEventListener('pointermove', handlePointerMove);
@@ -2410,53 +2729,114 @@ export function PlanetLabThreeStage({
                 ? '3D Great-Circle Flight & Solar Clock'
                 : '3D Living Biosphere Earth';
 
+  const cameraAngles = getCameraAngleOptions(activeTab, dayClimateView);
+  const speedSteps = [0.5, 1, 2] as const;
+
+  const handleCycleSpeed = () => {
+    const idx = speedSteps.indexOf(effectiveSpeed as (typeof speedSteps)[number]);
+    const next = speedSteps[(idx + 1) % speedSteps.length];
+    if (onChangeSimSpeed) onChangeSimSpeed(next);
+    else setInternalSpeed(next);
+  };
+
   return (
     <div
-      className="relative flex h-full min-h-[340px] w-full flex-col overflow-hidden rounded-2xl border border-slate-800/80 bg-[#060d1b] lg:min-h-[490px]"
+      className={`relative flex h-full w-full flex-col overflow-hidden rounded-2xl border border-slate-700/75 bg-[#060d1b] shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] transition-[min-height] duration-300 ${
+        isStageExpanded
+          ? 'min-h-[420px] sm:min-h-[540px] lg:min-h-[620px]'
+          : 'min-h-[300px] sm:min-h-[360px] lg:min-h-[500px]'
+      }`}
       data-testid="planet-lab-3d-stage"
     >
-      {/* Top minimal viewport label (no backdrop-blur over WebGL) */}
-      <div className="pointer-events-none absolute left-3.5 right-3.5 top-3 z-10 flex items-center justify-between gap-2">
-        <div className="flex items-center gap-2 rounded-lg border border-slate-700/70 bg-slate-950/85 px-2.5 py-1 text-[11px] font-semibold tracking-wide text-slate-200">
+      {/* Top minimal studio HUD bar (zero backdrop-blur over WebGL for mobile smoothness) */}
+      <div className="pointer-events-none absolute left-3 right-3 top-2.5 z-10 flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center gap-2 rounded-lg border border-slate-700/75 bg-slate-950/90 px-2.5 py-1 text-[11px] font-semibold tracking-wide text-slate-200">
           <Compass className="h-3.5 w-3.5 shrink-0 text-sky-400" />
           <span className="whitespace-nowrap">{stageTitle}</span>
         </div>
 
-        {/* Context-specific 3D view toggle for Day & Seasons */}
-        {activeTab === 'day-climate' && onChangeDayClimateView && (
-          <div
-            className="pointer-events-auto inline-flex items-center rounded-lg border border-slate-700/80 bg-slate-950/90 p-0.5"
-            role="tablist"
-            aria-label="3D simulation camera view"
-          >
+        <div className="pointer-events-auto flex flex-wrap items-center gap-1.5">
+          {/* Context-specific 3D view toggle for Day & Seasons */}
+          {activeTab === 'day-climate' && onChangeDayClimateView && (
+            <div
+              className="inline-flex items-center rounded-lg border border-slate-700/80 bg-slate-950/92 p-0.5"
+              role="tablist"
+              aria-label="3D simulation camera view"
+            >
+              <button
+                type="button"
+                onClick={() => onChangeDayClimateView('planet')}
+                data-testid="planet-lab-3d-view-planet"
+                className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-md px-2.5 py-1 text-[11px] font-semibold transition-colors ${
+                  dayClimateView === 'planet'
+                    ? 'bg-sky-500 text-slate-950'
+                    : 'text-slate-300 hover:text-white'
+                }`}
+              >
+                <Globe2 className="h-3.5 w-3.5 shrink-0" />
+                <span>Planet View</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => onChangeDayClimateView('orbit')}
+                data-testid="planet-lab-3d-view-orbit"
+                className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-md px-2.5 py-1 text-[11px] font-semibold transition-colors ${
+                  dayClimateView === 'orbit'
+                    ? 'bg-amber-400 text-slate-950'
+                    : 'text-slate-300 hover:text-white'
+                }`}
+              >
+                <Orbit className="h-3.5 w-3.5 shrink-0" />
+                <span>Orbit View</span>
+              </button>
+            </div>
+          )}
+
+          {/* Camera angle presets (desktop / tablet quick viewpoints) */}
+          {!webglUnavailable && cameraAngles.length > 1 && (
+            <div
+              className="hidden sm:inline-flex items-center rounded-lg border border-slate-700/80 bg-slate-950/92 p-0.5"
+              role="group"
+              aria-label="3D camera angle presets"
+            >
+              <Camera className="mx-1.5 h-3 w-3 shrink-0 text-slate-400" aria-hidden="true" />
+              {cameraAngles.map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => {
+                    setActiveAngleId(opt.id);
+                    setCamAngleRef.current?.(opt.pos, opt.target);
+                  }}
+                  className={`whitespace-nowrap rounded-md px-2 py-0.5 text-[10px] font-semibold transition-colors ${
+                    activeAngleId === opt.id
+                      ? 'bg-slate-700/90 text-white'
+                      : 'text-slate-400 hover:text-slate-100'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+          )}
+
+          {/* Stage expand toggle */}
+          {onToggleStageExpanded && (
             <button
               type="button"
-              onClick={() => onChangeDayClimateView('planet')}
-              data-testid="planet-lab-3d-view-planet"
-              className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-md px-2.5 py-1 text-[11px] font-semibold transition-colors ${
-                dayClimateView === 'planet'
-                  ? 'bg-sky-500 text-slate-950'
-                  : 'text-slate-300 hover:text-white'
-              }`}
+              onClick={onToggleStageExpanded}
+              className="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-slate-700/80 bg-slate-950/92 text-slate-300 transition-colors hover:border-sky-400/70 hover:text-white"
+              aria-label={isStageExpanded ? 'Restore stage size' : 'Expand 3D stage'}
+              title={isStageExpanded ? 'Restore stage size' : 'Expand 3D stage'}
             >
-              <Globe2 className="h-3.5 w-3.5 shrink-0" />
-              <span>Planet View</span>
+              {isStageExpanded ? (
+                <Minimize2 className="h-3.5 w-3.5" />
+              ) : (
+                <Maximize2 className="h-3.5 w-3.5" />
+              )}
             </button>
-            <button
-              type="button"
-              onClick={() => onChangeDayClimateView('orbit')}
-              data-testid="planet-lab-3d-view-orbit"
-              className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-md px-2.5 py-1 text-[11px] font-semibold transition-colors ${
-                dayClimateView === 'orbit'
-                  ? 'bg-amber-400 text-slate-950'
-                  : 'text-slate-300 hover:text-white'
-              }`}
-            >
-              <Orbit className="h-3.5 w-3.5 shrink-0" />
-              <span>Orbit View</span>
-            </button>
-          </div>
-        )}
+          )}
+        </div>
       </div>
 
       {/* Three.js WebGL2 Stage OR Seamless Interactive 3D-Projected Canvas Fallback */}
@@ -2482,31 +2862,62 @@ export function PlanetLabThreeStage({
           pledgesCount={pledgesCount}
           totalPledges={totalPledges}
           isPlaying={isPlaying}
+          simSpeed={effectiveSpeed}
           resetCounter={fallbackResetCounter}
           onAnimateHour={onAnimateHour}
           onAnimateMonth={onAnimateMonth}
         />
       ) : (
-        <div ref={mountRef} className="absolute inset-0 h-full w-full cursor-grab active:cursor-grabbing" />
+        <>
+          <div ref={mountRef} className="absolute inset-0 h-full w-full cursor-grab active:cursor-grabbing" />
+          {/* Live 3D-projected floating telemetry callout (DOM transform updated zero-GC) */}
+          <div
+            ref={calloutRef}
+            style={{ opacity: 0, willChange: 'transform, opacity' }}
+            className="pointer-events-none absolute left-0 top-0 z-10 rounded-lg border border-sky-400/45 bg-slate-950/92 px-2.5 py-1 shadow-lg transition-opacity duration-200"
+            aria-hidden="true"
+          >
+            <div className="flex items-center gap-1.5 whitespace-nowrap">
+              <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-sky-400" />
+              <span ref={calloutTitleRef} className="text-[11px] font-bold text-white" />
+            </div>
+            <span
+              ref={calloutSubRef}
+              className="block pl-3 font-mono text-[10px] font-medium tabular-nums text-sky-300"
+            />
+          </div>
+        </>
       )}
 
-      {/* Bottom minimalist studio controls bar (no backdrop-blur over WebGL) */}
-      <div className="pointer-events-none absolute bottom-3 left-3.5 right-3.5 z-10 flex items-center justify-between gap-2">
-        <div className="rounded-lg border border-slate-800/90 bg-slate-950/85 px-2.5 py-1 text-[11px] font-medium text-slate-300">
+      {/* Bottom minimalist studio controls bar (zero backdrop-blur over WebGL) */}
+      <div className="pointer-events-none absolute bottom-2.5 left-3 right-3 z-10 flex items-center justify-between gap-2">
+        <div className="truncate rounded-lg border border-slate-800/90 bg-slate-950/90 px-2.5 py-1 text-[11px] font-medium text-slate-300">
           {hoverHint ??
             (activeTab === 'inside'
-              ? 'Drag to orbit · Click any 3D layer'
+              ? 'Drag to orbit · Tap any 3D layer'
               : activeTab === 'oceans'
-                ? 'Drag to orbit · Click any 3D beacon'
-                : 'Drag to orbit · Scroll to zoom')}
+                ? 'Drag to orbit · Tap any 3D beacon'
+                : 'Drag to orbit · Pinch or scroll to zoom')}
         </div>
 
-        <div className="pointer-events-auto flex items-center gap-1.5">
+        <div className="pointer-events-auto flex shrink-0 items-center gap-1.5">
+          <button
+            type="button"
+            onClick={handleCycleSpeed}
+            data-testid="planet-lab-3d-speed-toggle"
+            className="inline-flex min-h-[30px] items-center gap-1 whitespace-nowrap rounded-lg border border-slate-700/80 bg-slate-950/92 px-2 py-1 font-mono text-[11px] font-semibold tabular-nums text-slate-200 transition-colors hover:border-sky-400/70 hover:text-sky-300"
+            aria-label={`Simulation speed ${effectiveSpeed}x — click to cycle`}
+            title="Cycle simulation speed (0.5×, 1×, 2×)"
+          >
+            <Gauge className="h-3.5 w-3.5 shrink-0 text-sky-400" />
+            <span>{effectiveSpeed}×</span>
+          </button>
+
           <button
             type="button"
             onClick={onTogglePlaying}
             data-testid="planet-lab-3d-play-toggle"
-            className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg border border-slate-700/80 bg-slate-950/90 px-2.5 py-1 text-[11px] font-semibold text-slate-100 transition-colors hover:border-sky-400/70 hover:text-sky-300"
+            className="inline-flex min-h-[30px] items-center gap-1.5 whitespace-nowrap rounded-lg border border-slate-700/80 bg-slate-950/92 px-2.5 py-1 text-[11px] font-semibold text-slate-100 transition-colors hover:border-sky-400/70 hover:text-sky-300"
             aria-label={isPlaying ? 'Pause 3D simulation' : 'Play 3D simulation'}
           >
             {isPlaying ? (
@@ -2525,13 +2936,14 @@ export function PlanetLabThreeStage({
           <button
             type="button"
             onClick={() => {
+              setActiveAngleId('default');
               resetCamRef.current?.();
               setFallbackResetCounter((c) => c + 1);
             }}
             data-testid="planet-lab-3d-reset-cam"
-            className="inline-flex items-center gap-1 whitespace-nowrap rounded-lg border border-slate-700/80 bg-slate-950/90 px-2.5 py-1 text-[11px] font-semibold text-slate-200 transition-colors hover:border-sky-400/70 hover:text-white"
+            className="inline-flex min-h-[30px] items-center gap-1 whitespace-nowrap rounded-lg border border-slate-700/80 bg-slate-950/92 px-2.5 py-1 text-[11px] font-semibold text-slate-200 transition-colors hover:border-sky-400/70 hover:text-white"
             aria-label="Reset 3D camera"
-            title="Reset 3D camera"
+            title="Reset 3D camera (R)"
           >
             <RotateCcw className="h-3.5 w-3.5 shrink-0" />
             <span>Reset</span>
