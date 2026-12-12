@@ -1,12 +1,16 @@
-import { useEffect, useState } from 'react';
+import { Suspense, lazy, useEffect, useState } from 'react';
 import { shouldInterceptExternalLink } from '../utils/inAppLinkViewer';
 import { OPEN_IN_APP_LINK_EVENT, type OpenInAppLinkDetail } from '../utils/inAppWindowBus';
-import { InAppLinkWindow } from './InAppLinkWindow';
+
+const LazyInAppLinkWindow = lazy(() =>
+  import('./InAppLinkWindow').then((m) => ({ default: m.InAppLinkWindow }))
+);
 
 /**
  * Root-mounted host for the universal maximizable/minimizable In-App Link Window.
  * Intercepts all external anchor clicks across both LandingPage and AtlasApp so every link
- * opens inside an interactive in-app window instead of leaving the app.
+ * opens inside an interactive in-app window instead of leaving the app, while keeping the
+ * modal + animation runtime completely out of the initial landing bundle until clicked.
  */
 export function InAppBrowserHost() {
   const [linkState, setLinkState] = useState<{
@@ -15,11 +19,13 @@ export function InAppBrowserHost() {
     title?: string;
     nonce: number;
   }>({ open: false, url: null, title: undefined, nonce: 0 });
+  const [hasOpenedOnce, setHasOpenedOnce] = useState(false);
 
   useEffect(() => {
     const onOpenLink = (ev: Event) => {
       const detail = (ev as CustomEvent<OpenInAppLinkDetail>).detail;
       if (!detail?.url) return;
+      setHasOpenedOnce(true);
       setLinkState((prev) => ({
         open: true,
         url: detail.url,
@@ -59,6 +65,7 @@ export function InAppBrowserHost() {
         anchor.textContent?.trim() ||
         undefined;
 
+      setHasOpenedOnce(true);
       setLinkState((prev) => ({
         open: true,
         url: resolvedUrl,
@@ -71,13 +78,19 @@ export function InAppBrowserHost() {
     return () => document.removeEventListener('click', handleDocumentClick, true);
   }, []);
 
+  if (!hasOpenedOnce && !linkState.open) {
+    return null;
+  }
+
   return (
-    <InAppLinkWindow
-      open={linkState.open}
-      openNonce={linkState.nonce}
-      url={linkState.url}
-      title={linkState.title}
-      onClose={() => setLinkState((prev) => ({ ...prev, open: false }))}
-    />
+    <Suspense fallback={null}>
+      <LazyInAppLinkWindow
+        open={linkState.open}
+        openNonce={linkState.nonce}
+        url={linkState.url}
+        title={linkState.title}
+        onClose={() => setLinkState((prev) => ({ ...prev, open: false }))}
+      />
+    </Suspense>
   );
 }

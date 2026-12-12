@@ -3598,6 +3598,67 @@ export async function createExpressApp(options?: {
     }
   });
 
+  // Lightweight 110m World Atlas TopoJSON (~105 KB raw / ~28 KB gzipped) for the landing page globe
+  const WORLD_ATLAS_LITE_UPSTREAM_URLS = [
+    'https://cdn.jsdelivr.net/npm/world-atlas@2/countries-110m.json',
+    'https://unpkg.com/world-atlas@2/countries-110m.json',
+  ];
+  let worldAtlasLiteCache: { rawJson: string; ts: number } | null = null;
+  let worldAtlasLiteInflight: Promise<string> | null = null;
+
+  app.get('/api/world-atlas-lite', async (_req, res) => {
+    try {
+      let rawJson: string;
+      if (worldAtlasLiteCache && Date.now() - worldAtlasLiteCache.ts < WORLD_ATLAS_CACHE_TTL) {
+        rawJson = worldAtlasLiteCache.rawJson;
+      } else {
+        if (!worldAtlasLiteInflight) {
+          worldAtlasLiteInflight = (async () => {
+            let lastErr: unknown = null;
+            for (const url of WORLD_ATLAS_LITE_UPSTREAM_URLS) {
+              try {
+                const upstream = await fetch(url, {
+                  signal: AbortSignal.timeout(8000),
+                  headers: {
+                    'User-Agent': 'LEFATSHE.WORLD/2.0 (world-atlas-lite)',
+                    Accept: 'application/json',
+                  },
+                });
+                if (!upstream.ok) {
+                  lastErr = new Error(`World Atlas lite upstream ${upstream.status}`);
+                  continue;
+                }
+                const text = await upstream.text();
+                if (text.length > 20_000 && text.includes('"Topology"')) {
+                  worldAtlasLiteCache = { rawJson: text, ts: Date.now() };
+                  return text;
+                }
+              } catch (err) {
+                lastErr = err;
+              }
+            }
+            throw lastErr instanceof Error
+              ? lastErr
+              : new Error('Unable to fetch lightweight World Atlas geometry');
+          })().finally(() => {
+            worldAtlasLiteInflight = null;
+          });
+        }
+        rawJson = await worldAtlasLiteInflight;
+      }
+
+      res.setHeader('Content-Type', 'application/json; charset=utf-8');
+      res.setHeader(
+        'Cache-Control',
+        'public, max-age=86400, s-maxage=86400, stale-while-revalidate=604800'
+      );
+      res.send(rawJson);
+    } catch (err) {
+      console.error('[LEFATSHE /api/world-atlas-lite error]', err);
+      res.status(502).json({ error: 'Unable to load lightweight World Atlas geometry right now.' });
+    }
+  });
+
   // Top 5 Live Radio Stations per Country (Radio Browser Directory + curated verified HTTPS fallback)
   const RADIO_BROWSER_MIRRORS = [
     'https://de1.api.radio-browser.info',

@@ -1,4 +1,12 @@
-import { useEffect, useRef, useState, type ComponentType, type MouseEvent } from 'react';
+import {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ComponentType,
+  type FormEvent,
+  type MouseEvent,
+} from 'react';
 import {
   ArrowRight,
   Atom,
@@ -16,6 +24,7 @@ import {
   Newspaper,
   Radio,
   Satellite,
+  Search,
   Sparkles,
   Sun,
 } from 'lucide-react';
@@ -42,10 +51,64 @@ const APPEARANCE: Array<{
 ];
 
 const NAV_SECTIONS = [
-  { id: 'what-is-an-atlas', label: 'What Is an Atlas?' },
+  { id: 'what-is-an-atlas', label: 'Overview' },
   { id: 'features', label: 'Explore' },
   { id: 'live-pulse', label: 'Global Pulse' },
-  { id: 'sources', label: 'Data Sources' },
+  { id: 'sources', label: 'Sources' },
+] as const;
+
+/** Zero-bandwidth curated quick-jump country index for instant launch from the hero card. */
+const QUICK_COUNTRIES: ReadonlyArray<{ iso3: string; name: string; region: string }> = [
+  { iso3: 'ZAF', name: 'South Africa', region: 'Southern Africa' },
+  { iso3: 'BWA', name: 'Botswana', region: 'Southern Africa' },
+  { iso3: 'KEN', name: 'Kenya', region: 'East Africa' },
+  { iso3: 'NGA', name: 'Nigeria', region: 'West Africa' },
+  { iso3: 'EGY', name: 'Egypt', region: 'North Africa' },
+  { iso3: 'ETH', name: 'Ethiopia', region: 'East Africa' },
+  { iso3: 'GHA', name: 'Ghana', region: 'West Africa' },
+  { iso3: 'MAR', name: 'Morocco', region: 'North Africa' },
+  { iso3: 'TZA', name: 'Tanzania', region: 'East Africa' },
+  { iso3: 'RWA', name: 'Rwanda', region: 'East Africa' },
+  { iso3: 'NAM', name: 'Namibia', region: 'Southern Africa' },
+  { iso3: 'COD', name: 'DR Congo', region: 'Central Africa' },
+  { iso3: 'SEN', name: 'Senegal', region: 'West Africa' },
+  { iso3: 'USA', name: 'United States', region: 'North America' },
+  { iso3: 'GBR', name: 'United Kingdom', region: 'Europe' },
+  { iso3: 'DEU', name: 'Germany', region: 'Europe' },
+  { iso3: 'FRA', name: 'France', region: 'Europe' },
+  { iso3: 'JPN', name: 'Japan', region: 'East Asia' },
+  { iso3: 'CHN', name: 'China', region: 'East Asia' },
+  { iso3: 'IND', name: 'India', region: 'South Asia' },
+  { iso3: 'BRA', name: 'Brazil', region: 'South America' },
+  { iso3: 'CAN', name: 'Canada', region: 'North America' },
+  { iso3: 'AUS', name: 'Australia', region: 'Oceania' },
+  { iso3: 'ARE', name: 'United Arab Emirates', region: 'Middle East' },
+  { iso3: 'SGP', name: 'Singapore', region: 'Southeast Asia' },
+  { iso3: 'KOR', name: 'South Korea', region: 'East Asia' },
+  { iso3: 'MEX', name: 'Mexico', region: 'North America' },
+  { iso3: 'SAU', name: 'Saudi Arabia', region: 'Middle East' },
+];
+
+const FEATURED_PILL_COUNTRIES = [
+  { iso3: 'ZAF', label: 'South Africa' },
+  { iso3: 'KEN', label: 'Kenya' },
+  { iso3: 'NGA', label: 'Nigeria' },
+  { iso3: 'JPN', label: 'Japan' },
+  { iso3: 'BRA', label: 'Brazil' },
+] as const;
+
+const WORLD_DESK_CITIES = [
+  { city: 'Johannesburg', tz: 'Africa/Johannesburg' },
+  { city: 'London', tz: 'Europe/London' },
+  { city: 'New York', tz: 'America/New_York' },
+  { city: 'Tokyo', tz: 'Asia/Tokyo' },
+] as const;
+
+const RADIO_QUICK_PICKS = [
+  { iso3: 'KEN', label: 'Kenya' },
+  { iso3: 'ZAF', label: 'South Africa' },
+  { iso3: 'NGA', label: 'Nigeria' },
+  { iso3: 'JPN', label: 'Japan' },
 ] as const;
 
 function readStoredTheme(): VisualTheme {
@@ -89,79 +152,96 @@ interface PublicPulse {
   sources: Array<{ title: string; uri: string }>;
 }
 
-interface FeatureCard {
+interface BentoFeature {
+  id: string;
   title: string;
   meta: string;
   description: string;
   query?: string;
   ctaLabel: string;
+  spanClass: string;
   Icon: ComponentType<{ className?: string }>;
   accentDark: string;
   accentLight: string;
+  highlights?: readonly string[];
 }
 
-const APP_FEATURES: FeatureCard[] = [
+const BENTO_FEATURES: BentoFeature[] = [
   {
+    id: 'profiles',
     title: 'Complete Country Profiles',
     meta: '195+ Countries & Territories',
     description:
-      'Tap any nation on the map to explore its economy, population, jobs, inflation, health, capital weather, and history—with the source and year right beside every figure.',
+      'Tap any nation on the map to read its economy, population, jobs, inflation, health, capital weather, and encyclopedia history—with the source and latest published year beside every figure.',
     ctaLabel: 'Explore country profiles',
+    spanClass: 'md:col-span-7',
     Icon: Compass,
     accentDark: 'text-cyan-300 bg-cyan-500/15 border-cyan-400/25',
     accentLight: 'text-cyan-800 bg-cyan-500/12 border-cyan-600/25',
+    highlights: ['GDP & Growth', 'Demographics & Jobs', 'Capital Weather', 'In-App History'],
   },
   {
+    id: 'world-desk',
     title: 'Everyday World Desk',
     meta: 'World Clocks · Live ECB FX · Flights',
     description:
-      'Pin your everyday countries to track live local times and shared working-hours overlap, convert currencies at live European Central Bank rates, and estimate nonstop flights and jet lag.',
+      'Pin your everyday countries to track live local times and shared working-hours overlap, convert currencies at live European Central Bank rates, and estimate nonstop flight times.',
     query: 'panel=desk',
     ctaLabel: 'Open World Desk',
+    spanClass: 'md:col-span-5',
     Icon: Clock,
     accentDark: 'text-emerald-300 bg-emerald-500/15 border-emerald-400/25',
     accentLight: 'text-emerald-800 bg-emerald-500/12 border-emerald-600/25',
   },
   {
+    id: 'radio',
     title: 'Live World Radio Stations',
-    meta: 'Up to 20 Live Broadcasts / Country',
+    meta: 'Up to 20 Broadcasts / Country',
     description:
-      'Tune in to live radio stations broadcasting from any country with instant genre filtering and a docked studio tuner that keeps playing as you explore the planet.',
+      'Tune in to live public radio stations broadcasting from any nation with instant genre filtering and a docked studio tuner that keeps playing as you explore the map.',
     query: 'country=KEN&tab=radio',
     ctaLabel: 'Listen to world radio',
+    spanClass: 'md:col-span-5',
     Icon: Radio,
     accentDark: 'text-sky-300 bg-sky-500/15 border-sky-400/25',
     accentLight: 'text-sky-800 bg-sky-500/12 border-sky-600/25',
   },
   {
+    id: 'globe-modes',
     title: '2D Atlas, 3D Globe & 27 Map Types',
     meta: '12 Live Data Layers · NASA Satellite',
     description:
-      'Switch effortlessly between a flat atlas, 27 cartographic modes, and a smooth 3D globe in Dark, Light, or NASA Satellite view—cached offline for instant loading.',
+      'Morph smoothly between a flat cartographic atlas, 27 specialized map styles, and an interactive 3D globe in Dark, Light, or Satellite view—engineered to stay light on mobile batteries and data.',
     query: 'projection=3d',
     ctaLabel: 'Launch the 3D globe',
+    spanClass: 'md:col-span-7',
     Icon: Globe2,
     accentDark: 'text-teal-300 bg-teal-500/15 border-teal-400/25',
     accentLight: 'text-teal-800 bg-teal-500/12 border-teal-600/25',
+    highlights: ['27 Cartographic Modes', '12 Choropleth Metrics', 'Offline-Ready Shell', 'Thermal Mobile Tuning'],
   },
   {
+    id: 'compare',
     title: 'Compare Nations & 16 Industries',
-    meta: '3-Nation Studio · Trade & Cables',
+    meta: '3-Nation Studio · Trade & Subsea Cables',
     description:
-      'Compare up to three countries side by side on the exact same scale, explore top exporters across 16 sectors, and animate global shipping lanes and subsea cables.',
+      'Put up to three countries side by side on identical scales, browse top global exporters across 16 industrial sectors, and inspect live shipping lanes, air corridors, and undersea cables.',
     query: 'panel=compare',
     ctaLabel: 'Open comparison studio',
+    spanClass: 'md:col-span-6',
     Icon: GitCompareArrows,
     accentDark: 'text-amber-300 bg-amber-500/15 border-amber-400/25',
     accentLight: 'text-amber-800 bg-amber-500/12 border-amber-600/25',
   },
   {
+    id: 'hazards',
     title: 'Live Weather Hazards & Regional TV',
-    meta: 'Real-Time Watch',
+    meta: 'Real-Time Global Watch',
     description:
-      'Track active storms, floods, wildfires, ocean swells, and earthquakes as they happen, and watch regional news channels in a movable picture-in-picture player.',
+      'Monitor active cyclones, floods, wildfires, ocean swells, and earthquakes from NASA EONET, GDACS, and USGS, alongside regional news broadcasts in a movable mini-player.',
     query: 'panel=weather',
     ctaLabel: 'Open live hazard watch',
+    spanClass: 'md:col-span-6',
     Icon: CloudLightning,
     accentDark: 'text-rose-300 bg-rose-500/15 border-rose-400/25',
     accentLight: 'text-rose-800 bg-rose-500/12 border-rose-600/25',
@@ -171,18 +251,18 @@ const APP_FEATURES: FeatureCard[] = [
 const ATLAS_PILLARS = [
   {
     index: '01',
-    title: 'Maps paired with real statistics',
-    body: 'Instead of static borders in a printed book, every country carries verified economic, demographic, health, and climate numbers from public international agencies.',
+    title: 'Maps paired with verified statistics',
+    body: 'Instead of static borders in a printed book, every country carries live economic, demographic, health, and climate numbers pulled from open international agencies.',
   },
   {
     index: '02',
     title: 'Layered views you control',
-    body: 'Switch between 12 color-coded map layers, filter by any continent or subregion, tune in to live local radio stations, or turn on live shipping lanes and storm alerts.',
+    body: 'Switch between 12 color-coded map layers, filter by any continent or subregion, tune in to live local radio, or toggle shipping lanes and storm alerts.',
   },
   {
     index: '03',
     title: 'Built for instant comparison',
-    body: 'Zoom from a full planetary view straight into a single nation, compare three economies side by side, or share your exact map viewpoint with one link.',
+    body: 'Move from a planetary overview straight into a single nation, compare three economies side by side, or share your exact camera viewpoint with one link.',
   },
 ];
 
@@ -200,7 +280,7 @@ const SOURCES = [
   {
     name: 'NASA EONET, GDACS & USGS',
     role: 'Storms, wildfires & earthquakes',
-    cadence: 'Open global hazard alerts refreshed every few minutes.',
+    cadence: 'Open global hazard alerts refreshed continuously from scientific agencies.',
   },
   {
     name: 'Open-Meteo & ECB Rates',
@@ -220,21 +300,70 @@ const SOURCES = [
 ];
 
 const PLANET_LAB_MODULES = [
-  { index: '01', name: 'Inside Earth', detail: 'Cutaway crust, mantle & 5,500 °C core' },
-  { index: '02', name: 'Day & Seasons', detail: '23.4° axial tilt, equinoxes & photoperiod' },
-  { index: '03', name: 'Plate Tectonics', detail: '4 live fault regimes, volcanoes & uplift' },
-  { index: '04', name: 'Atmosphere', detail: 'Sea level to ISS 408 km & auroras' },
-  { index: '05', name: 'Oceans & Continents', detail: '5 ocean basins, trenches & 7 continents' },
-  { index: '06', name: 'World Weather', detail: 'Live global wind, storms & climate zones' },
-  { index: '07', name: 'Distance & Time', detail: 'Great-circle routes & live time zones' },
+  {
+    index: '01',
+    name: 'Inside Earth',
+    detail: 'Cutaway crust, mantle & 5,500 °C core',
+    stat: '6,371 km radius · 5,500 °C inner core',
+    summary:
+      'Peel back Earth’s crust, glowing convective mantle, liquid outer core, and solid iron-nickel inner core with interactive cutaway sliders and seismic depth readouts.',
+  },
+  {
+    index: '02',
+    name: 'Day & Seasons',
+    detail: '23.4° axial tilt, equinoxes & photoperiod',
+    stat: '23.44° obliquity · 365.24-day orbit',
+    summary:
+      'Watch Earth spin eastward in real time while shifting across the 12 months to see how axial tilt drives solstices, equinoxes, and polar daylight.',
+  },
+  {
+    index: '03',
+    name: 'Plate Tectonics',
+    detail: '4 live fault regimes, volcanoes & uplift',
+    stat: '4 fault types · up to 10 cm/yr drift',
+    summary:
+      'Push continental and oceanic plates together, pull mid-ocean ridges apart, or trigger transform slip to raise mountain chains and volcanic island arcs.',
+  },
+  {
+    index: '04',
+    name: 'Atmosphere',
+    detail: 'Sea level to ISS 408 km & auroras',
+    stat: '5 layers · 0 km to 408 km ISS orbit',
+    summary:
+      'Climb continuously from weather clouds in the troposphere through the ozone shield, mesosphere meteors, and auroral thermosphere up to low Earth orbit.',
+  },
+  {
+    index: '05',
+    name: 'Oceans & Continents',
+    detail: '5 ocean basins, trenches & 7 continents',
+    stat: '71% ocean surface · 10,984 m trench',
+    summary:
+      'Inspect bathymetric ocean basins, continental shelves, and major abyssal trenches alongside all seven continents on an interactive planetary sphere.',
+  },
+  {
+    index: '06',
+    name: 'World Weather',
+    detail: 'Global wind cells, storms & climate zones',
+    stat: '3 circulation cells · Hadley to Polar',
+    summary:
+      'Explore trade winds, jet streams, Coriolis deflection, and climate belts shaping rainfall, deserts, and storm tracks across both hemispheres.',
+  },
+  {
+    index: '07',
+    name: 'Distance & Time',
+    detail: 'Great-circle routes & live time zones',
+    stat: '24 time meridians · 40,075 km equator',
+    summary:
+      'Trace curved great-circle flight paths between cities and see how Earth’s 15°-per-hour rotation creates synchronized global time zones.',
+  },
 ] as const;
 
 const QUICK_HIGHLIGHTS = [
-  { value: '195+', label: 'Countries & territories across every continent' },
-  { value: '7 Sims', label: 'Interactive 3D Planet Lab Earth science studio' },
-  { value: 'World Desk', label: 'World clocks, live ECB rates & flight estimator' },
-  { value: 'Live Radio', label: 'Public radio stations streaming worldwide' },
-];
+  { value: '195+', label: 'Countries & territories' },
+  { value: '7 Sims', label: '3D Planet Lab modules' },
+  { value: '27 Styles', label: '2D & 3D map views' },
+  { value: 'Live Radio', label: 'Worldwide public stations' },
+] as const;
 
 function formatCount(value: number, money = false): string {
   const prefix = money ? '$' : '';
@@ -258,6 +387,19 @@ function formatFriendlyDate(raw: string | null): string | null {
   return new Date(parsed).toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
 }
 
+function formatCityClock(date: Date, timeZone: string): string {
+  try {
+    return new Intl.DateTimeFormat('en-GB', {
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: false,
+      timeZone,
+    }).format(date);
+  } catch {
+    return '--:--';
+  }
+}
+
 export default function LandingPage() {
   const [pulse, setPulse] = useState<PublicPulse | null>(null);
   const [pulseError, setPulseError] = useState<string | null>(null);
@@ -265,6 +407,9 @@ export default function LandingPage() {
   const [scrollProgress, setScrollProgress] = useState(0);
   const [activeSection, setActiveSection] = useState<string>('');
   const [launchingAtlas, setLaunchingAtlas] = useState<'light' | 'dark' | null>(null);
+  const [countryQuery, setCountryQuery] = useState('');
+  const [selectedLabIdx, setSelectedLabIdx] = useState(0);
+  const [clockNow, setClockNow] = useState(() => new Date());
   const launchTimerRef = useRef<number | null>(null);
   const light = theme === 'light';
 
@@ -280,24 +425,18 @@ export default function LandingPage() {
 
   useEffect(() => {
     document.documentElement.dataset.page = 'landing';
-    let idleId: number | null = null;
-    const warmTimer = window.setTimeout(() => {
-      if (typeof window.requestIdleCallback === 'function') {
-        idleId = window.requestIdleCallback(() => prefetchAtlasBundle(), { timeout: 2200 });
-      } else {
-        prefetchAtlasBundle();
-      }
-    }, 650);
     return () => {
-      window.clearTimeout(warmTimer);
-      if (idleId !== null && typeof window.cancelIdleCallback === 'function') {
-        window.cancelIdleCallback(idleId);
-      }
       if (launchTimerRef.current !== null) {
         window.clearTimeout(launchTimerRef.current);
       }
       delete document.documentElement.dataset.page;
     };
+  }, []);
+
+  // Refresh the World Desk live preview clocks once per 30s (zero bandwidth, negligible CPU)
+  useEffect(() => {
+    const id = window.setInterval(() => setClockNow(new Date()), 30_000);
+    return () => window.clearInterval(id);
   }, []);
 
   // Track scroll progress bar + active header section smoothly
@@ -314,7 +453,7 @@ export default function LandingPage() {
         const el = document.getElementById(item.id);
         if (!el) continue;
         const top = el.getBoundingClientRect().top;
-        if (top <= 140) current = item.id;
+        if (top <= 160) current = item.id;
       }
       setActiveSection(current);
     };
@@ -330,6 +469,34 @@ export default function LandingPage() {
     };
   }, []);
 
+  // Compositor-only reveal observer for below-the-fold sections (zero dependencies)
+  useEffect(() => {
+    const nodes = Array.from(document.querySelectorAll<HTMLElement>('.landing-reveal'));
+    if (nodes.length === 0) return;
+
+    const prefersReduced =
+      typeof window.matchMedia === 'function' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    if (prefersReduced || typeof IntersectionObserver === 'undefined') {
+      nodes.forEach((el) => el.setAttribute('data-visible', 'true'));
+      return;
+    }
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        for (const entry of entries) {
+          if (entry.isIntersecting) {
+            entry.target.setAttribute('data-visible', 'true');
+            observer.unobserve(entry.target);
+          }
+        }
+      },
+      { rootMargin: '0px 0px -8% 0px', threshold: 0.06 }
+    );
+    nodes.forEach((el) => observer.observe(el));
+    return () => observer.disconnect();
+  }, []);
+
   useEffect(() => {
     document.title = 'LEFATSHE.WORLD — Interactive World Data Atlas';
     const previous = document.querySelector('meta[name="description"]')?.getAttribute('content');
@@ -337,7 +504,7 @@ export default function LandingPage() {
       .querySelector('meta[name="description"]')
       ?.setAttribute(
         'content',
-        'Explore every country on Earth through live public data. Compare economies, demographics, industries, live top 10 world radio, trade routes, and weather hazards on an interactive 2D & 3D atlas.'
+        'Explore every country on Earth through live public data. Compare economies, demographics, industries, live world radio, trade routes, and weather hazards on an interactive 2D & 3D atlas.'
       );
     return () => {
       if (previous) {
@@ -346,24 +513,48 @@ export default function LandingPage() {
     };
   }, []);
 
+  // Load lightweight public pulse only once the pulse section approaches the viewport (saves bandwidth on bounce)
   useEffect(() => {
     const controller = new AbortController();
-    fetch('/api/public-pulse', { signal: controller.signal })
-      .then(async (res) => {
-        if (!res.ok) throw new Error(`Pulse ${res.status}`);
-        return (await res.json()) as PublicPulse;
-      })
-      .then(setPulse)
-      .catch((err: unknown) => {
-        if (err instanceof DOMException && err.name === 'AbortError') return;
-        setPulseError('Live headlines are temporarily offline, but the full interactive atlas is ready.');
-      });
+    let started = false;
+    const loadPulse = () => {
+      if (started) return;
+      started = true;
+      fetch('/api/public-pulse', { signal: controller.signal })
+        .then(async (res) => {
+          if (!res.ok) throw new Error(`Pulse ${res.status}`);
+          return (await res.json()) as PublicPulse;
+        })
+        .then(setPulse)
+        .catch((err: unknown) => {
+          if (err instanceof DOMException && err.name === 'AbortError') return;
+          setPulseError('Live headlines are temporarily offline, but the full interactive atlas is ready.');
+        });
+    };
+
+    const pulseEl = document.getElementById('live-pulse');
+    if (pulseEl && typeof IntersectionObserver !== 'undefined') {
+      const obs = new IntersectionObserver(
+        (entries) => {
+          if (entries.some((e) => e.isIntersecting)) {
+            loadPulse();
+            obs.disconnect();
+          }
+        },
+        { rootMargin: '320px 0px' }
+      );
+      obs.observe(pulseEl);
+      return () => {
+        obs.disconnect();
+        controller.abort();
+      };
+    }
+
+    loadPulse();
     return () => controller.abort();
   }, []);
 
-  const handleSpaClick = (href: string, mode: 'adult' | 'kid' | 'preserve' = 'adult') => (e: MouseEvent<HTMLAnchorElement>) => {
-    if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
-    e.preventDefault();
+  const launchRoute = (href: string, mode: 'adult' | 'kid' | 'preserve' = 'adult') => {
     if (launchTimerRef.current !== null) return;
     if (mode === 'kid') {
       saveKidModePreference(true);
@@ -389,11 +580,19 @@ export default function LandingPage() {
       launchTimerRef.current = window.setTimeout(() => {
         launchTimerRef.current = null;
         navigateClientRoute(href);
-      }, 165);
+      }, 150);
       return;
     }
     navigateClientRoute(href);
   };
+
+  const handleSpaClick =
+    (href: string, mode: 'adult' | 'kid' | 'preserve' = 'adult') =>
+    (e: MouseEvent<HTMLAnchorElement>) => {
+      if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+      e.preventDefault();
+      launchRoute(href, mode);
+    };
 
   const handleSectionAnchorClick =
     (sectionId: string) => (e: MouseEvent<HTMLAnchorElement>) => {
@@ -403,12 +602,34 @@ export default function LandingPage() {
       target.scrollIntoView({ behavior: 'smooth', block: 'start' });
     };
 
+  const matchedCountries = useMemo(() => {
+    const q = countryQuery.trim().toLowerCase();
+    if (!q) return [];
+    return QUICK_COUNTRIES.filter(
+      (c) =>
+        c.name.toLowerCase().includes(q) ||
+        c.iso3.toLowerCase().includes(q) ||
+        c.region.toLowerCase().includes(q)
+    ).slice(0, 5);
+  }, [countryQuery]);
+
+  const handleQuickCountrySubmit = (e: FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    const topMatch = matchedCountries[0];
+    if (topMatch) {
+      launchRoute(atlasHref(theme, `country=${topMatch.iso3}`));
+    } else {
+      launchRoute(primaryHref);
+    }
+  };
+
   const primaryHref = atlasHref(theme);
   const planetLabHref = atlasHref(theme, 'panel=planet-lab');
   const kidModeHref = '/atlas?kid=1&theme=light';
   const globeHref = atlasHref(theme, 'projection=3d');
   const deskHref = atlasHref(theme, 'panel=desk');
   const radioHref = atlasHref(theme, 'country=KEN&tab=radio');
+  const activeLabModule = PLANET_LAB_MODULES[selectedLabIdx] ?? PLANET_LAB_MODULES[0];
 
   return (
     <div
@@ -416,14 +637,14 @@ export default function LandingPage() {
         light ? 'text-slate-900' : 'text-slate-100'
       }`}
     >
-      {/* Viewport-Fixed 3D Scroll-Rotating Globe Backdrop (never scrolls away with content) */}
+      {/* Lightweight Zero-Three.js 60fps 3D Scroll-Rotating Globe Backdrop */}
       <LandingAtlasBackdrop theme={theme} />
 
       {/* Seamless optical launch veil matching SolarSystemIntroCanvas containerBg */}
       <div
         aria-hidden="true"
         data-testid="landing-launch-veil"
-        className={`pointer-events-none fixed inset-0 z-[95] transition-opacity duration-[170ms] ease-out ${
+        className={`pointer-events-none fixed inset-0 z-[95] transition-opacity duration-[155ms] ease-out ${
           launchingAtlas === 'light'
             ? 'bg-[#D4E6F8] opacity-100'
             : launchingAtlas === 'dark'
@@ -432,12 +653,13 @@ export default function LandingPage() {
         }`}
       />
 
-      {/* Clean 3-Zone Stationary Liquid Glass Header (Sticky + Safe-Area Aware for iOS & Android) */}
+      {/* Clean 3-Zone Stationary Liquid Glass Header (Compact Sticky + Safe-Area Aware) */}
       <header
         data-testid="landing-header"
         className="sticky top-0 inset-x-0 z-40 liquid-glass-nav pt-[var(--safe-top)] pl-[var(--safe-left)] pr-[var(--safe-right)] transition-colors"
       >
-        <div className="mx-auto flex w-full max-w-6xl items-center justify-between gap-4 px-3.5 py-2.5 sm:gap-8 sm:px-5 sm:py-3.5">
+        <div className="mx-auto flex w-full max-w-6xl items-center justify-between gap-4 px-4 py-2.5 sm:gap-8 sm:px-6 sm:py-3">
+          {/* Zone 1: Single-line Brand Wordmark */}
           <a
             href="/"
             onClick={handleSpaClick('/')}
@@ -459,6 +681,7 @@ export default function LandingPage() {
             </span>
           </a>
 
+          {/* Zone 2: 4 Clean Single-Line Nav Links */}
           <nav aria-label="Page sections" className="hidden lg:flex items-center gap-7 text-sm font-medium">
             {NAV_SECTIONS.map((item) => {
               const isActive = activeSection === item.id;
@@ -467,7 +690,7 @@ export default function LandingPage() {
                   key={item.id}
                   href={`#${item.id}`}
                   onClick={handleSectionAnchorClick(item.id)}
-                  className={`relative py-1.5 whitespace-nowrap shrink-0 transition-colors ${
+                  className={`relative py-1.5 whitespace-nowrap shrink-0 transition-colors duration-150 ${
                     isActive
                       ? light
                         ? 'text-cyan-900 font-semibold'
@@ -489,6 +712,7 @@ export default function LandingPage() {
             })}
           </nav>
 
+          {/* Zone 3: Single Primary Action */}
           <a
             href={primaryHref}
             onClick={handleSpaClick(primaryHref)}
@@ -496,7 +720,7 @@ export default function LandingPage() {
             onFocus={prefetchAtlasBundle}
             onTouchStart={prefetchAtlasBundle}
             data-testid="landing-header-open-atlas"
-            className="glass-interactive group inline-flex min-h-[40px] sm:min-h-[42px] items-center gap-1.5 sm:gap-2 rounded-full bg-gradient-to-r from-cyan-300 via-cyan-400 to-sky-400 px-3.5 sm:px-5 py-2 text-xs sm:text-sm font-bold text-slate-950 shadow-[0_8px_24px_-6px_rgba(34,211,238,0.55)] ring-1 ring-white/50 hover:-translate-y-0.5 hover:from-cyan-200 hover:to-sky-300 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cyan-300 whitespace-nowrap shrink-0"
+            className="glass-interactive group inline-flex min-h-[40px] items-center gap-1.5 sm:gap-2 rounded-xl bg-gradient-to-r from-cyan-300 via-cyan-400 to-sky-400 px-4 sm:px-5 py-2 text-xs sm:text-sm font-bold text-slate-950 shadow-[0_8px_24px_-6px_rgba(34,211,238,0.52)] ring-1 ring-white/50 hover:-translate-y-0.5 hover:from-cyan-200 hover:to-sky-300 active:translate-y-0 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cyan-300 whitespace-nowrap shrink-0"
           >
             <span>Open the Atlas</span>
             <ArrowRight
@@ -507,10 +731,7 @@ export default function LandingPage() {
         </div>
 
         {/* Smooth Compositor-Only Scroll Progress Hairline */}
-        <div
-          aria-hidden="true"
-          className="h-[2px] w-full overflow-hidden bg-transparent"
-        >
+        <div aria-hidden="true" className="h-[2px] w-full overflow-hidden bg-transparent">
           <div
             className="h-full w-full origin-left bg-gradient-to-r from-cyan-400 via-sky-400 to-emerald-400 transition-transform duration-100 ease-out"
             style={{ transform: `scaleX(${scrollProgress})` }}
@@ -519,13 +740,13 @@ export default function LandingPage() {
       </header>
 
       <main className="relative z-10 overflow-x-clip">
-        {/* Spatial Hero Section over Fixed Rotating 3D Globe */}
+        {/* Hero Section over Fixed Rotating 3D Globe */}
         <section className="relative">
-          <div className="mx-auto grid min-h-[calc(100svh-4.5rem)] w-full max-w-6xl items-center gap-10 px-4 py-10 sm:px-5 sm:py-16 lg:grid-cols-[1.12fr_0.88fr] lg:gap-12">
-            {/* Left Column: Clear Global Value Proposition & Big Primary CTA */}
+          <div className="mx-auto grid min-h-[calc(100svh-4.25rem)] w-full max-w-6xl items-center gap-10 px-4 py-10 sm:px-6 sm:py-16 lg:grid-cols-[1.14fr_0.86fr] lg:gap-12">
+            {/* Left Column: Clear Global Value Proposition & Primary CTA */}
             <div>
               <p
-                className={`inline-flex items-center gap-2 text-xs sm:text-sm font-semibold tracking-wide ${
+                className={`inline-flex flex-wrap items-center gap-2 text-xs sm:text-sm font-semibold tracking-wide ${
                   light ? 'text-cyan-800' : 'text-cyan-300'
                 }`}
               >
@@ -537,7 +758,7 @@ export default function LandingPage() {
               </p>
 
               <h1
-                className={`mt-4 font-display text-4xl font-bold leading-[1.04] tracking-tight text-balance sm:text-5xl lg:text-[3.7rem] ${
+                className={`mt-4 font-display text-[clamp(2.35rem,4.5vw,3.9rem)] font-bold leading-[1.03] tracking-[-0.03em] text-balance ${
                   light ? 'text-slate-950' : 'text-white'
                 }`}
               >
@@ -554,16 +775,16 @@ export default function LandingPage() {
               </h1>
 
               <p
-                className={`mt-5 max-w-xl text-base sm:text-lg leading-relaxed ${
-                  light ? 'text-slate-800' : 'text-slate-100/95'
+                className={`mt-5 max-w-xl text-base sm:text-[17px] leading-relaxed ${
+                  light ? 'text-slate-800' : 'text-slate-200/95'
                 }`}
               >
-                Explore every country&rsquo;s economy, world clocks, live ECB rates, world radio,
-                weather hazards, and interactive 3D Earth science simulations—all on one seamless
-                2D map and 3D globe.
+                Inspect every country&rsquo;s economy, world clocks, live ECB exchange rates, live
+                world radio, active weather hazards, and 3D Earth science simulations—on one fast,
+                low-bandwidth 2D map and 3D globe.
               </p>
 
-              {/* Big, Unmistakable Primary Call-to-Action */}
+              {/* Primary CTA + Secondary Planet Lab Launch */}
               <div className="mt-8 flex flex-col items-stretch gap-3.5 sm:flex-row sm:items-center">
                 <a
                   href={primaryHref}
@@ -572,13 +793,13 @@ export default function LandingPage() {
                   onFocus={prefetchAtlasBundle}
                   onTouchStart={prefetchAtlasBundle}
                   data-testid="landing-open-atlas-cta"
-                  className="glass-interactive group relative isolate overflow-hidden inline-flex min-h-[62px] w-full sm:w-auto items-center justify-center gap-3.5 rounded-2xl bg-gradient-to-r from-cyan-300 via-cyan-400 to-sky-400 px-10 py-4.5 sm:px-12 sm:py-5 font-display text-lg sm:text-xl font-bold tracking-tight text-slate-950 shadow-[0_20px_48px_-8px_rgba(34,211,238,0.65)] ring-1 ring-white/50 hover:-translate-y-0.5 hover:from-cyan-200 hover:via-cyan-300 hover:to-sky-300 hover:shadow-[0_24px_56px_-6px_rgba(56,189,248,0.82)] active:translate-y-0 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cyan-200 whitespace-nowrap"
+                  className="glass-interactive group relative isolate overflow-hidden inline-flex min-h-[60px] w-full sm:w-auto items-center justify-center gap-3.5 rounded-2xl bg-gradient-to-r from-cyan-300 via-cyan-400 to-sky-400 px-9 py-4 sm:px-11 sm:py-4.5 font-display text-lg sm:text-xl font-bold tracking-tight text-slate-950 shadow-[0_20px_48px_-10px_rgba(34,211,238,0.62)] ring-1 ring-white/50 hover:-translate-y-0.5 hover:from-cyan-200 hover:via-cyan-300 hover:to-sky-300 hover:shadow-[0_24px_56px_-8px_rgba(56,189,248,0.78)] active:translate-y-0 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cyan-200 whitespace-nowrap"
                 >
-                  {/* Very faded, gently drifting topographical contour map layer */}
+                  {/* Gently drifting topographic contour texture */}
                   <span
                     aria-hidden="true"
                     data-testid="cta-topo-lines"
-                    className="pointer-events-none select-none absolute -inset-4 z-0 opacity-[0.17] transition-opacity duration-300 group-hover:opacity-[0.23]"
+                    className="pointer-events-none select-none absolute -inset-4 z-0 opacity-[0.16] transition-opacity duration-300 group-hover:opacity-[0.22]"
                   >
                     <svg
                       viewBox="0 0 420 120"
@@ -586,7 +807,6 @@ export default function LandingPage() {
                       className="cta-topo-drift-a absolute inset-0 h-full w-full"
                       fill="none"
                     >
-                      {/* Primary elevation ridge system (left-west highlands) */}
                       <path
                         d="M-30 96 C 18 76, 48 16, 118 22 C 184 28, 206 84, 274 78 C 336 72, 370 24, 448 34"
                         stroke="#082f49"
@@ -612,13 +832,6 @@ export default function LandingPage() {
                         strokeOpacity="0.72"
                       />
                       <path
-                        d="M70 69 C 82 59, 102 56, 114 64 C 124 71, 120 81, 104 83 C 86 85, 72 78, 70 69 Z"
-                        stroke="#082f49"
-                        strokeWidth="0.85"
-                        strokeOpacity="0.62"
-                      />
-                      {/* Secondary ridge system (eastern escarpment) */}
-                      <path
                         d="M236 52 C 268 18, 330 8, 378 30 C 414 46, 420 86, 376 102 C 324 120, 250 100, 236 52 Z"
                         stroke="#082f49"
                         strokeWidth="1.15"
@@ -630,12 +843,6 @@ export default function LandingPage() {
                         strokeWidth="0.9"
                         strokeOpacity="0.72"
                       />
-                      <path
-                        d="M300 57 C 314 44, 340 42, 356 51 C 370 59, 368 72, 350 76 C 328 81, 304 71, 300 57 Z"
-                        stroke="#082f49"
-                        strokeWidth="0.8"
-                        strokeOpacity="0.6"
-                      />
                     </svg>
                     <svg
                       viewBox="0 0 420 120"
@@ -643,13 +850,11 @@ export default function LandingPage() {
                       className="cta-topo-drift-b absolute inset-0 h-full w-full"
                       fill="none"
                     >
-                      {/* Fine counter-drifting intermediate saddle contours */}
                       <path
                         d="M-32 42 C 26 24, 72 -4, 142 10 C 206 22, 230 58, 296 42 C 352 28, 390 -2, 452 12"
                         stroke="#0c4a6e"
                         strokeWidth="0.9"
                         strokeOpacity="0.7"
-                        strokeDasharray="2 0"
                       />
                       <path
                         d="M-26 22 C 38 6, 90 -8, 162 18 C 218 38, 252 114, 336 108 C 388 104, 418 76, 454 84"
@@ -657,18 +862,12 @@ export default function LandingPage() {
                         strokeWidth="0.85"
                         strokeOpacity="0.64"
                       />
-                      <path
-                        d="M158 14 C 192 26, 214 54, 206 86 C 198 112, 230 124, 278 112"
-                        stroke="#0c4a6e"
-                        strokeWidth="0.8"
-                        strokeOpacity="0.58"
-                      />
                     </svg>
                   </span>
-                  <Globe2 className="relative z-10 h-6 w-6 shrink-0" aria-hidden="true" />
+                  <Globe2 className="relative z-10 h-5.5 w-5.5 shrink-0" aria-hidden="true" />
                   <span className="relative z-10">Open the Atlas</span>
                   <ArrowRight
-                    className="relative z-10 h-6 w-6 shrink-0 transition-transform duration-200 group-hover:translate-x-1"
+                    className="relative z-10 h-5.5 w-5.5 shrink-0 transition-transform duration-200 group-hover:translate-x-1"
                     aria-hidden="true"
                   />
                 </a>
@@ -708,9 +907,7 @@ export default function LandingPage() {
                   href="#what-is-an-atlas"
                   onClick={handleSectionAnchorClick('what-is-an-atlas')}
                   className={`inline-flex items-center gap-1 underline decoration-dotted underline-offset-4 transition-colors ${
-                    light
-                      ? 'text-cyan-800 hover:text-cyan-950'
-                      : 'text-cyan-300 hover:text-cyan-200'
+                    light ? 'text-cyan-800 hover:text-cyan-950' : 'text-cyan-300 hover:text-cyan-200'
                   }`}
                 >
                   <BookOpen className="h-3.5 w-3.5" aria-hidden="true" />
@@ -725,7 +922,7 @@ export default function LandingPage() {
                     light ? 'text-slate-700' : 'text-slate-300'
                   }`}
                 >
-                  Preview the 3D globe, pick a style, or jump straight into Kid Mode
+                  Preview the 3D globe style or launch Kid Mode
                 </p>
                 <div className="flex flex-wrap items-center gap-2.5">
                   <div
@@ -792,29 +989,112 @@ export default function LandingPage() {
               <BuiltByCredit className="mt-5" onLight={light} />
             </div>
 
-            {/* Right Column: Clean Single-Elevation Editorial Summary Card (Hairline Dividers — Zero Nested Card Boxes) */}
+            {/* Right Column: Interactive Quick-Launch Command Card (Zero Nested Card Boxes) */}
             <aside
-              aria-label="Platform summary at a glance"
+              aria-label="Quick country search and platform overview"
               className="liquid-glass-card rounded-3xl p-6 sm:p-7 transition-colors"
             >
               <div className="flex items-center justify-between gap-2 text-xs font-semibold">
                 <span className={light ? 'text-cyan-800' : 'text-cyan-300'}>
-                  Inside LEFATSHE.WORLD
+                  Instant Country Jump
                 </span>
-                <span className={`font-mono text-[11px] ${light ? 'text-slate-600' : 'text-slate-300'}`}>
-                  Live &amp; Interactive
+                <span className={`font-mono text-[11px] ${light ? 'text-slate-600' : 'text-slate-400'}`}>
+                  195+ Nations
                 </span>
               </div>
 
-              <h2
-                className={`mt-2.5 font-display text-xl font-bold leading-snug text-balance ${
-                  light ? 'text-slate-950' : 'text-white'
-                }`}
-              >
-                One world atlas for economies, 3D Earth science, everyday clocks, and live radio.
-              </h2>
+              {/* Zero-bandwidth Quick Country Finder */}
+              <form onSubmit={handleQuickCountrySubmit} className="relative mt-3">
+                <label htmlFor="landing-country-search" className="sr-only">
+                  Jump directly to a country in the atlas
+                </label>
+                <Search
+                  className={`pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 ${
+                    light ? 'text-slate-500' : 'text-slate-400'
+                  }`}
+                  aria-hidden="true"
+                />
+                <input
+                  id="landing-country-search"
+                  data-testid="landing-country-search"
+                  type="search"
+                  value={countryQuery}
+                  onChange={(e) => setCountryQuery(e.target.value)}
+                  placeholder="Jump to a country (e.g. Kenya, Japan, Brazil)..."
+                  autoComplete="off"
+                  className={`w-full min-h-[44px] rounded-xl border pl-10 pr-4 py-2.5 text-sm outline-none transition-colors ${
+                    light
+                      ? 'border-slate-900/12 bg-white/85 text-slate-950 placeholder:text-slate-500 focus:border-cyan-600'
+                      : 'border-white/14 bg-slate-950/55 text-white placeholder:text-slate-400 focus:border-cyan-400'
+                  }`}
+                />
+              </form>
 
-              {/* Hairline-divided 2x2 stat grid (zero nested rounded boxes) */}
+              {/* Live filtered results or quiet curated quick-jump text links */}
+              {matchedCountries.length > 0 ? (
+                <ul
+                  role="listbox"
+                  aria-label="Matching countries"
+                  className={`mt-2 divide-y rounded-xl border ${
+                    light
+                      ? 'divide-slate-900/8 border-slate-900/10 bg-white/75'
+                      : 'divide-white/8 border-white/10 bg-slate-950/60'
+                  }`}
+                >
+                  {matchedCountries.map((c) => {
+                    const href = atlasHref(theme, `country=${c.iso3}`);
+                    return (
+                      <li key={c.iso3}>
+                        <a
+                          href={href}
+                          onClick={handleSpaClick(href)}
+                          className={`flex min-h-[40px] items-center justify-between gap-2 px-3.5 py-2 text-xs font-medium transition-colors ${
+                            light
+                              ? 'text-slate-900 hover:bg-cyan-500/10 hover:text-cyan-950'
+                              : 'text-slate-100 hover:bg-cyan-400/12 hover:text-white'
+                          }`}
+                        >
+                          <span className="font-semibold">{c.name}</span>
+                          <span className={`text-[11px] ${light ? 'text-slate-500' : 'text-slate-400'}`}>
+                            {c.region}
+                          </span>
+                        </a>
+                      </li>
+                    );
+                  })}
+                </ul>
+              ) : (
+                <div
+                  className={`mt-2.5 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs ${
+                    light ? 'text-slate-600' : 'text-slate-400'
+                  }`}
+                >
+                  <span>Popular:</span>
+                  {FEATURED_PILL_COUNTRIES.map((c, idx) => {
+                    const href = atlasHref(theme, `country=${c.iso3}`);
+                    return (
+                      <span key={c.iso3} className="inline-flex items-center gap-2.5">
+                        <a
+                          href={href}
+                          onClick={handleSpaClick(href)}
+                          className={`font-medium underline-offset-4 hover:underline transition-colors ${
+                            light
+                              ? 'text-cyan-800 hover:text-cyan-950'
+                              : 'text-cyan-300 hover:text-cyan-100'
+                          }`}
+                        >
+                          {c.label}
+                        </a>
+                        {idx < FEATURED_PILL_COUNTRIES.length - 1 && (
+                          <span aria-hidden="true" className="opacity-40">·</span>
+                        )}
+                      </span>
+                    );
+                  })}
+                </div>
+              )}
+
+              {/* Hairline-divided 2x2 stat grid */}
               <div
                 className={`mt-5 grid grid-cols-2 border-y ${
                   light ? 'border-slate-900/10' : 'border-white/12'
@@ -823,7 +1103,7 @@ export default function LandingPage() {
                 {QUICK_HIGHLIGHTS.map((stat, idx) => (
                   <div
                     key={stat.value}
-                    className={`py-4 ${idx % 2 === 0 ? 'pr-4' : 'pl-4'} ${
+                    className={`py-3.5 ${idx % 2 === 0 ? 'pr-4' : 'pl-4'} ${
                       idx % 2 === 1
                         ? light
                           ? 'border-l border-slate-900/10'
@@ -845,7 +1125,7 @@ export default function LandingPage() {
                       {stat.value}
                     </div>
                     <p
-                      className={`mt-1 text-xs leading-snug ${
+                      className={`mt-0.5 text-xs leading-snug ${
                         light ? 'text-slate-700' : 'text-slate-300'
                       }`}
                     >
@@ -861,7 +1141,7 @@ export default function LandingPage() {
                     light ? 'text-slate-700' : 'text-slate-300'
                   }`}
                 >
-                  Jump straight into a view
+                  Open a workspace directly
                 </p>
                 <div className="mt-2.5 grid grid-cols-2 gap-2">
                   <a
@@ -934,7 +1214,7 @@ export default function LandingPage() {
         <section
           id="what-is-an-atlas"
           data-testid="atlas-definition-section"
-          className="mx-auto max-w-6xl scroll-mt-[calc(var(--safe-top)+5.25rem)] px-5 pt-16 pb-8 sm:pt-20"
+          className="landing-reveal mx-auto max-w-6xl scroll-mt-[calc(var(--safe-top)+5.25rem)] px-4 pt-14 pb-8 sm:px-6 sm:pt-20"
           aria-label="What is an atlas?"
         >
           <div className="liquid-glass-card rounded-3xl p-6 sm:p-10">
@@ -979,10 +1259,10 @@ export default function LandingPage() {
                   }`}
                 >
                   An <strong>atlas</strong> is a curated collection of maps and visual reference
-                  charts designed to help you understand how places, people, and systems connect
-                  across the Earth. Historically bound as a reference book—named after the
-                  mythological figure Atlas holding the celestial sphere—a modern digital atlas
-                  turns static geography into a living, searchable picture of the world.
+                  charts built to show how places, people, and systems connect across the Earth.
+                  Historically bound as a reference book—named after Atlas holding the celestial
+                  sphere—a modern digital atlas turns static geography into a living, searchable
+                  picture of the world.
                 </p>
 
                 <p
@@ -991,13 +1271,13 @@ export default function LandingPage() {
                   }`}
                 >
                   In Setswana and Sesotho, <em>Lefatshe</em> means <strong>&ldquo;The World.&rdquo;</strong>{' '}
-                  LEFATSHE.WORLD combines classic cartography with live public statistics so anyone
-                  can see economies, demographics, trade corridors, and natural events in one clear
-                  view.
+                  LEFATSHE.WORLD brings classic cartography together with live public statistics so
+                  anyone can examine economies, demographics, trade corridors, and natural events in
+                  one place.
                 </p>
               </div>
 
-              {/* Hairline-divided editorial pillars (zero nested cards-within-cards) */}
+              {/* Hairline-divided editorial pillars */}
               <div
                 className={`divide-y lg:border-l lg:pl-8 ${
                   light
@@ -1040,10 +1320,10 @@ export default function LandingPage() {
           </div>
         </section>
 
-        {/* Clear Summary of Everything You Can Get From the App */}
+        {/* Interactive Asymmetric Bento Showcase */}
         <section
           id="features"
-          className="mx-auto max-w-6xl scroll-mt-[calc(var(--safe-top)+5.25rem)] px-5 py-14 sm:py-18"
+          className="landing-reveal mx-auto max-w-6xl scroll-mt-[calc(var(--safe-top)+5.25rem)] px-4 py-14 sm:px-6 sm:py-18"
           aria-label="What you can explore in LEFATSHE.WORLD"
         >
           <div className="max-w-2xl">
@@ -1066,19 +1346,19 @@ export default function LandingPage() {
                 light ? 'text-slate-800' : 'text-slate-200/95'
               }`}
             >
-              Instead of digging through dozens of separate spreadsheets and news sites, open any
-              continent or country to get a clear, plain-language picture of how it works today.
+              Instead of juggling separate spreadsheets, news sites, and maps, open any continent or
+              country for a clear, source-backed view of how it works today.
             </p>
           </div>
 
-          {/* Featured Asymmetric Planet Lab Marquee Card */}
+          {/* Interactive Planet Lab Marquee Card */}
           <div
             data-testid="landing-planet-lab-showcase"
-            className="liquid-glass-card mt-10 overflow-hidden rounded-3xl p-6 sm:p-8 lg:p-9"
+            className="liquid-glass-card mt-9 overflow-hidden rounded-3xl p-6 sm:p-8 lg:p-9"
           >
-            <div className="grid gap-8 lg:grid-cols-[1.02fr_0.98fr] lg:items-center">
+            <div className="grid gap-8 lg:grid-cols-[1.04fr_0.96fr] lg:items-center">
               <div>
-                <div className="flex items-center gap-2.5">
+                <div className="flex items-center gap-3">
                   <span
                     className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border ${
                       light
@@ -1110,16 +1390,36 @@ export default function LandingPage() {
                   Planet Lab: dissect Earth from inner core to orbit.
                 </h3>
 
-                <p
-                  className={`mt-3 text-sm sm:text-base leading-relaxed ${
-                    light ? 'text-slate-700' : 'text-slate-200/90'
+                {/* Live Interactive Module Preview Readout (updates smoothly when selecting any of the 7 modules) */}
+                <div
+                  className={`mt-4 border-t pt-4 ${
+                    light ? 'border-slate-900/10' : 'border-white/12'
                   }`}
                 >
-                  Slice open the planet&rsquo;s 6,371 km interior, tilt the seasons across 12
-                  months, push tectonic plates to raise the Himalayas or ignite volcanic arcs, and
-                  climb through every atmospheric layer to the ISS—smoothly tuned for desktop and
-                  mobile.
-                </p>
+                  <div className="flex flex-wrap items-baseline justify-between gap-2">
+                    <span
+                      className={`font-display text-sm font-bold ${
+                        light ? 'text-cyan-900' : 'text-cyan-200'
+                      }`}
+                    >
+                      {activeLabModule.index}. {activeLabModule.name}
+                    </span>
+                    <span
+                      className={`font-mono text-xs tabular-nums ${
+                        light ? 'text-slate-600' : 'text-slate-400'
+                      }`}
+                    >
+                      {activeLabModule.stat}
+                    </span>
+                  </div>
+                  <p
+                    className={`mt-2 text-sm sm:text-[15px] leading-relaxed ${
+                      light ? 'text-slate-700' : 'text-slate-200/90'
+                    }`}
+                  >
+                    {activeLabModule.summary}
+                  </p>
+                </div>
 
                 <div className="mt-6 flex flex-wrap items-center gap-3">
                   <a
@@ -1141,68 +1441,93 @@ export default function LandingPage() {
                       aria-hidden="true"
                     />
                   </a>
-                  <span
-                    className={`text-xs font-medium ${
-                      light ? 'text-slate-600' : 'text-slate-400'
-                    }`}
-                  >
-                    Interactive 3D orbits · Real scientific constants
+                  <span className={`text-xs font-medium ${light ? 'text-slate-600' : 'text-slate-400'}`}>
+                    Select a module to preview · Tuned for mobile &amp; desktop
                   </span>
                 </div>
               </div>
 
-              {/* Clean Hairline-Divided 7-Module Editorial Index */}
+              {/* Interactive Hairline-Divided 7-Module Selector Index */}
               <div
+                role="tablist"
+                aria-label="Planet Lab simulator modules"
                 className={`divide-y lg:border-l lg:pl-8 ${
                   light
                     ? 'divide-slate-900/10 lg:border-slate-900/10'
                     : 'divide-white/10 lg:border-white/12'
                 }`}
               >
-                {PLANET_LAB_MODULES.map((mod) => (
-                  <div
-                    key={mod.index}
-                    className="flex items-baseline justify-between gap-3 py-2.5 first:pt-0 last:pb-0"
-                  >
-                    <div className="flex items-baseline gap-2.5 min-w-0">
-                      <span
-                        className={`font-mono text-[11px] font-semibold tabular-nums shrink-0 ${
-                          light ? 'text-cyan-800' : 'text-cyan-300'
-                        }`}
-                      >
-                        {mod.index}
-                      </span>
-                      <span
-                        className={`font-display text-sm font-bold shrink-0 ${
-                          light ? 'text-slate-950' : 'text-white'
-                        }`}
-                      >
-                        {mod.name}
-                      </span>
-                    </div>
-                    <span
-                      className={`text-right text-xs truncate ${
-                        light ? 'text-slate-600' : 'text-slate-300'
+                {PLANET_LAB_MODULES.map((mod, idx) => {
+                  const selected = idx === selectedLabIdx;
+                  return (
+                    <button
+                      key={mod.index}
+                      type="button"
+                      role="tab"
+                      aria-selected={selected}
+                      onClick={() => setSelectedLabIdx(idx)}
+                      onMouseEnter={() => setSelectedLabIdx(idx)}
+                      className={`group flex w-full min-h-[42px] items-baseline justify-between gap-3 rounded-lg px-2.5 py-2 text-left transition-colors ${
+                        selected
+                          ? light
+                            ? 'bg-cyan-500/10 text-slate-950'
+                            : 'bg-cyan-400/12 text-white'
+                          : light
+                            ? 'hover:bg-slate-900/[0.04]'
+                            : 'hover:bg-white/[0.04]'
                       }`}
                     >
-                      {mod.detail}
-                    </span>
-                  </div>
-                ))}
+                      <span className="flex items-baseline gap-2.5 min-w-0">
+                        <span
+                          className={`font-mono text-[11px] font-semibold tabular-nums shrink-0 ${
+                            selected
+                              ? light
+                                ? 'text-cyan-800'
+                                : 'text-cyan-300'
+                              : light
+                                ? 'text-slate-500'
+                                : 'text-slate-400'
+                          }`}
+                        >
+                          {mod.index}
+                        </span>
+                        <span
+                          className={`font-display text-sm font-bold shrink-0 ${
+                            light ? 'text-slate-950' : 'text-white'
+                          }`}
+                        >
+                          {mod.name}
+                        </span>
+                      </span>
+                      <span
+                        className={`text-right text-xs truncate ${
+                          selected
+                            ? light
+                              ? 'text-cyan-900 font-medium'
+                              : 'text-cyan-200 font-medium'
+                            : light
+                              ? 'text-slate-600'
+                              : 'text-slate-400'
+                        }`}
+                      >
+                        {mod.detail}
+                      </span>
+                    </button>
+                  );
+                })}
               </div>
             </div>
           </div>
 
-          <div className="mt-5 grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
-            {APP_FEATURES.map((feature) => {
+          {/* Asymmetric Bento Capability Grid (12-column editorial balance) */}
+          <div className="mt-5 grid grid-cols-1 gap-5 md:grid-cols-12">
+            {BENTO_FEATURES.map((feature) => {
               const Icon = feature.Icon;
               const target = atlasHref(theme, feature.query);
               return (
-                <a
-                  key={feature.title}
-                  href={target}
-                  onClick={handleSpaClick(target)}
-                  className="liquid-glass-card glass-interactive group flex flex-col justify-between rounded-2xl p-6 hover:-translate-y-1 hover:border-cyan-500/45 dark:hover:border-cyan-300/45"
+                <article
+                  key={feature.id}
+                  className={`liquid-glass-card group flex flex-col justify-between rounded-2xl p-6 transition-transform duration-200 hover:-translate-y-0.5 hover:border-cyan-500/40 dark:hover:border-cyan-300/40 ${feature.spanClass}`}
                 >
                   <div>
                     <div className="flex items-center gap-3">
@@ -1223,7 +1548,7 @@ export default function LandingPage() {
                     </div>
 
                     <h3
-                      className={`mt-4 font-display text-lg font-bold ${
+                      className={`mt-4 font-display text-lg sm:text-xl font-bold tracking-tight ${
                         light ? 'text-slate-950' : 'text-white'
                       }`}
                     >
@@ -1236,22 +1561,100 @@ export default function LandingPage() {
                     >
                       {feature.description}
                     </p>
+
+                    {/* Live World Desk Clock Preview (Zero Network Bandwidth) */}
+                    {feature.id === 'world-desk' && (
+                      <div
+                        className={`mt-4 grid grid-cols-2 gap-x-4 gap-y-2 border-t pt-3.5 text-xs ${
+                          light ? 'border-slate-900/10' : 'border-white/10'
+                        }`}
+                      >
+                        {WORLD_DESK_CITIES.map((entry) => (
+                          <div key={entry.city} className="flex items-baseline justify-between gap-2">
+                            <span className={light ? 'text-slate-600' : 'text-slate-400'}>
+                              {entry.city}
+                            </span>
+                            <span
+                              className={`font-mono font-semibold tabular-nums ${
+                                light ? 'text-slate-950' : 'text-emerald-300'
+                              }`}
+                            >
+                              {formatCityClock(clockNow, entry.tz)}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+
+                    {/* Quick Radio Country Launch Links */}
+                    {feature.id === 'radio' && (
+                      <div
+                        className={`mt-4 flex flex-wrap items-center gap-x-2.5 gap-y-1 border-t pt-3.5 text-xs ${
+                          light ? 'border-slate-900/10 text-slate-600' : 'border-white/10 text-slate-400'
+                        }`}
+                      >
+                        <span>Tune in:</span>
+                        {RADIO_QUICK_PICKS.map((pick, idx) => {
+                          const rHref = atlasHref(theme, `country=${pick.iso3}&tab=radio`);
+                          return (
+                            <span key={pick.iso3} className="inline-flex items-center gap-2.5">
+                              <a
+                                href={rHref}
+                                onClick={handleSpaClick(rHref)}
+                                className={`font-semibold underline-offset-4 hover:underline ${
+                                  light ? 'text-sky-800 hover:text-sky-950' : 'text-sky-300 hover:text-sky-100'
+                                }`}
+                              >
+                                {pick.label}
+                              </a>
+                              {idx < RADIO_QUICK_PICKS.length - 1 && (
+                                <span aria-hidden="true" className="opacity-40">·</span>
+                              )}
+                            </span>
+                          );
+                        })}
+                      </div>
+                    )}
+
+                    {/* Clean unboxed typographic metadata strip for wide cards */}
+                    {feature.highlights && (
+                      <div
+                        className={`mt-4 flex flex-wrap items-center gap-x-2.5 gap-y-1 border-t pt-3.5 text-xs font-medium ${
+                          light ? 'border-slate-900/10 text-slate-600' : 'border-white/10 text-slate-300'
+                        }`}
+                      >
+                        {feature.highlights.map((item, idx) => (
+                          <span key={item} className="inline-flex items-center gap-2.5">
+                            <span>{item}</span>
+                            {idx < feature.highlights!.length - 1 && (
+                              <span aria-hidden="true" className="opacity-40">·</span>
+                            )}
+                          </span>
+                        ))}
+                      </div>
+                    )}
                   </div>
 
-                  <div
-                    className={`mt-5 inline-flex items-center gap-1.5 text-xs font-semibold ${
-                      light
-                        ? 'text-cyan-800 group-hover:text-cyan-950'
-                        : 'text-cyan-300 group-hover:text-cyan-200'
-                    }`}
-                  >
-                    <span>{feature.ctaLabel}</span>
-                    <ArrowRight
-                      className="h-3.5 w-3.5 transition-transform duration-200 group-hover:translate-x-1"
-                      aria-hidden="true"
-                    />
+                  <div className="mt-5">
+                    <a
+                      href={target}
+                      onClick={handleSpaClick(target)}
+                      onPointerEnter={prefetchAtlasBundle}
+                      onFocus={prefetchAtlasBundle}
+                      className={`inline-flex min-h-[36px] items-center gap-1.5 text-xs font-semibold transition-colors ${
+                        light
+                          ? 'text-cyan-800 hover:text-cyan-950'
+                          : 'text-cyan-300 hover:text-cyan-100'
+                      }`}
+                    >
+                      <span>{feature.ctaLabel}</span>
+                      <ArrowRight
+                        className="h-3.5 w-3.5 transition-transform duration-200 group-hover:translate-x-1"
+                        aria-hidden="true"
+                      />
+                    </a>
                   </div>
-                </a>
+                </article>
               );
             })}
           </div>
@@ -1260,7 +1663,7 @@ export default function LandingPage() {
         {/* Today's Live Global Snapshot */}
         <section
           id="live-pulse"
-          className="mx-auto max-w-6xl scroll-mt-[calc(var(--safe-top)+5.25rem)] px-5 pb-16 sm:pb-20"
+          className="landing-reveal mx-auto max-w-6xl scroll-mt-[calc(var(--safe-top)+5.25rem)] px-4 pb-16 sm:px-6 sm:pb-20"
           aria-label="Live global public snapshot"
         >
           <div className="liquid-glass-card rounded-3xl p-6 sm:p-8">
@@ -1283,11 +1686,11 @@ export default function LandingPage() {
                 </h2>
               </div>
               <p className={`text-xs sm:text-sm ${light ? 'text-slate-700' : 'text-slate-300'}`}>
-                Pulled automatically from the World Bank and live global economic news feeds.
+                Pulled on demand from the World Bank and live global economic news feeds.
               </p>
             </div>
 
-            {/* Hairline-divided KPI strip (zero nested card boxes) */}
+            {/* Hairline-divided KPI strip */}
             <div
               className={`mt-6 grid divide-y md:grid-cols-3 md:divide-x md:divide-y-0 border-y ${
                 light
@@ -1301,7 +1704,11 @@ export default function LandingPage() {
                 </p>
                 {pulse?.population ? (
                   <>
-                    <p className={`mt-2 font-mono text-3xl font-bold tabular-nums ${light ? 'text-slate-950' : 'text-cyan-100'}`}>
+                    <p
+                      className={`mt-2 font-mono text-3xl font-bold tabular-nums ${
+                        light ? 'text-slate-950' : 'text-cyan-100'
+                      }`}
+                    >
                       {formatCount(pulse.population.value)}
                     </p>
                     <p className={`mt-1.5 text-xs ${light ? 'text-slate-600' : 'text-slate-400'}`}>
@@ -1309,7 +1716,12 @@ export default function LandingPage() {
                     </p>
                   </>
                 ) : (
-                  <p className={`mt-3 h-9 animate-pulse rounded-lg ${light ? 'bg-slate-900/10' : 'bg-white/10'}`} aria-busy="true" />
+                  <p
+                    className={`mt-3 h-9 animate-pulse rounded-lg ${
+                      light ? 'bg-slate-900/10' : 'bg-white/10'
+                    }`}
+                    aria-busy="true"
+                  />
                 )}
               </article>
 
@@ -1319,7 +1731,11 @@ export default function LandingPage() {
                 </p>
                 {pulse?.gdp ? (
                   <>
-                    <p className={`mt-2 font-mono text-3xl font-bold tabular-nums ${light ? 'text-slate-950' : 'text-cyan-100'}`}>
+                    <p
+                      className={`mt-2 font-mono text-3xl font-bold tabular-nums ${
+                        light ? 'text-slate-950' : 'text-cyan-100'
+                      }`}
+                    >
                       {formatCount(pulse.gdp.value, true)}
                     </p>
                     <p className={`mt-1.5 text-xs ${light ? 'text-slate-600' : 'text-slate-400'}`}>
@@ -1327,7 +1743,12 @@ export default function LandingPage() {
                     </p>
                   </>
                 ) : (
-                  <p className={`mt-3 h-9 animate-pulse rounded-lg ${light ? 'bg-slate-900/10' : 'bg-white/10'}`} aria-busy="true" />
+                  <p
+                    className={`mt-3 h-9 animate-pulse rounded-lg ${
+                      light ? 'bg-slate-900/10' : 'bg-white/10'
+                    }`}
+                    aria-busy="true"
+                  />
                 )}
               </article>
 
@@ -1337,7 +1758,11 @@ export default function LandingPage() {
                 </p>
                 {pulse ? (
                   <>
-                    <p className={`mt-2 font-mono text-3xl font-bold tabular-nums ${light ? 'text-slate-950' : 'text-cyan-100'}`}>
+                    <p
+                      className={`mt-2 font-mono text-3xl font-bold tabular-nums ${
+                        light ? 'text-slate-950' : 'text-cyan-100'
+                      }`}
+                    >
                       {pulse.headlines.length} stories
                     </p>
                     <p className={`mt-1.5 text-xs ${light ? 'text-slate-600' : 'text-slate-400'}`}>
@@ -1345,7 +1770,12 @@ export default function LandingPage() {
                     </p>
                   </>
                 ) : (
-                  <p className={`mt-3 h-9 animate-pulse rounded-lg ${light ? 'bg-slate-900/10' : 'bg-white/10'}`} aria-busy="true" />
+                  <p
+                    className={`mt-3 h-9 animate-pulse rounded-lg ${
+                      light ? 'bg-slate-900/10' : 'bg-white/10'
+                    }`}
+                    aria-busy="true"
+                  />
                 )}
               </article>
             </div>
@@ -1357,8 +1787,15 @@ export default function LandingPage() {
             {pulse && pulse.headlines.length > 0 && (
               <div className="mt-6">
                 <div className="mb-3 flex items-center gap-2">
-                  <Newspaper className={`h-4 w-4 ${light ? 'text-cyan-700' : 'text-cyan-300'}`} aria-hidden="true" />
-                  <h3 className={`font-display text-sm font-semibold ${light ? 'text-slate-900' : 'text-slate-100'}`}>
+                  <Newspaper
+                    className={`h-4 w-4 ${light ? 'text-cyan-700' : 'text-cyan-300'}`}
+                    aria-hidden="true"
+                  />
+                  <h3
+                    className={`font-display text-sm font-semibold ${
+                      light ? 'text-slate-900' : 'text-slate-100'
+                    }`}
+                  >
                     Latest headlines across world markets
                   </h3>
                 </div>
@@ -1401,12 +1838,19 @@ export default function LandingPage() {
                                 {item.sourceName}
                                 {relDate ? ` · ${relDate}` : ''}
                               </span>
-                              <ExternalLink className="h-3 w-3 shrink-0 opacity-60 transition-opacity group-hover:opacity-100" aria-hidden="true" />
+                              <ExternalLink
+                                className="h-3 w-3 shrink-0 opacity-60 transition-opacity group-hover:opacity-100"
+                                aria-hidden="true"
+                              />
                             </div>
                           </a>
                         ) : (
                           <div>
-                            <p className={`text-sm font-medium leading-snug ${light ? 'text-slate-900' : 'text-slate-100'}`}>
+                            <p
+                              className={`text-sm font-medium leading-snug ${
+                                light ? 'text-slate-900' : 'text-slate-100'
+                              }`}
+                            >
                               {item.title}
                             </p>
                             <p className={`mt-1.5 text-xs ${light ? 'text-slate-600' : 'text-slate-400'}`}>
@@ -1424,67 +1868,86 @@ export default function LandingPage() {
           </div>
         </section>
 
-        {/* Plain-Language Data Sources & Freshness */}
+        {/* Architectural Hairline-Divided Public Sources Ledger */}
         <section
           id="sources"
-          className="mx-auto max-w-6xl scroll-mt-[calc(var(--safe-top)+5.25rem)] px-5 pb-16 sm:pb-20"
+          className="landing-reveal mx-auto max-w-6xl scroll-mt-[calc(var(--safe-top)+5.25rem)] px-4 pb-16 sm:px-6 sm:pb-20"
           aria-label="Data sources and freshness"
         >
-          <div className="max-w-2xl">
-            <p
-              className={`text-xs font-semibold tracking-wide ${
-                light ? 'text-cyan-800' : 'text-cyan-300'
-              }`}
-            >
-              Transparent &amp; verifiable
-            </p>
-            <h2
-              className={`mt-2 text-balance font-display text-2xl font-bold sm:text-3xl ${
-                light ? 'text-slate-950' : 'text-white'
-              }`}
-            >
-              Powered by trusted public institutions
-            </h2>
-            <p
-              className={`mt-2 text-sm sm:text-base leading-relaxed ${
-                light ? 'text-slate-800' : 'text-slate-200/95'
-              }`}
-            >
-              Every number on the map comes from an open public dataset—never invented—so you can
-              always check where a statistic came from and when it was recorded.
-            </p>
-          </div>
-
-          <div className="mt-7 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-            {SOURCES.map((source) => (
-              <div
-                key={source.name}
-                className="liquid-glass-card rounded-2xl p-5"
+          <div className="liquid-glass-card rounded-3xl p-6 sm:p-9">
+            <div className="max-w-2xl">
+              <p
+                className={`text-xs font-semibold tracking-wide ${
+                  light ? 'text-cyan-800' : 'text-cyan-300'
+                }`}
               >
-                <div className={`font-display text-sm font-bold ${light ? 'text-slate-950' : 'text-white'}`}>
-                  {source.name}
-                </div>
+                Transparent &amp; verifiable
+              </p>
+              <h2
+                className={`mt-2 text-balance font-display text-2xl font-bold sm:text-3xl ${
+                  light ? 'text-slate-950' : 'text-white'
+                }`}
+              >
+                Powered by trusted public institutions
+              </h2>
+              <p
+                className={`mt-2 text-sm sm:text-base leading-relaxed ${
+                  light ? 'text-slate-700' : 'text-slate-300'
+                }`}
+              >
+                Every figure on the map comes directly from an open public dataset so you can verify
+                where a statistic originated and when it was published.
+              </p>
+            </div>
+
+            <div
+              className={`mt-7 grid sm:grid-cols-2 lg:grid-cols-3 border-t ${
+                light ? 'border-slate-900/10' : 'border-white/12'
+              }`}
+            >
+              {SOURCES.map((source, idx) => (
                 <div
-                  className={`mt-0.5 text-xs font-semibold ${
-                    light ? 'text-cyan-800' : 'text-cyan-300'
-                  }`}
+                  key={source.name}
+                  className={`py-5 sm:px-5 first:sm:pl-0 ${
+                    idx % 3 === 0 ? 'lg:pl-0' : 'lg:border-l'
+                  } ${idx >= 3 ? 'lg:border-t' : ''} ${
+                    idx >= 2 ? 'sm:border-t lg:border-t-0' : ''
+                  } ${idx >= 3 ? 'lg:border-t' : ''} ${
+                    idx > 0 ? 'border-t sm:border-t-0' : ''
+                  } ${light ? 'border-slate-900/10' : 'border-white/10'}`}
                 >
-                  {source.role}
+                  <div
+                    className={`font-display text-sm font-bold ${
+                      light ? 'text-slate-950' : 'text-white'
+                    }`}
+                  >
+                    {source.name}
+                  </div>
+                  <div
+                    className={`mt-0.5 text-xs font-semibold ${
+                      light ? 'text-cyan-800' : 'text-cyan-300'
+                    }`}
+                  >
+                    {source.role}
+                  </div>
+                  <p
+                    className={`mt-2 text-xs leading-relaxed ${
+                      light ? 'text-slate-700' : 'text-slate-300'
+                    }`}
+                  >
+                    {source.cadence}
+                  </p>
                 </div>
-                <p
-                  className={`mt-2 text-xs leading-relaxed ${
-                    light ? 'text-slate-700' : 'text-slate-300'
-                  }`}
-                >
-                  {source.cadence}
-                </p>
-              </div>
-            ))}
+              ))}
+            </div>
           </div>
         </section>
 
         {/* Bottom Prominent Liquid Glass Call-to-Action Banner */}
-        <section className="mx-auto max-w-6xl px-5 pb-16" aria-label="Launch the interactive atlas">
+        <section
+          className="landing-reveal mx-auto max-w-6xl px-4 pb-16 sm:px-6"
+          aria-label="Launch the interactive atlas"
+        >
           <div className="liquid-glass relative overflow-hidden rounded-3xl p-8 sm:p-12 text-center">
             <h2
               className={`text-balance font-display text-2xl font-bold sm:text-4xl ${
@@ -1510,12 +1973,12 @@ export default function LandingPage() {
                 onFocus={prefetchAtlasBundle}
                 onTouchStart={prefetchAtlasBundle}
                 data-testid="landing-bottom-open-atlas-cta"
-                className="glass-interactive group inline-flex min-h-[62px] w-full sm:w-auto items-center justify-center gap-3.5 rounded-2xl bg-gradient-to-r from-cyan-300 via-cyan-400 to-sky-400 px-10 py-4.5 sm:px-12 sm:py-5 font-display text-lg sm:text-xl font-bold text-slate-950 shadow-[0_18px_46px_-8px_rgba(34,211,238,0.65)] ring-1 ring-white/50 hover:-translate-y-0.5 hover:from-cyan-200 hover:to-sky-300 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cyan-300 whitespace-nowrap"
+                className="glass-interactive group inline-flex min-h-[60px] w-full sm:w-auto items-center justify-center gap-3.5 rounded-2xl bg-gradient-to-r from-cyan-300 via-cyan-400 to-sky-400 px-10 py-4 sm:px-11 sm:py-4.5 font-display text-lg sm:text-xl font-bold text-slate-950 shadow-[0_18px_46px_-8px_rgba(34,211,238,0.62)] ring-1 ring-white/50 hover:-translate-y-0.5 hover:from-cyan-200 hover:to-sky-300 active:translate-y-0 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cyan-300 whitespace-nowrap"
               >
-                <Globe2 className="h-6 w-6 shrink-0" aria-hidden="true" />
+                <Globe2 className="h-5.5 w-5.5 shrink-0" aria-hidden="true" />
                 <span>Open the Atlas</span>
                 <ArrowRight
-                  className="h-6 w-6 shrink-0 transition-transform duration-200 group-hover:translate-x-1"
+                  className="h-5.5 w-5.5 shrink-0 transition-transform duration-200 group-hover:translate-x-1"
                   aria-hidden="true"
                 />
               </a>
@@ -1543,18 +2006,38 @@ export default function LandingPage() {
         </section>
       </main>
 
-      <footer className={`relative z-10 liquid-glass-nav border-t border-b-0 px-5 py-8 ${light ? 'border-slate-900/10' : 'border-white/10'}`}>
-        <div className="mx-auto flex max-w-6xl flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+      <footer
+        className={`relative z-10 liquid-glass-nav border-t border-b-0 px-4 py-8 sm:px-6 ${
+          light ? 'border-slate-900/10' : 'border-white/10'
+        }`}
+      >
+        <div className="mx-auto flex max-w-6xl flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
           <div>
             <p className={`font-display text-sm font-semibold ${light ? 'text-slate-950' : 'text-white'}`}>
               LEFATSHE.WORLD
             </p>
             <p className={`mt-1 max-w-xl text-xs leading-relaxed ${light ? 'text-slate-700' : 'text-slate-300'}`}>
-              Interactive world data atlas powered by open public data from the World Bank,
-              WHO, IMF, UN, Radio Browser, Wikipedia, Open-Meteo, NASA EONET, GDACS, and USGS.
+              Interactive world data atlas powered by open public data from the World Bank, WHO,
+              IMF, UN, Radio Browser, Wikipedia, Open-Meteo, NASA EONET, GDACS, and USGS.
             </p>
           </div>
-          <BuiltByCredit onLight={light} />
+          <div className="flex flex-col items-start gap-2 sm:items-end">
+            <nav aria-label="Footer navigation" className="flex flex-wrap items-center gap-4 text-xs font-medium">
+              {NAV_SECTIONS.map((item) => (
+                <a
+                  key={item.id}
+                  href={`#${item.id}`}
+                  onClick={handleSectionAnchorClick(item.id)}
+                  className={`transition-colors ${
+                    light ? 'text-slate-600 hover:text-slate-950' : 'text-slate-400 hover:text-white'
+                  }`}
+                >
+                  {item.label}
+                </a>
+              ))}
+            </nav>
+            <BuiltByCredit onLight={light} />
+          </div>
         </div>
       </footer>
     </div>

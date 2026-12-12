@@ -53,16 +53,19 @@ export default defineConfig(() => {
           ],
         },
         workbox: {
-          globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2}'],
+          // Precache only the tiny shell; route chunks & assets cache on demand via runtimeCaching
+          // so first-time landing page visitors never download megabytes of unused app code.
+          globPatterns: ['index.html', 'manifest.webmanifest', 'favicon.ico', 'icon.svg'],
           navigateFallback: '/index.html',
           navigateFallbackDenylist: [/^\/api\//],
           cleanupOutdatedCaches: true,
           runtimeCaching: [
             {
-              // Base 50m World Atlas TopoJSON geometry (local proxy + CDN mirrors)
+              // Base 50m & 110m World Atlas TopoJSON geometry (local proxy + CDN mirrors)
               urlPattern: ({ url }) =>
                 url.pathname === '/api/world-atlas' ||
-                /^https:\/\/(cdn\.jsdelivr\.net|unpkg\.com)\/npm\/world-atlas@2\/countries-50m\.json/i.test(
+                url.pathname === '/api/world-atlas-lite' ||
+                /^https:\/\/(cdn\.jsdelivr\.net|unpkg\.com)\/npm\/world-atlas@2\/countries-(50m|110m)\.json/i.test(
                   url.href
                 ),
               handler: 'CacheFirst',

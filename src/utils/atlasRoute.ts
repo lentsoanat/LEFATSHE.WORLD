@@ -30,20 +30,21 @@ export const ATLAS_NAVIGATE_EVENT = 'lefatshe:navigate';
 let atlasBundlePrefetched = false;
 
 /**
- * Warm the lazy Atlas, AtlasMap, and SolarSystemIntro chunks while the user is on
- * the landing page so clicking "Open the Atlas" launches straight into the intro
- * without any Suspense spinner flash.
+ * Warm the core Atlas chunk on explicit launch intent (hover/focus/touch on CTA)
+ * while respecting Save-Data and metered/slow mobile connections.
  */
 export function prefetchAtlasBundle(): void {
   if (atlasBundlePrefetched || typeof window === 'undefined') return;
+  const conn = (
+    navigator as Navigator & { connection?: { saveData?: boolean; effectiveType?: string } }
+  ).connection;
+  if (conn?.saveData || conn?.effectiveType === 'slow-2g' || conn?.effectiveType === '2g') {
+    return;
+  }
   atlasBundlePrefetched = true;
   void import('../App.tsx').catch(() => {
     atlasBundlePrefetched = false;
   });
-  void import('../components/AtlasMap').catch(() => {});
-  void import('../components/SolarSystemIntroCanvas').catch(() => {});
-  void import('../components/GlobeAssemblyCanvas').catch(() => {});
-  void import('../components/ThreeEarthCanvas').catch(() => {});
 }
 
 /** Perform instant client-side navigation between `/` and `/atlas` without a full document reload. */

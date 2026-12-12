@@ -11,6 +11,16 @@ if (typeof window !== 'undefined' && 'serviceWorker' in navigator) {
   registerSW({
     immediate: true,
     onRegisteredSW() {
+      // Never download ~1.1 MB of atlas API payloads while a visitor is just reading the landing page
+      // or browsing on a Save-Data / metered connection.
+      const conn = (navigator as Navigator & { connection?: { saveData?: boolean; effectiveType?: string } })
+        .connection;
+      if (conn?.saveData || conn?.effectiveType === 'slow-2g' || conn?.effectiveType === '2g') {
+        return;
+      }
+      if (!shouldOpenAtlas(window.location.pathname, window.location.search)) {
+        return;
+      }
       const scheduleWarm = () => {
         void warmOfflineAtlasCache(false);
       };
