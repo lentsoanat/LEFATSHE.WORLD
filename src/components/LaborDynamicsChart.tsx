@@ -86,18 +86,29 @@ export function LaborDynamicsChart({
     [dynamics.sectors, sortKey]
   );
 
-  // Measure container width cleanly with ResizeObserver
+  // Measure container width cleanly with rAF-coalesced ResizeObserver
   useEffect(() => {
     const el = chartWrapperRef.current;
     if (!el) return;
+    let widthRaf = 0;
     const updateWidth = () => {
       const next = Math.max(300, Math.floor(el.getBoundingClientRect().width));
-      setContainerWidth(next);
+      setContainerWidth((prev) => (prev === next ? prev : next));
+    };
+    const scheduleUpdateWidth = () => {
+      if (widthRaf) return;
+      widthRaf = window.requestAnimationFrame(() => {
+        widthRaf = 0;
+        updateWidth();
+      });
     };
     updateWidth();
-    const observer = new ResizeObserver(updateWidth);
+    const observer = new ResizeObserver(scheduleUpdateWidth);
     observer.observe(el);
-    return () => observer.disconnect();
+    return () => {
+      if (widthRaf) window.cancelAnimationFrame(widthRaf);
+      observer.disconnect();
+    };
   }, []);
 
   // Reset hover tooltip when country or scale changes

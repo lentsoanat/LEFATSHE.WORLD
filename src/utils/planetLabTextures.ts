@@ -23,7 +23,7 @@ export interface PlanetLabTextureBundle {
 
 // Hand-crafted equirectangular coastline polygons ([lon, lat]) for crisp, recognizable continents
 // with zero external network dependencies.
-const CONTINENT_POLYGONS: ReadonlyArray<{
+export const CONTINENT_POLYGONS: ReadonlyArray<{
   biome: 'temperate' | 'tropical' | 'arid' | 'polar' | 'mixed';
   coords: ReadonlyArray<readonly [number, number]>;
 }> = [

@@ -12,7 +12,6 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import {
   Compass,
   Globe2,
-  Layers,
   Orbit,
   Pause,
   Play,
@@ -46,6 +45,7 @@ import {
   acquireWebGL2Context,
   detectWebGLCapability,
 } from '../utils/webglSupport';
+import { PlanetLabCanvasFallback } from './PlanetLabCanvasFallback';
 
 export type DayClimateViewMode = 'planet' | 'orbit';
 
@@ -450,6 +450,7 @@ export function PlanetLabThreeStage({
 }: PlanetLabThreeStageProps) {
   const mountRef = useRef<HTMLDivElement | null>(null);
   const [webglUnavailable, setWebglUnavailable] = useState(false);
+  const [fallbackResetCounter, setFallbackResetCounter] = useState(0);
   const [hoverHint, setHoverHint] = useState<string | null>(null);
   const resetCamRef = useRef<(() => void) | null>(null);
 
@@ -538,10 +539,7 @@ export function PlanetLabThreeStage({
     if (!container) return;
 
     const capability = detectWebGLCapability();
-    if (!capability.supported) {
-      setWebglUnavailable(true);
-      return;
-    }
+    const isSoftwareGl = capability.isSoftwareGl;
 
     const canvas = document.createElement('canvas');
     canvas.style.width = '100%';
@@ -549,27 +547,55 @@ export function PlanetLabThreeStage({
     canvas.style.display = 'block';
     canvas.style.touchAction = 'none';
 
-    const gl = acquireWebGL2Context(canvas, {
-      alpha: false,
-      antialias: !capability.isSoftwareGl,
-      powerPreference: 'high-performance',
+    // Progressive WebGL2 acquisition cascade (handles alpha, antialias & software GPUs cleanly)
+    let gl: WebGL2RenderingContext | null = acquireWebGL2Context(canvas, {
+      alpha: true,
+      antialias: !isSoftwareGl,
+      powerPreference: 'default',
+      failIfMajorPerformanceCaveat: false,
       preserveDrawingBuffer: false,
     });
+    if (!gl) {
+      gl = acquireWebGL2Context(canvas, {
+        alpha: true,
+        antialias: false,
+        failIfMajorPerformanceCaveat: false,
+      });
+    }
+    if (!gl) {
+      try {
+        const raw = canvas.getContext('webgl2');
+        if (raw && !raw.isContextLost()) {
+          gl = raw;
+        }
+      } catch {
+        gl = null;
+      }
+    }
 
     if (!gl) {
       setWebglUnavailable(true);
       return;
     }
 
+    let renderer: THREE.WebGLRenderer;
+    try {
+      renderer = new THREE.WebGLRenderer({
+        canvas,
+        context: gl,
+        alpha: true,
+        antialias: !isSoftwareGl,
+        powerPreference: 'default',
+      });
+    } catch {
+      setWebglUnavailable(true);
+      return;
+    }
+
+    container.innerHTML = '';
     container.appendChild(canvas);
 
-    const renderer = new THREE.WebGLRenderer({
-      canvas,
-      context: gl,
-      antialias: !capability.isSoftwareGl,
-      powerPreference: 'high-performance',
-    });
-    const dpr = capability.isSoftwareGl
+    const dpr = isSoftwareGl
       ? 1
       : Math.min(window.devicePixelRatio || 1, 2);
     renderer.setPixelRatio(dpr);
@@ -584,9 +610,14 @@ export function PlanetLabThreeStage({
 
     const scene = new THREE.Scene();
     scene.background = new THREE.Color('#060d1b');
-    const envRT = createSmoothStudioEnvTexture(renderer, false);
-    scene.environment = envRT.texture;
-    scene.environmentIntensity = 0.72;
+    let envRT: THREE.WebGLRenderTarget | null = null;
+    try {
+      envRT = createSmoothStudioEnvTexture(renderer, false);
+      scene.environment = envRT.texture;
+      scene.environmentIntensity = 0.72;
+    } catch {
+      envRT = null;
+    }
 
     const camera = new THREE.PerspectiveCamera(42, width / height, 0.1, 120);
     const initialPreset = getCameraPresetForMode(
@@ -1837,15 +1868,26 @@ export function PlanetLabThreeStage({
     canvas.addEventListener('webglcontextlost', handleContextLost);
     canvas.addEventListener('webglcontextrestored', handleContextRestored);
 
-    // ResizeObserver
+    // ResizeObserver (rAF-coalesced so canvas resizing never triggers a ResizeObserver loop)
+    let resizeRaf = 0;
+    let lastW = width;
+    let lastH = height;
     const resizeObserver = new ResizeObserver((entries) => {
-      for (const entry of entries) {
-        const w = Math.max(260, Math.round(entry.contentRect.width));
-        const h = Math.max(240, Math.round(entry.contentRect.height));
-        camera.aspect = w / h;
+      const entry = entries[entries.length - 1];
+      if (!entry) return;
+      const nextW = Math.max(260, Math.round(entry.contentRect.width));
+      const nextH = Math.max(240, Math.round(entry.contentRect.height));
+      if (nextW === lastW && nextH === lastH) return;
+      lastW = nextW;
+      lastH = nextH;
+      if (resizeRaf) return;
+      resizeRaf = requestAnimationFrame(() => {
+        resizeRaf = 0;
+        if (disposed) return;
+        camera.aspect = lastW / lastH;
         camera.updateProjectionMatrix();
-        renderer.setSize(w, h, false);
-      }
+        renderer.setSize(lastW, lastH, false);
+      });
     });
     resizeObserver.observe(container);
 
@@ -2312,6 +2354,7 @@ export function PlanetLabThreeStage({
     return () => {
       disposed = true;
       cancelAnimationFrame(rafId);
+      if (resizeRaf) cancelAnimationFrame(resizeRaf);
       resizeObserver.disconnect();
       controls.removeEventListener('start', handleUserOrbitStart);
       controls.dispose();
@@ -2337,8 +2380,13 @@ export function PlanetLabThreeStage({
       });
 
       textures.dispose();
-      envRT.dispose();
+      envRT?.dispose();
       renderer.dispose();
+      try {
+        renderer.forceContextLoss();
+      } catch {
+        // Ignore if context was already released
+      }
       if (canvas.parentElement === container) {
         container.removeChild(canvas);
       }
@@ -2411,17 +2459,35 @@ export function PlanetLabThreeStage({
         )}
       </div>
 
-      {/* Three.js Canvas Mount or Graceful Fallback */}
+      {/* Three.js WebGL2 Stage OR Seamless Interactive 3D-Projected Canvas Fallback */}
       {webglUnavailable ? (
-        <div className="flex flex-1 flex-col items-center justify-center gap-3 p-8 text-center text-slate-300">
-          <Layers className="h-10 w-10 text-sky-400" />
-          <p className="text-sm font-semibold text-white">{stageTitle}</p>
-          <p className="max-w-xs text-xs text-slate-400">
-            Interactive 3D rendering requires WebGL2. All planetary calculators and controls remain active in the panel beside this viewport.
-          </p>
-        </div>
+        <PlanetLabCanvasFallback
+          activeTab={activeTab}
+          selectedLayerId={selectedLayerId}
+          onSelectLayer={onSelectLayer}
+          explodeFactor={explodeFactor}
+          dayClimateView={dayClimateView}
+          simHour={simHour}
+          simLat={simLat}
+          simMonth={simMonth}
+          solarDeclinationDeg={solarDeclinationDeg}
+          selectedTectonic={selectedTectonic}
+          simAltitudeKm={simAltitudeKm}
+          activeWaterStage={activeWaterStage}
+          focusedDestinationId={focusedDestinationId}
+          onSelectDestination={onSelectDestination}
+          fromPoint={fromPoint}
+          toPoint={toPoint}
+          simLon={simLon}
+          pledgesCount={pledgesCount}
+          totalPledges={totalPledges}
+          isPlaying={isPlaying}
+          resetCounter={fallbackResetCounter}
+          onAnimateHour={onAnimateHour}
+          onAnimateMonth={onAnimateMonth}
+        />
       ) : (
-        <div ref={mountRef} className="h-full w-full flex-1 cursor-grab active:cursor-grabbing" />
+        <div ref={mountRef} className="absolute inset-0 h-full w-full cursor-grab active:cursor-grabbing" />
       )}
 
       {/* Bottom minimalist studio controls bar (no backdrop-blur over WebGL) */}
@@ -2458,7 +2524,10 @@ export function PlanetLabThreeStage({
 
           <button
             type="button"
-            onClick={() => resetCamRef.current?.()}
+            onClick={() => {
+              resetCamRef.current?.();
+              setFallbackResetCounter((c) => c + 1);
+            }}
             data-testid="planet-lab-3d-reset-cam"
             className="inline-flex items-center gap-1 whitespace-nowrap rounded-lg border border-slate-700/80 bg-slate-950/90 px-2.5 py-1 text-[11px] font-semibold text-slate-200 transition-colors hover:border-sky-400/70 hover:text-white"
             aria-label="Reset 3D camera"

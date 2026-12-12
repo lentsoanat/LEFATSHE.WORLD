@@ -213,29 +213,43 @@ export function TopBar({
     if (!barEl) return;
 
     const rootStyle = document.documentElement.style;
+    let heightRaf = 0;
+    let lastBarHeight = 0;
     const publishTopbarHeight = () => {
       const barHeight = Math.ceil(barEl.getBoundingClientRect().height || barEl.offsetHeight || 48);
-      if (barHeight > 0) {
+      if (barHeight > 0 && barHeight !== lastBarHeight) {
+        lastBarHeight = barHeight;
         rootStyle.setProperty('--atlas-topbar-height', `${barHeight}px`);
       }
     };
+    const schedulePublishTopbarHeight = () => {
+      if (heightRaf) return;
+      heightRaf = window.requestAnimationFrame(() => {
+        heightRaf = 0;
+        publishTopbarHeight();
+      });
+    };
 
     publishTopbarHeight();
-    const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(publishTopbarHeight) : null;
+    const ro =
+      typeof ResizeObserver !== 'undefined'
+        ? new ResizeObserver(schedulePublishTopbarHeight)
+        : null;
     try {
       ro?.observe(barEl, { box: 'border-box' });
     } catch {
       ro?.observe(barEl);
     }
-    window.addEventListener('resize', publishTopbarHeight, { passive: true });
-    window.addEventListener('orientationchange', publishTopbarHeight, { passive: true });
-    window.visualViewport?.addEventListener('resize', publishTopbarHeight);
+    window.addEventListener('resize', schedulePublishTopbarHeight, { passive: true });
+    window.addEventListener('orientationchange', schedulePublishTopbarHeight, { passive: true });
+    window.visualViewport?.addEventListener('resize', schedulePublishTopbarHeight);
 
     return () => {
+      if (heightRaf) window.cancelAnimationFrame(heightRaf);
       ro?.disconnect();
-      window.removeEventListener('resize', publishTopbarHeight);
-      window.removeEventListener('orientationchange', publishTopbarHeight);
-      window.visualViewport?.removeEventListener('resize', publishTopbarHeight);
+      window.removeEventListener('resize', schedulePublishTopbarHeight);
+      window.removeEventListener('orientationchange', schedulePublishTopbarHeight);
+      window.visualViewport?.removeEventListener('resize', schedulePublishTopbarHeight);
       rootStyle.removeProperty('--atlas-topbar-height');
     };
   }, []);
