@@ -1066,8 +1066,6 @@ export async function createExpressApp(options?: {
   });
 
   app.get('/api/preview', (req, res) => {
-    const country = String(req.query.country || 'the atlas').replace(/[<>&"]/g, '').slice(0, 60);
-    const metric = String(req.query.metric || 'GDP').replace(/[<>&"]/g, '').slice(0, 40);
     const protoHeader = String(req.headers['x-forwarded-proto'] || '').split(',')[0].trim();
     const proto = protoHeader === 'http' || protoHeader === 'https' ? protoHeader : IS_PROD ? 'https' : 'http';
     const rawHost = String(req.headers['x-forwarded-host'] || req.headers.host || 'lefatshe.world')
@@ -1075,17 +1073,67 @@ export async function createExpressApp(options?: {
       .trim()
       .replace(/[^a-zA-Z0-9.:-]/g, '');
     const origin = `${proto}://${rawHost || 'lefatshe.world'}`;
+    const atlasQueryKeys = [
+      'country',
+      'tab',
+      'metric',
+      'region',
+      'projection',
+      'sector',
+      'horizon',
+      'shipping',
+      'air',
+      'rail',
+      'cables',
+      'mapType',
+      'kid',
+      'panel',
+      'cmp',
+    ];
+    const hasAtlasParams = atlasQueryKeys.some((key) => {
+      const value = req.query[key];
+      return typeof value === 'string' && value.trim() !== '';
+    });
+
+    res.setHeader('Content-Type', 'text/html; charset=utf-8');
+    res.setHeader('Cache-Control', 'public, max-age=60, s-maxage=300');
+
+    if (!hasAtlasParams) {
+      const landingUrl = `${origin}/`;
+      const title = 'LEFATSHE.WORLD — Interactive World Data Atlas';
+      const description =
+        'Explore economies, populations, trade routes, weather hazards, and local news on one interactive 2D & 3D world map.';
+      const image = `${origin}/og.png`;
+      res.send(`<!doctype html><html><head>
+<meta charset="utf-8"/>
+<title>${title}</title>
+<meta name="description" content="${description}"/>
+<link rel="canonical" href="${landingUrl}"/>
+<meta property="og:type" content="website"/>
+<meta property="og:url" content="${landingUrl}"/>
+<meta property="og:title" content="${title}"/>
+<meta property="og:description" content="${description}"/>
+<meta property="og:image" content="${image}"/>
+<meta name="twitter:card" content="summary_large_image"/>
+<meta name="twitter:title" content="${title}"/>
+<meta name="twitter:description" content="${description}"/>
+<meta name="twitter:image" content="${image}"/>
+</head><body><p><a href="/">Open LEFATSHE.WORLD</a></p></body></html>`);
+      return;
+    }
+
+    const country = String(req.query.country || 'the atlas').replace(/[<>&"]/g, '').slice(0, 60);
+    const metric = String(req.query.metric || 'GDP').replace(/[<>&"]/g, '').slice(0, 40);
     const querySuffix = req.url?.includes('?') ? req.url.slice(req.url.indexOf('?')) : '';
     const canonicalUrl = `${origin}/atlas${querySuffix}`.replace(/[<>&"]/g, '');
     const title = `${country} · ${metric} — LEFATSHE.WORLD`;
     const description = `Open this ${metric} view of ${country} on the Africa-first public atlas.`;
     const image = `${origin}/api/og?country=${encodeURIComponent(country)}&metric=${encodeURIComponent(metric)}`;
-    res.setHeader('Content-Type', 'text/html; charset=utf-8');
-    res.setHeader('Cache-Control', 'public, max-age=60, s-maxage=300');
     res.send(`<!doctype html><html><head>
 <meta charset="utf-8"/>
 <title>${title}</title>
 <meta name="description" content="${description}"/>
+<link rel="canonical" href="${canonicalUrl}"/>
 <meta property="og:type" content="website"/>
 <meta property="og:url" content="${canonicalUrl}"/>
 <meta property="og:title" content="${title}"/>

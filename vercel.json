@@ -5,7 +5,7 @@
   "outputDirectory": "dist",
   "rewrites": [
     {
-      "source": "/((?!api/)(?!assets/)(?!src/assets/)(?!landing/)(?!og\\.)(?!favicon).*)",
+      "source": "/atlas(/.*)?",
       "has": [
         {
           "type": "header",

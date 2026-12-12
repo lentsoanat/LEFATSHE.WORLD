@@ -29,7 +29,7 @@ export default defineConfig(() => {
           theme_color: '#070B14',
           background_color: '#070B14',
           display: 'standalone',
-          start_url: '/atlas',
+          start_url: '/',
           scope: '/',
           icons: [
             {
