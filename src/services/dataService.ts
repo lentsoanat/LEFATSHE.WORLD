@@ -338,10 +338,57 @@ interface WorldBankPageMeta {
   lastupdated?: string;
 }
 
-async function fetchWorldBankBatchIndicator(
+const WB_INDICATOR_CACHE_TTL_MS = 1000 * 60 * 30; // 30 minutes
+const wbIndicatorSeriesCache = new Map<
+  string,
+  { points: Record<string, IndicatorPoint>; lastupdated: string | null; ts: number }
+>();
+
+const OVERVIEW_CODE_TO_FIELD: Partial<Record<WorldBankIndicatorCode, keyof CountryOverviewMetrics>> = {
+  'NY.GDP.MKTP.CD': 'gdp',
+  'SP.POP.TOTL': 'population',
+  'NY.GDP.PCAP.CD': 'gdpPerCapita',
+  'NY.GDP.MKTP.KD.ZG': 'gdpGrowth',
+  'FP.CPI.TOTL.ZG': 'inflation',
+  'SL.UEM.TOTL.ZS': 'unemployment',
+  'SL.UEM.1524.ZS': 'youthUnemployment',
+  'SL.TLF.CACT.ZS': 'laborParticipation',
+  'SP.POP.0014.TO.ZS': 'youthShare',
+  'IT.NET.USER.ZS': 'internetUsers',
+  'EG.FEC.RNEW.ZS': 'renewableEnergy',
+  'SP.DYN.LE00.IN': 'lifeExpectancy',
+  'SP.URB.TOTL.IN.ZS': 'urbanPopulation',
+};
+
+function delayMs(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+async function runWithConcurrency<T, R>(
+  items: readonly T[],
+  limit: number,
+  worker: (item: T, index: number) => Promise<R>
+): Promise<R[]> {
+  if (items.length === 0) return [];
+  const results = new Array<R>(items.length);
+  let cursor = 0;
+  const workerCount = Math.max(1, Math.min(limit, items.length));
+  await Promise.all(
+    Array.from({ length: workerCount }, async () => {
+      while (cursor < items.length) {
+        const idx = cursor++;
+        results[idx] = await worker(items[idx], idx);
+      }
+    })
+  );
+  return results;
+}
+
+async function fetchWorldBankBatchIndicatorOnce(
   code: WorldBankIndicatorCode,
-  mrv = 2,
-  perPage = 1600
+  mrv: number,
+  perPage: number,
+  timeoutMs: number
 ): Promise<{ points: Record<string, IndicatorPoint>; lastupdated: string | null }> {
   const result: Record<string, IndicatorPoint> = {};
   let lastupdated: string | null = null;
@@ -350,22 +397,32 @@ async function fetchWorldBankBatchIndicator(
 
   while (page <= pages && page <= 6) {
     const url = `${WORLD_BANK_BASE}/country/all/indicator/${code}?format=json&mrv=${mrv}&per_page=${perPage}&page=${page}`;
-    const res = await fetch(url, { signal: AbortSignal.timeout(9000) });
+    const res = await fetch(url, { signal: AbortSignal.timeout(timeoutMs) });
     if (!res.ok) {
       throw new Error(`World Bank API error for ${code} (${res.status})`);
     }
     const payload = (await res.json()) as [WorldBankPageMeta?, WorldBankRecord[]?];
-    const meta = Array.isArray(payload) ? payload[0] : undefined;
+    if (!Array.isArray(payload)) {
+      throw new Error(`World Bank API returned unexpected payload for ${code}`);
+    }
+    const meta = payload[0];
     if (meta?.lastupdated) lastupdated = meta.lastupdated;
     const reportedPages = typeof meta?.pages === 'number' && meta.pages > 0 ? meta.pages : 1;
     pages = reportedPages;
-    const rows = Array.isArray(payload) && Array.isArray(payload[1]) ? payload[1] : [];
+    const rows = Array.isArray(payload[1]) ? payload[1] : [];
 
     for (const row of rows) {
       const iso3 = row.countryiso3code?.toUpperCase();
       const year = row.date ? Number(row.date) : NaN;
       const value = row.value;
-      if (!iso3 || iso3.length !== 3 || !Number.isFinite(year) || value === null || value === undefined || !Number.isFinite(value)) {
+      if (
+        !iso3 ||
+        iso3.length !== 3 ||
+        !Number.isFinite(year) ||
+        value === null ||
+        value === undefined ||
+        !Number.isFinite(value)
+      ) {
         continue;
       }
       const existing = result[iso3];
@@ -378,48 +435,70 @@ async function fetchWorldBankBatchIndicator(
     page += 1;
   }
 
+  if (Object.keys(result).length === 0) {
+    throw new Error(`World Bank API returned zero valid rows for ${code}`);
+  }
+
   return { points: result, lastupdated };
+}
+
+async function fetchWorldBankBatchIndicator(
+  code: WorldBankIndicatorCode,
+  mrv = 2,
+  perPage = 1600,
+  options?: { bypassCache?: boolean }
+): Promise<{ points: Record<string, IndicatorPoint>; lastupdated: string | null }> {
+  const cacheKey = `${code}:${mrv}`;
+  const cached = wbIndicatorSeriesCache.get(cacheKey);
+  if (!options?.bypassCache && cached && Date.now() - cached.ts < WB_INDICATOR_CACHE_TTL_MS) {
+    return { points: cached.points, lastupdated: cached.lastupdated };
+  }
+
+  const attempts: Array<{ mrv: number; perPage: number; timeoutMs: number; backoffMs: number }> = [
+    { mrv, perPage, timeoutMs: 11_000, backoffMs: 0 },
+    { mrv, perPage, timeoutMs: 12_000, backoffMs: 350 },
+    { mrv: Math.min(mrv, 1), perPage: 500, timeoutMs: 12_000, backoffMs: 750 },
+  ];
+
+  let lastError: unknown = null;
+  for (const attempt of attempts) {
+    if (attempt.backoffMs > 0) {
+      await delayMs(attempt.backoffMs + Math.floor(Math.random() * 160));
+    }
+    try {
+      const fresh = await fetchWorldBankBatchIndicatorOnce(
+        code,
+        attempt.mrv,
+        attempt.perPage,
+        attempt.timeoutMs
+      );
+      wbIndicatorSeriesCache.set(cacheKey, {
+        points: fresh.points,
+        lastupdated: fresh.lastupdated,
+        ts: Date.now(),
+      });
+      return fresh;
+    } catch (err) {
+      lastError = err;
+    }
+  }
+
+  if (cached) {
+    return { points: cached.points, lastupdated: cached.lastupdated };
+  }
+
+  throw lastError instanceof Error
+    ? lastError
+    : new Error(`World Bank API failed for ${code}`);
 }
 
 const OVERVIEW_CLIENT_TTL_MS = 1000 * 60 * 60;
 
-export async function loadWorldBankOverviewFromUpstream(): Promise<{
-  metricsByIso3: Record<string, CountryOverviewMetrics>;
-  catalogUpdated: string | null;
-  failedCodes: WorldBankIndicatorCode[];
-}> {
-  const results = await Promise.allSettled(
-    OVERVIEW_BATCH_CODES.map((code) => fetchWorldBankBatchIndicator(code))
-  );
-
-  const retryIndexes = results
-    .map((outcome, idx) => (outcome.status === 'rejected' ? idx : -1))
-    .filter((idx) => idx >= 0);
-  if (retryIndexes.length > 0) {
-    const retried = await Promise.allSettled(
-      retryIndexes.map((idx) => fetchWorldBankBatchIndicator(OVERVIEW_BATCH_CODES[idx]))
-    );
-    retryIndexes.forEach((idx, retryPos) => {
-      results[idx] = retried[retryPos];
-    });
-  }
-
-  const byCode: Partial<Record<WorldBankIndicatorCode, Record<string, IndicatorPoint>>> = {};
-  const catalogDates: Array<string | null> = [];
-  const failedCodes: WorldBankIndicatorCode[] = [];
-  OVERVIEW_BATCH_CODES.forEach((code, idx) => {
-    const outcome = results[idx];
-    if (outcome.status === 'fulfilled') {
-      byCode[code] = outcome.value.points;
-      catalogDates.push(outcome.value.lastupdated);
-    } else {
-      byCode[code] = {};
-      failedCodes.push(code);
-    }
-  });
-  const catalogUpdated = newestCatalogDate(catalogDates);
-
-  const allIso3 = new Set<string>(Object.keys(AI_READINESS_BASELINES));
+function buildOverviewMetricsFromCodeMap(
+  byCode: Partial<Record<WorldBankIndicatorCode, Record<string, IndicatorPoint>>>,
+  includeAiBaselines = true
+): Record<string, CountryOverviewMetrics> {
+  const allIso3 = new Set<string>(includeAiBaselines ? Object.keys(AI_READINESS_BASELINES) : []);
   Object.values(byCode).forEach((map) => {
     if (!map) return;
     Object.keys(map).forEach((iso3) => allIso3.add(iso3));
@@ -445,6 +524,114 @@ export async function loadWorldBankOverviewFromUpstream(): Promise<{
       urbanPopulation: byCode['SP.URB.TOTL.IN.ZS']?.[iso3] ?? null,
     };
   }
+  return metricsByIso3;
+}
+
+function emptyOverviewMetrics(iso3: string): CountryOverviewMetrics {
+  const aiBase = AI_READINESS_BASELINES[iso3];
+  return {
+    gdp: null,
+    population: null,
+    gdpPerCapita: null,
+    gdpGrowth: null,
+    inflation: null,
+    unemployment: null,
+    youthUnemployment: null,
+    laborParticipation: null,
+    youthShare: null,
+    aiReadiness: aiBase ? { year: aiBase.year, value: aiBase.readinessIndex } : null,
+    internetUsers: null,
+    renewableEnergy: null,
+    lifeExpectancy: null,
+    urbanPopulation: null,
+  };
+}
+
+function mergeOverviewMetricFields(
+  target: Record<string, CountryOverviewMetrics>,
+  source: Record<string, CountryOverviewMetrics>,
+  codes: readonly WorldBankIndicatorCode[]
+): Set<WorldBankIndicatorCode> {
+  const filledCodes = new Set<WorldBankIndicatorCode>();
+  for (const code of codes) {
+    const field = OVERVIEW_CODE_TO_FIELD[code];
+    if (!field) continue;
+    let filledCount = 0;
+    for (const [iso3, srcEntry] of Object.entries(source)) {
+      const point = srcEntry?.[field];
+      if (!point) continue;
+      if (!target[iso3]) {
+        target[iso3] = emptyOverviewMetrics(iso3);
+      }
+      if (!target[iso3][field]) {
+        target[iso3][field] = point;
+        filledCount += 1;
+      }
+    }
+    if (filledCount > 0) {
+      filledCodes.add(code);
+    }
+  }
+  return filledCodes;
+}
+
+export async function loadWorldBankOverviewFromUpstream(options?: {
+  codes?: readonly WorldBankIndicatorCode[];
+  forceRefresh?: boolean;
+}): Promise<{
+  metricsByIso3: Record<string, CountryOverviewMetrics>;
+  catalogUpdated: string | null;
+  failedCodes: WorldBankIndicatorCode[];
+}> {
+  const targetCodes = options?.codes?.length ? options.codes : OVERVIEW_BATCH_CODES;
+  const bypassCache = Boolean(options?.forceRefresh);
+
+  // Concurrency-limited pool prevents World Bank Cloudflare 502s & socket starvation.
+  const settled = await runWithConcurrency(targetCodes, 4, async (code) => {
+    try {
+      const value = await fetchWorldBankBatchIndicator(code, 2, 1600, { bypassCache });
+      return { status: 'fulfilled' as const, value };
+    } catch (reason) {
+      return { status: 'rejected' as const, reason };
+    }
+  });
+
+  const retryIndexes = settled
+    .map((outcome, idx) => (outcome.status === 'rejected' ? idx : -1))
+    .filter((idx) => idx >= 0);
+
+  if (retryIndexes.length > 0) {
+    await delayMs(450);
+    const retried = await runWithConcurrency(retryIndexes, 2, async (idx) => {
+      try {
+        const value = await fetchWorldBankBatchIndicator(targetCodes[idx], 2, 1600, {
+          bypassCache,
+        });
+        return { status: 'fulfilled' as const, value };
+      } catch (reason) {
+        return { status: 'rejected' as const, reason };
+      }
+    });
+    retryIndexes.forEach((idx, retryPos) => {
+      settled[idx] = retried[retryPos];
+    });
+  }
+
+  const byCode: Partial<Record<WorldBankIndicatorCode, Record<string, IndicatorPoint>>> = {};
+  const catalogDates: Array<string | null> = [];
+  const failedCodes: WorldBankIndicatorCode[] = [];
+  targetCodes.forEach((code, idx) => {
+    const outcome = settled[idx];
+    if (outcome.status === 'fulfilled') {
+      byCode[code] = outcome.value.points;
+      catalogDates.push(outcome.value.lastupdated);
+    } else {
+      byCode[code] = {};
+      failedCodes.push(code);
+    }
+  });
+  const catalogUpdated = newestCatalogDate(catalogDates);
+  const metricsByIso3 = buildOverviewMetricsFromCodeMap(byCode, !options?.codes?.length);
 
   return { metricsByIso3, catalogUpdated, failedCodes };
 }
@@ -474,8 +661,44 @@ export async function fetchOverviewMetricsBatch(
     }
   }
 
+  const finalizeWithStaleBackfill = (
+    metricsByIso3: Record<string, CountryOverviewMetrics>,
+    catalogUpdated: string | null,
+    failedCodes: WorldBankIndicatorCode[]
+  ) => {
+    let remainingFailed = failedCodes;
+    if (remainingFailed.length > 0) {
+      const stale = readCacheStale<{
+        metricsByIso3: Record<string, CountryOverviewMetrics>;
+        catalogUpdated: string | null;
+      }>(cacheKey);
+      if (stale?.data?.metricsByIso3) {
+        const filled = mergeOverviewMetricFields(
+          metricsByIso3,
+          stale.data.metricsByIso3,
+          remainingFailed
+        );
+        remainingFailed = remainingFailed.filter((code) => !filled.has(code));
+        if (!catalogUpdated && stale.data.catalogUpdated) {
+          catalogUpdated = stale.data.catalogUpdated;
+        }
+      }
+    }
+    const payload = {
+      metricsByIso3,
+      catalogUpdated,
+      failedCodes: remainingFailed,
+    };
+    const timestamp =
+      remainingFailed.length === 0 ? writeCache(cacheKey, payload) : Date.now();
+    return { ...payload, timestamp };
+  };
+
   try {
-    const res = await fetch(`/api/overview-metrics${forceRefresh ? '?refresh=1' : ''}`);
+    const res = await fetch(
+      `/api/overview-metrics${forceRefresh ? '?refresh=1' : ''}`,
+      forceRefresh ? { cache: 'no-store' } : undefined
+    );
     if (res.ok) {
       const data = (await res.json()) as {
         metricsByIso3?: Record<string, CountryOverviewMetrics>;
@@ -483,15 +706,32 @@ export async function fetchOverviewMetricsBatch(
         failedCodes?: WorldBankIndicatorCode[];
       };
       if (data.metricsByIso3) {
-        const failedCodes = data.failedCodes ?? [];
-        const payload = {
-          metricsByIso3: data.metricsByIso3,
-          catalogUpdated: data.catalogUpdated ?? null,
-          failedCodes,
-        };
-        const timestamp =
-          failedCodes.length === 0 ? writeCache(cacheKey, payload) : Date.now();
-        return { ...payload, timestamp };
+        const mergedMetrics: Record<string, CountryOverviewMetrics> = { ...data.metricsByIso3 };
+        let catalogUpdated = data.catalogUpdated ?? null;
+        let failedCodes = Array.isArray(data.failedCodes) ? [...data.failedCodes] : [];
+
+        // If the server proxy missed any series (e.g. datacenter IP throttling), recover
+        // ONLY the missing series directly from api.worldbank.org (CORS *) in the browser.
+        if (failedCodes.length > 0) {
+          try {
+            const recovered = await loadWorldBankOverviewFromUpstream({
+              codes: failedCodes,
+              forceRefresh,
+            });
+            const recoveredCodes = failedCodes.filter(
+              (code) => !recovered.failedCodes.includes(code)
+            );
+            if (recoveredCodes.length > 0) {
+              mergeOverviewMetricFields(mergedMetrics, recovered.metricsByIso3, recoveredCodes);
+              failedCodes = recovered.failedCodes;
+              catalogUpdated = newestCatalogDate([catalogUpdated, recovered.catalogUpdated]);
+            }
+          } catch {
+            // Keep proxy data and fall through to stale backfill below
+          }
+        }
+
+        return finalizeWithStaleBackfill(mergedMetrics, catalogUpdated, failedCodes);
       }
     }
   } catch {
@@ -499,10 +739,12 @@ export async function fetchOverviewMetricsBatch(
   }
 
   try {
-    const upstream = await loadWorldBankOverviewFromUpstream();
-    const timestamp =
-      upstream.failedCodes.length === 0 ? writeCache(cacheKey, upstream) : Date.now();
-    return { ...upstream, timestamp };
+    const upstream = await loadWorldBankOverviewFromUpstream({ forceRefresh });
+    return finalizeWithStaleBackfill(
+      upstream.metricsByIso3,
+      upstream.catalogUpdated,
+      upstream.failedCodes
+    );
   } catch (err) {
     const stale = readCacheStale<{
       metricsByIso3: Record<string, CountryOverviewMetrics>;
@@ -523,43 +765,57 @@ export async function fetchOverviewMetricsBatch(
 
 let industryBatchInflight: Promise<IndustrySnapshotsPayload> | null = null;
 
-export async function loadWorldBankIndustrySnapshotsFromUpstream(): Promise<IndustrySnapshotsPayload> {
+export async function loadWorldBankIndustrySnapshotsFromUpstream(options?: {
+  forceRefresh?: boolean;
+}): Promise<IndustrySnapshotsPayload> {
+  const bypassCache = Boolean(options?.forceRefresh);
   const byCode: Partial<Record<WorldBankIndicatorCode, Record<string, IndicatorPoint>>> = {};
   const catalogDates: Array<string | null> = [];
   const failedCodes: WorldBankIndicatorCode[] = [];
 
-  // Fetch in 2 fast concurrent waves using mrv=5 & per_page=2500 (1 page per code)
-  const waveSize = 19;
-  for (let start = 0; start < INDUSTRY_BATCH_CODES.length; start += waveSize) {
-    const wave = INDUSTRY_BATCH_CODES.slice(start, start + waveSize);
-    const waveResults = await Promise.allSettled(
-      wave.map((code) => fetchWorldBankBatchIndicator(code, 5, 2500))
-    );
-    const retryIndices: number[] = [];
-    waveResults.forEach((res, idx) => {
-      if (res.status === 'fulfilled') {
-        byCode[wave[idx]] = res.value.points;
-        catalogDates.push(res.value.lastupdated);
-      } else {
-        retryIndices.push(idx);
+  // Controlled concurrency avoids tripping World Bank's edge rate limiter / 502 bursts.
+  const firstPass = await runWithConcurrency(INDUSTRY_BATCH_CODES, 5, async (code) => {
+    try {
+      const value = await fetchWorldBankBatchIndicator(code, 5, 2500, { bypassCache });
+      return { status: 'fulfilled' as const, value };
+    } catch (reason) {
+      return { status: 'rejected' as const, reason };
+    }
+  });
+
+  const retryIndices: number[] = [];
+  firstPass.forEach((res, idx) => {
+    if (res.status === 'fulfilled') {
+      byCode[INDUSTRY_BATCH_CODES[idx]] = res.value.points;
+      catalogDates.push(res.value.lastupdated);
+    } else {
+      retryIndices.push(idx);
+    }
+  });
+
+  if (retryIndices.length > 0) {
+    await delayMs(500);
+    const retried = await runWithConcurrency(retryIndices, 2, async (idx) => {
+      try {
+        const value = await fetchWorldBankBatchIndicator(INDUSTRY_BATCH_CODES[idx], 5, 2500, {
+          bypassCache,
+        });
+        return { status: 'fulfilled' as const, value };
+      } catch (reason) {
+        return { status: 'rejected' as const, reason };
       }
     });
-    if (retryIndices.length > 0) {
-      const retried = await Promise.allSettled(
-        retryIndices.map((idx) => fetchWorldBankBatchIndicator(wave[idx], 5, 2500))
-      );
-      retryIndices.forEach((waveIdx, pos) => {
-        const code = wave[waveIdx];
-        const outcome = retried[pos];
-        if (outcome.status === 'fulfilled') {
-          byCode[code] = outcome.value.points;
-          catalogDates.push(outcome.value.lastupdated);
-        } else {
-          byCode[code] = {};
-          failedCodes.push(code);
-        }
-      });
-    }
+    retryIndices.forEach((codeIdx, pos) => {
+      const code = INDUSTRY_BATCH_CODES[codeIdx];
+      const outcome = retried[pos];
+      if (outcome.status === 'fulfilled') {
+        byCode[code] = outcome.value.points;
+        catalogDates.push(outcome.value.lastupdated);
+      } else {
+        byCode[code] = {};
+        failedCodes.push(code);
+      }
+    });
   }
 
   const allIso3 = new Set<string>();
@@ -639,7 +895,10 @@ export async function fetchIndustrySnapshotsBatch(
 
   const run = (async (): Promise<IndustrySnapshotsPayload> => {
     try {
-      const res = await fetch(`/api/industry-leaderboard${forceRefresh ? '?refresh=1' : ''}`);
+      const res = await fetch(
+        `/api/industry-leaderboard${forceRefresh ? '?refresh=1' : ''}`,
+        forceRefresh ? { cache: 'no-store' } : undefined
+      );
       if (res.ok) {
         const data = (await res.json()) as IndustrySnapshotsPayload;
         if (data?.snapshotsByIso3 && Object.keys(data.snapshotsByIso3).length > 0) {
@@ -652,7 +911,7 @@ export async function fetchIndustrySnapshotsBatch(
     } catch {
       // Fall back to direct upstream World Bank batching
     }
-    const upstream = await loadWorldBankIndustrySnapshotsFromUpstream();
+    const upstream = await loadWorldBankIndustrySnapshotsFromUpstream({ forceRefresh });
     if (upstream.failedCodes.length <= 4) {
       writeCache(cacheKey, upstream);
     }
@@ -675,25 +934,36 @@ async function fetchSingleCountryIndicator(
   code: WorldBankIndicatorCode
 ): Promise<IndicatorSeries> {
   const url = `${WORLD_BANK_BASE}/country/${encodeURIComponent(iso3)}/indicator/${code}?format=json&mrv=15`;
-  const res = await fetch(url);
-  if (!res.ok) {
-    return { code, latest: null, history: [] };
-  }
-  const payload = (await res.json()) as [unknown, WorldBankRecord[]?];
-  const rows = Array.isArray(payload) && Array.isArray(payload[1]) ? payload[1] : [];
+  for (let attempt = 0; attempt < 2; attempt++) {
+    if (attempt > 0) await delayMs(300);
+    try {
+      const res = await fetch(url, { signal: AbortSignal.timeout(10_000) });
+      if (!res.ok) continue;
+      const payload = (await res.json()) as [unknown, WorldBankRecord[]?];
+      const rows = Array.isArray(payload) && Array.isArray(payload[1]) ? payload[1] : [];
 
-  const points: IndicatorPoint[] = [];
-  for (const row of rows) {
-    const year = row.date ? Number(row.date) : NaN;
-    const value = row.value;
-    if (Number.isFinite(year) && value !== null && value !== undefined && Number.isFinite(value)) {
-      points.push({ year, value });
+      const points: IndicatorPoint[] = [];
+      for (const row of rows) {
+        const year = row.date ? Number(row.date) : NaN;
+        const value = row.value;
+        if (
+          Number.isFinite(year) &&
+          value !== null &&
+          value !== undefined &&
+          Number.isFinite(value)
+        ) {
+          points.push({ year, value });
+        }
+      }
+      // Sort chronologically ascending for time-series charts
+      points.sort((a, b) => a.year - b.year);
+      const latest = points.length > 0 ? points[points.length - 1] : null;
+      return { code, latest, history: points };
+    } catch {
+      // Retry once on transient timeout/network error
     }
   }
-  // Sort chronologically ascending for time-series charts
-  points.sort((a, b) => a.year - b.year);
-  const latest = points.length > 0 ? points[points.length - 1] : null;
-  return { code, latest, history: points };
+  return { code, latest: null, history: [] };
 }
 
 interface WorldBankMultiRecord extends WorldBankRecord {
@@ -706,46 +976,55 @@ async function fetchCountryIndicatorChunk(
 ): Promise<Partial<CountryFullIndicators>> {
   const joined = codes.join(';');
   const url = `${WORLD_BANK_BASE}/country/${encodeURIComponent(iso3)}/indicator/${joined}?source=2&format=json&mrv=15&per_page=380`;
-  const res = await fetch(url);
-  if (!res.ok) {
-    throw new Error(`World Bank chunk error (${res.status})`);
-  }
-  const payload = (await res.json()) as [unknown, WorldBankMultiRecord[]?];
-  if (!Array.isArray(payload) || !Array.isArray(payload[1])) {
-    throw new Error('World Bank chunk returned non-data envelope');
-  }
-  const rows = payload[1];
+  let lastError: unknown = null;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    if (attempt > 0) await delayMs(350);
+    try {
+      const res = await fetch(url, { signal: AbortSignal.timeout(11_000) });
+      if (!res.ok) {
+        throw new Error(`World Bank chunk error (${res.status})`);
+      }
+      const payload = (await res.json()) as [unknown, WorldBankMultiRecord[]?];
+      if (!Array.isArray(payload) || !Array.isArray(payload[1])) {
+        throw new Error('World Bank chunk returned non-data envelope');
+      }
+      const rows = payload[1];
 
-  const buckets = new Map<WorldBankIndicatorCode, IndicatorPoint[]>();
-  codes.forEach((c) => buckets.set(c, []));
+      const buckets = new Map<WorldBankIndicatorCode, IndicatorPoint[]>();
+      codes.forEach((c) => buckets.set(c, []));
 
-  for (const row of rows) {
-    const code = row.indicator?.id as WorldBankIndicatorCode | undefined;
-    const year = row.date ? Number(row.date) : NaN;
-    const value = row.value;
-    if (
-      !code ||
-      !buckets.has(code) ||
-      !Number.isFinite(year) ||
-      value === null ||
-      value === undefined ||
-      !Number.isFinite(value)
-    ) {
-      continue;
+      for (const row of rows) {
+        const code = row.indicator?.id as WorldBankIndicatorCode | undefined;
+        const year = row.date ? Number(row.date) : NaN;
+        const value = row.value;
+        if (
+          !code ||
+          !buckets.has(code) ||
+          !Number.isFinite(year) ||
+          value === null ||
+          value === undefined ||
+          !Number.isFinite(value)
+        ) {
+          continue;
+        }
+        buckets.get(code)!.push({ year, value });
+      }
+
+      const out: Partial<CountryFullIndicators> = {};
+      for (const code of codes) {
+        const pts = (buckets.get(code) ?? []).sort((a, b) => a.year - b.year);
+        out[code] = {
+          code,
+          latest: pts.length > 0 ? pts[pts.length - 1] : null,
+          history: pts,
+        };
+      }
+      return out;
+    } catch (err) {
+      lastError = err;
     }
-    buckets.get(code)!.push({ year, value });
   }
-
-  const out: Partial<CountryFullIndicators> = {};
-  for (const code of codes) {
-    const pts = (buckets.get(code) ?? []).sort((a, b) => a.year - b.year);
-    out[code] = {
-      code,
-      latest: pts.length > 0 ? pts[pts.length - 1] : null,
-      history: pts,
-    };
-  }
-  return out;
+  throw lastError instanceof Error ? lastError : new Error('World Bank chunk failed');
 }
 
 export async function loadCountryFullIndicatorsFromUpstream(
@@ -760,9 +1039,14 @@ export async function loadCountryFullIndicatorsFromUpstream(
   }
 
   const indicators = {} as CountryFullIndicators;
-  const chunkResults = await Promise.allSettled(
-    chunks.map((chunk) => fetchCountryIndicatorChunk(upper, chunk))
-  );
+  const chunkResults = await runWithConcurrency(chunks, 3, async (chunk) => {
+    try {
+      const value = await fetchCountryIndicatorChunk(upper, chunk);
+      return { status: 'fulfilled' as const, value };
+    } catch (reason) {
+      return { status: 'rejected' as const, reason };
+    }
+  });
 
   const missingCodes: WorldBankIndicatorCode[] = [];
   chunks.forEach((chunk, idx) => {
@@ -777,9 +1061,14 @@ export async function loadCountryFullIndicatorsFromUpstream(
   });
 
   if (missingCodes.length > 0) {
-    const fallback = await Promise.allSettled(
-      missingCodes.map((code) => fetchSingleCountryIndicator(upper, code))
-    );
+    const fallback = await runWithConcurrency(missingCodes, 3, async (code) => {
+      try {
+        const value = await fetchSingleCountryIndicator(upper, code);
+        return { status: 'fulfilled' as const, value };
+      } catch (reason) {
+        return { status: 'rejected' as const, reason };
+      }
+    });
     missingCodes.forEach((code, idx) => {
       const outcome = fallback[idx];
       indicators[code] =

@@ -855,7 +855,17 @@ export async function createExpressApp(options?: {
       if (seconds > 0) {
         const originalJson = res.json.bind(res);
         res.json = (body) => {
-          if (res.statusCode < 400) {
+          const hasPartialFailures =
+            Boolean(body) &&
+            typeof body === 'object' &&
+            Array.isArray((body as { failedCodes?: unknown[] }).failedCodes) &&
+            (body as { failedCodes: unknown[] }).failedCodes.length > 0;
+          const explicitCache = String(res.getHeader('Cache-Control') || '');
+          if (hasPartialFailures) {
+            res.setHeader('Cache-Control', 'no-store');
+            res.setHeader('CDN-Cache-Control', 'no-store');
+            res.setHeader('Vercel-CDN-Cache-Control', 'no-store');
+          } else if (res.statusCode < 400 && !explicitCache.includes('no-store')) {
             const headers = publicCacheHeaders(seconds);
             for (const [name, value] of Object.entries(headers)) {
               res.setHeader(name, value);
@@ -890,7 +900,7 @@ export async function createExpressApp(options?: {
         res.json(await overviewMetricsCache.inflight);
         return;
       }
-      const pending = loadWorldBankOverviewFromUpstream();
+      const pending = loadWorldBankOverviewFromUpstream({ forceRefresh: force });
       if (!force) overviewMetricsCache.inflight = pending;
       let data: Awaited<ReturnType<typeof loadWorldBankOverviewFromUpstream>>;
       try {
@@ -903,6 +913,10 @@ export async function createExpressApp(options?: {
       if (data.failedCodes.length === 0) {
         overviewMetricsCache.data = data;
         overviewMetricsCache.ts = Date.now();
+      } else {
+        res.setHeader('Cache-Control', 'no-store');
+        res.setHeader('CDN-Cache-Control', 'no-store');
+        res.setHeader('Vercel-CDN-Cache-Control', 'no-store');
       }
       res.json(data);
     } catch (err) {
@@ -934,7 +948,7 @@ export async function createExpressApp(options?: {
         res.json(await industrySnapshotsCache.inflight);
         return;
       }
-      const pending = loadWorldBankIndustrySnapshotsFromUpstream();
+      const pending = loadWorldBankIndustrySnapshotsFromUpstream({ forceRefresh: force });
       if (!force) industrySnapshotsCache.inflight = pending;
       let data: Awaited<ReturnType<typeof loadWorldBankIndustrySnapshotsFromUpstream>>;
       try {
@@ -948,6 +962,11 @@ export async function createExpressApp(options?: {
         industrySnapshotsCache.data = data;
         industrySnapshotsCache.ts = Date.now();
       }
+      if (data.failedCodes.length > 0) {
+        res.setHeader('Cache-Control', 'no-store');
+        res.setHeader('CDN-Cache-Control', 'no-store');
+        res.setHeader('Vercel-CDN-Cache-Control', 'no-store');
+      }
       res.json(data);
     } catch (err) {
       const message =
@@ -957,8 +976,9 @@ export async function createExpressApp(options?: {
     }
   });
 
-  // Pre-warm industry leaderboard cache quietly in the background on server start
-  if (!process.env.NODE_TEST_CONTEXT) {
+  // Pre-warm industry leaderboard cache quietly on persistent servers (skip Vercel serverless cold starts
+  // so 38 industry queries never compete with /api/overview-metrics against World Bank's edge rate limits).
+  if (!process.env.NODE_TEST_CONTEXT && !process.env.VERCEL) {
     setTimeout(() => {
       if (!industrySnapshotsCache.data && !industrySnapshotsCache.inflight) {
         const pending = loadWorldBankIndustrySnapshotsFromUpstream();
@@ -979,7 +999,7 @@ export async function createExpressApp(options?: {
             }
           });
       }
-    }, 1200).unref?.();
+    }, 12_000).unref?.();
   }
 
   const countryIndicatorsCache = new Map<

@@ -78,10 +78,8 @@ export default defineConfig(() => {
               },
             },
             {
-              // Critical country metadata & global overview choropleth metrics
-              urlPattern: ({ url }) =>
-                url.pathname.startsWith('/api/countries/') ||
-                url.pathname === '/api/overview-metrics',
+              // Critical country metadata
+              urlPattern: ({ url }) => url.pathname.startsWith('/api/countries/'),
               handler: 'StaleWhileRevalidate',
               options: {
                 cacheName: 'lefatshe-atlas-metadata-v1',
@@ -110,8 +108,9 @@ export default defineConfig(() => {
               },
             },
             {
-              // Country-level indicators, dossiers, official stats & radio directories (never audio streams)
+              // Global overview metrics, country indicators, dossiers, official stats & radio directories
               urlPattern: ({ url }) =>
+                url.pathname === '/api/overview-metrics' ||
                 url.pathname.startsWith('/api/country-indicators/') ||
                 url.pathname.startsWith('/api/country-dossier/') ||
                 url.pathname.startsWith('/api/official-stats/') ||
@@ -119,7 +118,7 @@ export default defineConfig(() => {
               handler: 'NetworkFirst',
               options: {
                 cacheName: 'lefatshe-atlas-country-data-v1',
-                networkTimeoutSeconds: 4,
+                networkTimeoutSeconds: 8,
                 expiration: {
                   maxEntries: 160,
                   maxAgeSeconds: 60 * 60 * 24 * 3,
