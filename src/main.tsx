@@ -77,16 +77,21 @@ function Root() {
         fallback={
           <div
             className={`flex min-h-[100dvh] items-center justify-center transition-colors ${
-              fallbackLight ? 'bg-[#DBE7F4] text-slate-900' : 'bg-[#070B14] text-slate-100'
+              fallbackLight ? 'bg-[#D4E6F8] text-slate-900' : 'bg-[#02050D] text-slate-100'
             }`}
           >
-            <div className="flex flex-col items-center gap-2.5">
+            <div
+              className="flex flex-col items-center gap-2.5 opacity-0 animate-[fadeIn_240ms_ease-out_260ms_forwards]"
+              style={{ animationFillMode: 'forwards' }}
+            >
               <div
-                className={`h-5 w-5 animate-spin rounded-full border-2 border-t-transparent ${
+                className={`h-4 w-4 animate-spin rounded-full border-2 border-t-transparent ${
                   fallbackLight ? 'border-sky-600' : 'border-cyan-400'
                 }`}
               />
-              <p className="font-display text-sm font-semibold tracking-wide">LEFATSHE.WORLD</p>
+              <p className="font-display text-xs font-semibold tracking-[0.18em] uppercase opacity-80">
+                LEFATSHE.WORLD
+              </p>
             </div>
           </div>
         }

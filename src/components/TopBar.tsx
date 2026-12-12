@@ -55,7 +55,7 @@ import {
 } from '../utils/atlasMath';
 import { parseUniversalSearchQuery } from '../utils/intelligenceUtils';
 import type { TopBarPopoverId } from '../utils/atlasPanels';
-import { popoverZoomVariants } from '../utils/motionPresets';
+import { popoverZoomVariants, tabPanelFadeVariants } from '../utils/motionPresets';
 import { CountryFlag } from './CountryFlag';
 import { BuiltByCredit } from './BuiltByCredit';
 import { FloatingOverlay, useFloatingBox } from './FloatingOverlay';
@@ -1301,8 +1301,15 @@ export function TopBar({
                       </button>
                     </div>
 
-                    {displayTab === 'appearance' ? (
-                      <div>
+                    <AnimatePresence mode="wait" initial={false}>
+                      {displayTab === 'appearance' ? (
+                        <motion.div
+                          key="display-tab-appearance-body"
+                          variants={tabPanelFadeVariants}
+                          initial="hidden"
+                          animate="visible"
+                          exit="exit"
+                        >
                         <div className="mb-2 flex items-center justify-between">
                           <span className="text-[11px] font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
                             Map Theme
@@ -1463,9 +1470,15 @@ export function TopBar({
                             <span>Sources</span>
                           </button>
                         </div>
-                      </div>
-                    ) : (
-                      <div>
+                        </motion.div>
+                      ) : (
+                        <motion.div
+                          key="display-tab-workspace-body"
+                          variants={tabPanelFadeVariants}
+                          initial="hidden"
+                          animate="visible"
+                          exit="exit"
+                        >
                         {/* Workspace & HUD Visibility */}
                         <div className="mb-2 flex items-center justify-between">
                           <span className="text-[11px] font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
@@ -1677,8 +1690,9 @@ export function TopBar({
                             </div>
                           );
                         })()}
-                      </div>
-                    )}
+                        </motion.div>
+                      )}
+                    </AnimatePresence>
                   </motion.div>
                 </FloatingOverlay>
               )}

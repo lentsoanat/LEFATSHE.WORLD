@@ -32,7 +32,11 @@ import {
   formatPerspectiveLabel,
   type MiniPlayerPosition,
 } from '../utils/youtubeNews';
-import { modalBackdropVariants, modalZoomVariants } from '../utils/motionPresets';
+import {
+  modalBackdropVariants,
+  modalZoomVariants,
+  trayCollapseVariants,
+} from '../utils/motionPresets';
 
 export type YouTubePlayerDisplayMode = 'floating' | 'minimized' | 'fullscreen';
 
@@ -146,20 +150,54 @@ export function YouTubeMiniPlayer({
   const [activeChannelId, setActiveChannelId] = useState<string | null>(null);
   const [channelFeedLoading, setChannelFeedLoading] = useState(false);
   const [channelSpecificVideos, setChannelSpecificVideos] = useState<YouTubeVideoItem[] | null>(null);
-  const [queueOpen, setQueueOpen] = useState(true);
+  const [queueOpen, setQueueOpen] = useState<boolean>(() =>
+    typeof window === 'undefined' ? true : window.innerWidth >= 768
+  );
   const [perspective, setPerspective] = useState<YouTubeContentPerspective>(() =>
     getDefaultPerspectiveForContext(context)
   );
 
   // Draggable viewport position
   const hasUserDraggedRef = useRef(false);
+  const computeDefaultPosition = useCallback(
+    (
+      vp: { width: number; height: number },
+      dims: { width: number; height: number },
+      displayMode: YouTubePlayerDisplayMode
+    ): MiniPlayerPosition => {
+      const mobileViewport = vp.width < 768;
+      if (displayMode === 'minimized') {
+        const effectiveW = mobileViewport ? Math.min(MINIMIZED_WIDTH, vp.width - 20) : MINIMIZED_WIDTH;
+        return clampMiniPlayerPosition(
+          {
+            x: mobileViewport ? Math.max(10, Math.round((vp.width - effectiveW) / 2)) : vp.width - MINIMIZED_WIDTH - 20,
+            y: mobileViewport ? 64 : vp.height - MINIMIZED_HEIGHT - 92,
+          },
+          { width: effectiveW, height: MINIMIZED_HEIGHT },
+          vp
+        );
+      }
+      if (mobileViewport) {
+        const effectiveW = Math.min(FLOATING_WIDTH, vp.width - 20);
+        return clampMiniPlayerPosition(
+          {
+            x: Math.max(10, Math.round((vp.width - effectiveW) / 2)),
+            y: 62,
+          },
+          { width: effectiveW, height: dims.height },
+          vp
+        );
+      }
+      return computeInitialMiniPlayerPosition(vp, dims, true);
+    },
+    []
+  );
+
   const [position, setPosition] = useState<MiniPlayerPosition>(() => {
     if (typeof window === 'undefined') return { x: 16, y: 420 };
-    return computeInitialMiniPlayerPosition(
-      { width: window.innerWidth, height: window.innerHeight },
-      { width: FLOATING_WIDTH, height: FLOATING_HEIGHT_EXPANDED },
-      true
-    );
+    const vp = { width: window.innerWidth, height: window.innerHeight };
+    const initialHeight = vp.width < 768 ? FLOATING_HEIGHT_COLLAPSED : FLOATING_HEIGHT_EXPANDED;
+    return computeDefaultPosition(vp, { width: FLOATING_WIDTH, height: initialHeight }, 'floating');
   });
   const [isDragging, setIsDragging] = useState(false);
   const dragRef = useRef<{
@@ -179,14 +217,38 @@ export function YouTubeMiniPlayer({
   });
 
   const panelDimensions = useMemo(() => {
+    const vpWidth = typeof window === 'undefined' ? 1280 : window.innerWidth;
+    const mobileViewport = vpWidth < 768;
     if (mode === 'minimized') {
-      return { width: MINIMIZED_WIDTH, height: MINIMIZED_HEIGHT };
+      return {
+        width: mobileViewport ? Math.min(MINIMIZED_WIDTH, vpWidth - 20) : MINIMIZED_WIDTH,
+        height: MINIMIZED_HEIGHT,
+      };
     }
     return {
-      width: FLOATING_WIDTH,
+      width: mobileViewport ? Math.min(FLOATING_WIDTH, vpWidth - 20) : FLOATING_WIDTH,
       height: queueOpen ? FLOATING_HEIGHT_EXPANDED : FLOATING_HEIGHT_COLLAPSED,
     };
   }, [mode, queueOpen]);
+
+  // Reset mobile docking position & compact tray cleanly each time TV player opens on mobile
+  const prevOpenRef = useRef(open);
+  useEffect(() => {
+    const wasOpen = prevOpenRef.current;
+    prevOpenRef.current = open;
+    if (open && !wasOpen && typeof window !== 'undefined' && window.innerWidth < 768) {
+      hasUserDraggedRef.current = false;
+      setQueueOpen(false);
+      const vp = { width: window.innerWidth, height: window.innerHeight };
+      setPosition(
+        computeDefaultPosition(
+          vp,
+          { width: Math.min(FLOATING_WIDTH, vp.width - 20), height: FLOATING_HEIGHT_COLLAPSED },
+          mode
+        )
+      );
+    }
+  }, [open, mode, computeDefaultPosition]);
 
   // Keep player safely docked & clamped when switching between minimized / expanded / resized viewport
   useEffect(() => {
@@ -194,20 +256,7 @@ export function YouTubeMiniPlayer({
     const syncPos = () => {
       const vp = { width: window.innerWidth, height: window.innerHeight };
       if (!hasUserDraggedRef.current) {
-        if (mode === 'minimized') {
-          setPosition(
-            clampMiniPlayerPosition(
-              {
-                x: vp.width - MINIMIZED_WIDTH - 20,
-                y: vp.height - MINIMIZED_HEIGHT - 92,
-              },
-              panelDimensions,
-              vp
-            )
-          );
-          return;
-        }
-        setPosition(computeInitialMiniPlayerPosition(vp, panelDimensions, true));
+        setPosition(computeDefaultPosition(vp, panelDimensions, mode));
         return;
       }
       setPosition((prev) => clampMiniPlayerPosition(prev, panelDimensions, vp));
@@ -215,7 +264,7 @@ export function YouTubeMiniPlayer({
     syncPos();
     window.addEventListener('resize', syncPos);
     return () => window.removeEventListener('resize', syncPos);
-  }, [mode, panelDimensions]);
+  }, [mode, panelDimensions, computeDefaultPosition]);
 
   const floatingRef = useRef<HTMLElement>(null);
 
@@ -658,7 +707,7 @@ export function YouTubeMiniPlayer({
           aria-label={`Fullscreen YouTube news player for ${context.areaName}`}
           data-testid="youtube-mini-player"
           data-player-mode="fullscreen"
-          className="fixed inset-0 z-[60] flex items-center justify-center atlas-modal-scrim p-3 sm:p-6"
+          className="fixed inset-0 z-[85] flex items-center justify-center atlas-modal-scrim p-3 sm:p-6"
           onClick={(e) => {
             if (e.target === e.currentTarget) onClose();
           }}
@@ -818,15 +867,15 @@ export function YouTubeMiniPlayer({
             transform: `translate3d(${position.x}px, ${position.y}px, 0)`,
             width: mode === 'minimized' ? MINIMIZED_WIDTH : FLOATING_WIDTH,
           }}
-          className="fixed left-0 top-0 z-30 max-w-[calc(100vw-24px)] will-change-transform"
+          className="fixed left-0 top-0 z-[75] max-w-[calc(100vw-20px)] will-change-transform"
         >
           <motion.div
-            initial={{ opacity: 0, scale: 0.94 }}
-            animate={{ opacity: 1, scale: 1 }}
-            exit={{ opacity: 0, scale: 0.94 }}
-            transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
-            className={`w-full overflow-hidden rounded-2xl liquid-glass modal-luminous-shell border border-slate-900/15 dark:border-white/15 shadow-2xl ${
-              isDragging ? 'ring-2 ring-cyan-400/60 select-none' : ''
+            initial={{ opacity: 0, y: -16, scale: 0.96 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={{ opacity: 0, y: -14, scale: 0.96 }}
+            transition={{ type: 'spring', stiffness: 420, damping: 34, mass: 0.85 }}
+            className={`w-full overflow-hidden rounded-2xl liquid-glass modal-luminous-shell border border-cyan-500/30 dark:border-cyan-400/30 shadow-[0_24px_64px_-12px_rgba(2,6,23,0.72)] ring-1 ring-slate-950/10 dark:ring-cyan-400/20 ${
+              isDragging ? 'ring-2 ring-cyan-400/70 select-none' : ''
             }`}
           >
           {/* Draggable Top Bar (works in both Floating & Minimized modes) */}
@@ -837,7 +886,7 @@ export function YouTubeMiniPlayer({
             onPointerUp={handleDragEnd}
             onPointerCancel={handleDragEnd}
             title="Drag anywhere on screen"
-            className={`flex items-center justify-between gap-2 px-3 py-2 ${
+            className={`flex items-center justify-between gap-2 px-3 py-2 touch-none ${
               mode === 'floating' ? 'border-b border-slate-900/10 dark:border-white/10' : ''
             } ${isDragging ? 'cursor-grabbing' : 'cursor-grab'}`}
           >
@@ -875,7 +924,7 @@ export function YouTubeMiniPlayer({
                   disabled={loading}
                   aria-label="Refresh YouTube news feed"
                   title="Refresh latest videos"
-                  className="glass-interactive flex h-7 w-7 items-center justify-center rounded-lg text-slate-600 dark:text-slate-300 hover:bg-slate-900/10 dark:hover:bg-white/10 hover:text-slate-950 dark:hover:text-white disabled:opacity-50"
+                  className="glass-interactive flex h-9 w-9 sm:h-7 sm:w-7 items-center justify-center rounded-lg text-slate-600 dark:text-slate-300 hover:bg-slate-900/10 dark:hover:bg-white/10 hover:text-slate-950 dark:hover:text-white disabled:opacity-50"
                 >
                   <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
                 </button>
@@ -888,7 +937,7 @@ export function YouTubeMiniPlayer({
                   onClick={() => onChangeMode('floating')}
                   aria-label="Expand YouTube mini player"
                   title="Expand mini player"
-                  className="glass-interactive flex h-7 w-7 items-center justify-center rounded-lg bg-cyan-600/15 dark:bg-cyan-500/20 text-cyan-800 dark:text-cyan-200 hover:bg-cyan-600/25"
+                  className="glass-interactive flex h-9 w-9 sm:h-7 sm:w-7 items-center justify-center rounded-lg bg-cyan-600/15 dark:bg-cyan-500/20 text-cyan-800 dark:text-cyan-200 hover:bg-cyan-600/25"
                 >
                   <ChevronUp className="h-3.5 w-3.5" />
                 </button>
@@ -899,7 +948,7 @@ export function YouTubeMiniPlayer({
                   onClick={() => onChangeMode('minimized')}
                   aria-label="Minimize YouTube mini player"
                   title="Minimize"
-                  className="glass-interactive flex h-7 w-7 items-center justify-center rounded-lg text-slate-600 dark:text-slate-300 hover:bg-slate-900/10 dark:hover:bg-white/10 hover:text-slate-950 dark:hover:text-white"
+                  className="glass-interactive flex h-9 w-9 sm:h-7 sm:w-7 items-center justify-center rounded-lg text-slate-600 dark:text-slate-300 hover:bg-slate-900/10 dark:hover:bg-white/10 hover:text-slate-950 dark:hover:text-white"
                 >
                   <ChevronDown className="h-3.5 w-3.5" />
                 </button>
@@ -911,7 +960,7 @@ export function YouTubeMiniPlayer({
                 onClick={() => onChangeMode('fullscreen')}
                 aria-label="Open YouTube news player fullscreen"
                 title="Fullscreen theater mode"
-                className="glass-interactive flex h-7 w-7 items-center justify-center rounded-lg text-slate-600 dark:text-slate-300 hover:bg-slate-900/10 dark:hover:bg-white/10 hover:text-slate-950 dark:hover:text-white"
+                className="glass-interactive flex h-9 w-9 sm:h-7 sm:w-7 items-center justify-center rounded-lg text-slate-600 dark:text-slate-300 hover:bg-slate-900/10 dark:hover:bg-white/10 hover:text-slate-950 dark:hover:text-white"
               >
                 <Maximize2 className="h-3.5 w-3.5" />
               </button>
@@ -922,7 +971,7 @@ export function YouTubeMiniPlayer({
                 onClick={onClose}
                 aria-label="Close YouTube news player"
                 title="Close"
-                className="glass-interactive flex h-7 w-7 items-center justify-center rounded-lg text-slate-600 dark:text-slate-300 hover:bg-slate-900/10 dark:hover:bg-white/10 hover:text-slate-950 dark:hover:text-white"
+                className="glass-interactive flex h-9 w-9 sm:h-7 sm:w-7 items-center justify-center rounded-lg text-slate-600 dark:text-slate-300 hover:bg-slate-900/10 dark:hover:bg-white/10 hover:text-slate-950 dark:hover:text-white"
               >
                 <X className="h-3.5 w-3.5" />
               </button>
@@ -1032,7 +1081,20 @@ export function YouTubeMiniPlayer({
               </div>
 
               {/* Collapsible Up Next & Regional News Channels Tray */}
-              {queueOpen && renderPlaylistContent(false)}
+              <AnimatePresence initial={false}>
+                {queueOpen && (
+                  <motion.div
+                    key="yt-queue-tray"
+                    variants={trayCollapseVariants}
+                    initial="hidden"
+                    animate="visible"
+                    exit="exit"
+                    className="overflow-hidden"
+                  >
+                    {renderPlaylistContent(false)}
+                  </motion.div>
+                )}
+              </AnimatePresence>
             </div>
           )}
           </motion.div>

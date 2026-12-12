@@ -17,7 +17,7 @@ import {
   formatPercent,
   type RankedCountryEntry,
 } from '../utils/atlasMath';
-import { dockSlideUpVariants, popoverZoomVariants } from '../utils/motionPresets';
+import { dockSlideUpVariants, menuSlideUpVariants } from '../utils/motionPresets';
 import { AnimatedMetricValue } from './AnimatedMetricValue';
 import { CountryFlag } from './CountryFlag';
 
@@ -180,7 +180,7 @@ export function ContinentalSummaryBar({
               <AnimatePresence>
                 {leadersOpen && topFive.length > 0 && (
                   <motion.div
-                    variants={popoverZoomVariants}
+                    variants={menuSlideUpVariants}
                     initial="hidden"
                     animate="visible"
                     exit="exit"

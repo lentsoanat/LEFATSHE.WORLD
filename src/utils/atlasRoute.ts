@@ -27,11 +27,38 @@ export function shouldOpenAtlas(pathname: string, search: string): boolean {
 
 export const ATLAS_NAVIGATE_EVENT = 'lefatshe:navigate';
 
+let atlasBundlePrefetched = false;
+
+/**
+ * Warm the lazy Atlas, AtlasMap, and SolarSystemIntro chunks while the user is on
+ * the landing page so clicking "Open the Atlas" launches straight into the intro
+ * without any Suspense spinner flash.
+ */
+export function prefetchAtlasBundle(): void {
+  if (atlasBundlePrefetched || typeof window === 'undefined') return;
+  atlasBundlePrefetched = true;
+  void import('../App.tsx').catch(() => {
+    atlasBundlePrefetched = false;
+  });
+  void import('../components/AtlasMap').catch(() => {});
+  void import('../components/SolarSystemIntroCanvas').catch(() => {});
+  void import('../components/GlobeAssemblyCanvas').catch(() => {});
+  void import('../components/ThreeEarthCanvas').catch(() => {});
+}
+
 /** Perform instant client-side navigation between `/` and `/atlas` without a full document reload. */
 export function navigateClientRoute(href: string): void {
   if (typeof window === 'undefined') return;
   const current = `${window.location.pathname}${window.location.search}`;
   if (current === href) return;
+  const parsed = new URL(href, window.location.origin);
+  if (shouldOpenAtlas(parsed.pathname, parsed.search)) {
+    try {
+      window.scrollTo({ top: 0, left: 0, behavior: 'instant' as ScrollBehavior });
+    } catch {
+      window.scrollTo(0, 0);
+    }
+  }
   window.history.pushState(null, '', href);
   window.dispatchEvent(new Event(ATLAS_NAVIGATE_EVENT));
 }

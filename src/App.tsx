@@ -514,6 +514,14 @@ export default function App() {
       mobileSheet: wantsWeather && mobileInit ? 'weather' : 'none',
     };
   });
+  const [weatherPanelEverOpened, setWeatherPanelEverOpened] = useState(
+    initialDeepLink.panel === 'weather'
+  );
+  useEffect(() => {
+    if (overlayState.weatherOpen || overlayState.mobileSheet === 'weather') {
+      setWeatherPanelEverOpened(true);
+    }
+  }, [overlayState.weatherOpen, overlayState.mobileSheet]);
   const [selectedDisruptionId, setSelectedDisruptionId] = useState<string | null>(null);
   const [selectedTurmoilId, setSelectedTurmoilId] = useState<string | null>(null);
   const [focusCoords, setFocusCoords] = useState<{
@@ -2840,10 +2848,10 @@ export default function App() {
             fallback={
               <div
                 aria-hidden="true"
-                className="pointer-events-none absolute inset-0 flex items-center justify-center"
-              >
-                <div className="h-56 w-56 rounded-full border border-sky-400/15 bg-transparent sm:h-72 sm:w-72" />
-              </div>
+                className={`pointer-events-none absolute inset-0 ${
+                  visualTheme === 'light' ? 'bg-[#D4E6F8]' : 'bg-[#02050D]'
+                }`}
+              />
             }
           >
           <AtlasMap
@@ -2923,9 +2931,17 @@ export default function App() {
         </main>
 
         {/* Left Tuckable 3-Tab Map Studio (Desktop) / Layers Bottom Sheet (Mobile) & Right Spatial Navigation Stack */}
-        {!hudSuppressed && !kidMode && (
-          <MapControlsHud
-            key="atlas-controls-hud"
+        <AnimatePresence>
+          {!hudSuppressed && !kidMode && (
+            <motion.div
+              key="atlas-controls-hud-wrap"
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              transition={{ duration: 0.45, ease: [0.22, 1, 0.36, 1] }}
+            >
+              <MapControlsHud
+                key="atlas-controls-hud"
               regionFocus={regionFocus}
               subregion={subregion}
               visualTheme={visualTheme}
@@ -2989,8 +3005,10 @@ export default function App() {
               onZoomIn={() => setZoomCommand((c) => ({ seq: c.seq + 1, type: 'in' }))}
               onZoomOut={() => setZoomCommand((c) => ({ seq: c.seq + 1, type: 'out' }))}
               onResetView={() => setZoomCommand((c) => ({ seq: c.seq + 1, type: 'reset' }))}
-          />
-        )}
+              />
+            </motion.div>
+          )}
+        </AnimatePresence>
 
         {/* Searchable 27-Map-Type Cartographic Gallery Popover / Mobile Sheet */}
         {!hudSuppressed && !kidMode && (
@@ -3008,9 +3026,17 @@ export default function App() {
         )}
 
         {/* Collapsible Liquid-Glass Map Legend (Desktop) / Legend Bottom Sheet (Mobile) */}
-        {!hudSuppressed && !kidMode && legendVisible && !(isTablet && drawerOpen) && (
-          <MapLegend
-            key="atlas-map-legend"
+        <AnimatePresence>
+          {!hudSuppressed && !kidMode && legendVisible && !(isTablet && drawerOpen) && (
+            <motion.div
+              key="atlas-map-legend-wrap"
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              transition={{ duration: 0.45, delay: 0.06, ease: [0.22, 1, 0.36, 1] }}
+            >
+              <MapLegend
+                key="atlas-map-legend"
             activeMetric={activeMetric}
             activeMapType={activeMapType}
             mapSubOptions={mapSubOptions}
@@ -3033,11 +3059,13 @@ export default function App() {
             onToggleExpanded={handleToggleLegend}
             onClose={handleCloseLegend}
             onToggleParticleLayer={handleToggleParticleLayer}
-          />
-        )}
+              />
+            </motion.div>
+          )}
+        </AnimatePresence>
 
         {/* Live 24-48h Ocean Turmoil & Global Weather Hazards Watch */}
-        {!hudSuppressed && !kidMode && weatherPanelOpen && !drawerOpen && !flowPopup.open && (
+        {(weatherPanelOpen || weatherPanelEverOpened) && !kidMode && (
           <Suspense fallback={null}>
             <WeatherDisruptionsPanel
               open={!hudSuppressed && weatherPanelOpen && !drawerOpen && !flowPopup.open}
@@ -3528,7 +3556,7 @@ export default function App() {
       )}
 
       {/* Draggable, Minimizable, Fullscreenable YouTube Area News & Local Channels Mini Player */}
-      {!focusMode && youtubeOpen && !industriesOpen && !compareOpen && (
+      {(youtubeOpen || youtubeContext !== null) && (
         <Suspense fallback={null}>
           <YouTubeMiniPlayer
             open={!focusMode && youtubeOpen && !industriesOpen && !compareOpen}

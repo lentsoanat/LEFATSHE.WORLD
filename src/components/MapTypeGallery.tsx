@@ -17,7 +17,7 @@ import {
 } from '../data/mapTypes';
 import { AnimatePresence, motion } from 'motion/react';
 import { CHOROPLETH_METRICS } from '../data/africaConstants';
-import { leftPanelVariants } from '../utils/motionPresets';
+import { leftPanelVariants, trayCollapseVariants } from '../utils/motionPresets';
 import { MobileBottomSheet } from './MobileBottomSheet';
 
 interface MapTypeGalleryProps {
@@ -465,14 +465,20 @@ export function MapTypeGallery({
   const subtleBorder = isLight ? 'border-slate-200/80' : 'border-white/10';
   const mutedText = isLight ? 'text-slate-500' : 'text-slate-400';
 
-  const renderSubControls = () => {
-    if (!activeDef.hasSubControls) return null;
-    return (
-      <div
-        className={`border-b px-4 py-2.5 ${subtleBorder} ${
-          isLight ? 'bg-sky-50/70' : 'bg-sky-500/[0.07]'
-        }`}
-      >
+  const renderSubControls = () => (
+    <AnimatePresence initial={false}>
+      {activeDef.hasSubControls && (
+        <motion.div
+          key={`map-sub-controls-${activeDef.hasSubControls}`}
+          variants={trayCollapseVariants}
+          initial="hidden"
+          animate="visible"
+          exit="exit"
+          className={`overflow-hidden border-b ${subtleBorder} ${
+            isLight ? 'bg-sky-50/70' : 'bg-sky-500/[0.07]'
+          }`}
+        >
+          <div className="px-4 py-2.5">
         {activeDef.hasSubControls === 'bivariate' && (
           <div className="space-y-2">
             <div className="text-[11px] font-semibold text-sky-600 dark:text-sky-400">
@@ -586,9 +592,11 @@ export function MapTypeGallery({
             </div>
           </div>
         )}
-      </div>
-    );
-  };
+          </div>
+        </motion.div>
+      )}
+    </AnimatePresence>
+  );
 
   if (isMobile) {
     return (

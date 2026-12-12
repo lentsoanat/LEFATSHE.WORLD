@@ -58,17 +58,20 @@ export function MobileBottomSheet({
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
-            transition={{ duration: 0.18 }}
+            transition={{ duration: 0.22, ease: 'easeOut' }}
             onClick={onClose}
             className="atlas-modal-scrim absolute inset-0"
           />
 
           {/* Elevated Sheet Container */}
           <motion.div
-            initial={{ y: '100%', opacity: 0.96 }}
+            initial={{ y: '100%', opacity: 0 }}
             animate={{ y: 0, opacity: 1 }}
-            exit={{ y: '100%', opacity: 0.96 }}
-            transition={{ type: 'spring', stiffness: 420, damping: 38, mass: 0.9 }}
+            exit={{ y: '100%', opacity: 0 }}
+            transition={{
+              y: { type: 'spring', stiffness: 400, damping: 36, mass: 0.92 },
+              opacity: { duration: 0.2, ease: 'easeOut' },
+            }}
             className="relative z-10 flex max-h-[min(84dvh,680px)] w-full flex-col overflow-hidden rounded-t-3xl border-t border-slate-900/12 dark:border-white/15 bg-white/97 dark:bg-[#0B1222]/98 text-slate-900 dark:text-slate-100 shadow-[0_-20px_60px_-14px_rgba(2,6,23,0.55)] pb-[env(safe-area-inset-bottom,0px)]"
           >
             {/* Visual Grab Handle */}

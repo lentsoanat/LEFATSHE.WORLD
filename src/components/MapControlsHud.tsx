@@ -58,7 +58,11 @@ import {
   slugifyBookmarkFilename,
   summarizeBookmarkMeta,
 } from '../utils/bookmarks';
-import { leftPanelVariants, popoverZoomVariants } from '../utils/motionPresets';
+import {
+  floatingPanelVariants,
+  leftPanelVariants,
+  tabPanelFadeVariants,
+} from '../utils/motionPresets';
 import { MobileBottomSheet } from './MobileBottomSheet';
 
 interface MapControlsHudProps {
@@ -406,7 +410,14 @@ export function MapControlsHud({
   );
 
   const studioTabBody = (
-    <>
+    <AnimatePresence mode="wait" initial={false}>
+      <motion.div
+        key={studioTab}
+        variants={tabPanelFadeVariants}
+        initial="hidden"
+        animate="visible"
+        exit="exit"
+      >
                   {/* TAB 1: DATA (Choropleth Metrics, Satellite Blend, Subregion) */}
                   {studioTab === 'data' && (
                     <div className="space-y-3">
@@ -1189,7 +1200,8 @@ export function MapControlsHud({
                       )}
                     </div>
                   )}
-    </>
+      </motion.div>
+    </AnimatePresence>
   );
 
   const showRightControls = viewVisibility.rightControls && !spatialHudHidden;
@@ -1344,7 +1356,7 @@ export function MapControlsHud({
           <motion.div
             key="spatial-controls-stack"
             data-testid="spatial-controls-stack"
-            variants={popoverZoomVariants}
+            variants={floatingPanelVariants}
             initial="hidden"
             animate="visible"
             exit="exit"

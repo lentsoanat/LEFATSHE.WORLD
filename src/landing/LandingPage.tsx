@@ -1,4 +1,4 @@
-import { useEffect, useState, type ComponentType, type MouseEvent } from 'react';
+import { useEffect, useRef, useState, type ComponentType, type MouseEvent } from 'react';
 import {
   ArrowRight,
   BarChart3,
@@ -19,7 +19,11 @@ import {
 } from 'lucide-react';
 import { BuiltByCredit } from '../components/BuiltByCredit';
 import type { VisualTheme } from '../types/atlas';
-import { navigateClientRoute } from '../utils/atlasRoute';
+import {
+  navigateClientRoute,
+  prefetchAtlasBundle,
+  shouldOpenAtlas,
+} from '../utils/atlasRoute';
 import { saveKidModePreference } from '../utils/kidMode';
 import { LandingAtlasBackdrop } from './LandingAtlasBackdrop';
 
@@ -248,6 +252,8 @@ export default function LandingPage() {
   const [theme, setTheme] = useState<VisualTheme>(readStoredTheme);
   const [scrollProgress, setScrollProgress] = useState(0);
   const [activeSection, setActiveSection] = useState<string>('');
+  const [launchingAtlas, setLaunchingAtlas] = useState<'light' | 'dark' | null>(null);
+  const launchTimerRef = useRef<number | null>(null);
   const light = theme === 'light';
 
   useEffect(() => {
@@ -262,7 +268,22 @@ export default function LandingPage() {
 
   useEffect(() => {
     document.documentElement.dataset.page = 'landing';
+    let idleId: number | null = null;
+    const warmTimer = window.setTimeout(() => {
+      if (typeof window.requestIdleCallback === 'function') {
+        idleId = window.requestIdleCallback(() => prefetchAtlasBundle(), { timeout: 2200 });
+      } else {
+        prefetchAtlasBundle();
+      }
+    }, 650);
     return () => {
+      window.clearTimeout(warmTimer);
+      if (idleId !== null && typeof window.cancelIdleCallback === 'function') {
+        window.cancelIdleCallback(idleId);
+      }
+      if (launchTimerRef.current !== null) {
+        window.clearTimeout(launchTimerRef.current);
+      }
       delete document.documentElement.dataset.page;
     };
   }, []);
@@ -331,10 +352,33 @@ export default function LandingPage() {
   const handleSpaClick = (href: string, mode: 'adult' | 'kid' | 'preserve' = 'adult') => (e: MouseEvent<HTMLAnchorElement>) => {
     if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
     e.preventDefault();
+    if (launchTimerRef.current !== null) return;
     if (mode === 'kid') {
       saveKidModePreference(true);
     } else if (mode === 'adult') {
       saveKidModePreference(false);
+    }
+    const parsed = new URL(href, window.location.origin);
+    const goingToAtlas = shouldOpenAtlas(parsed.pathname, parsed.search);
+    const prefersReduced =
+      typeof window !== 'undefined' &&
+      window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    if (goingToAtlas && !prefersReduced) {
+      prefetchAtlasBundle();
+      const paramTheme = parsed.searchParams.get('theme');
+      const targetLight =
+        mode === 'kid' ||
+        paramTheme === 'light' ||
+        (paramTheme !== 'dark' &&
+          paramTheme !== 'satellite' &&
+          paramTheme !== 'photoreal' &&
+          light);
+      setLaunchingAtlas(targetLight ? 'light' : 'dark');
+      launchTimerRef.current = window.setTimeout(() => {
+        launchTimerRef.current = null;
+        navigateClientRoute(href);
+      }, 165);
+      return;
     }
     navigateClientRoute(href);
   };
@@ -362,6 +406,19 @@ export default function LandingPage() {
     >
       {/* Viewport-Fixed 3D Scroll-Rotating Globe Backdrop (never scrolls away with content) */}
       <LandingAtlasBackdrop theme={theme} />
+
+      {/* Seamless optical launch veil matching SolarSystemIntroCanvas containerBg */}
+      <div
+        aria-hidden="true"
+        data-testid="landing-launch-veil"
+        className={`pointer-events-none fixed inset-0 z-[95] transition-opacity duration-[170ms] ease-out ${
+          launchingAtlas === 'light'
+            ? 'bg-[#D4E6F8] opacity-100'
+            : launchingAtlas === 'dark'
+              ? 'bg-[#02050D] opacity-100'
+              : 'opacity-0'
+        }`}
+      />
 
       {/* Clean 3-Zone Stationary Liquid Glass Header (Sticky + Safe-Area Aware for iOS & Android) */}
       <header
@@ -423,6 +480,9 @@ export default function LandingPage() {
           <a
             href={primaryHref}
             onClick={handleSpaClick(primaryHref)}
+            onPointerEnter={prefetchAtlasBundle}
+            onFocus={prefetchAtlasBundle}
+            onTouchStart={prefetchAtlasBundle}
             data-testid="landing-header-open-atlas"
             className="glass-interactive group inline-flex min-h-[40px] sm:min-h-[42px] items-center gap-1.5 sm:gap-2 rounded-full bg-gradient-to-r from-cyan-300 via-cyan-400 to-sky-400 px-3.5 sm:px-5 py-2 text-xs sm:text-sm font-bold text-slate-950 shadow-[0_8px_24px_-6px_rgba(34,211,238,0.55)] ring-1 ring-white/50 hover:-translate-y-0.5 hover:from-cyan-200 hover:to-sky-300 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cyan-300 whitespace-nowrap shrink-0"
           >
@@ -496,6 +556,9 @@ export default function LandingPage() {
                 <a
                   href={primaryHref}
                   onClick={handleSpaClick(primaryHref)}
+                  onPointerEnter={prefetchAtlasBundle}
+                  onFocus={prefetchAtlasBundle}
+                  onTouchStart={prefetchAtlasBundle}
                   data-testid="landing-open-atlas-cta"
                   className="glass-interactive group relative isolate overflow-hidden inline-flex min-h-[62px] w-full sm:w-auto items-center justify-center gap-3.5 rounded-2xl bg-gradient-to-r from-cyan-300 via-cyan-400 to-sky-400 px-10 py-4.5 sm:px-12 sm:py-5 font-display text-lg sm:text-xl font-bold tracking-tight text-slate-950 shadow-[0_20px_48px_-8px_rgba(34,211,238,0.65)] ring-1 ring-white/50 hover:-translate-y-0.5 hover:from-cyan-200 hover:via-cyan-300 hover:to-sky-300 hover:shadow-[0_24px_56px_-6px_rgba(56,189,248,0.82)] active:translate-y-0 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cyan-200 whitespace-nowrap"
                 >
@@ -1290,6 +1353,9 @@ export default function LandingPage() {
               <a
                 href={primaryHref}
                 onClick={handleSpaClick(primaryHref)}
+                onPointerEnter={prefetchAtlasBundle}
+                onFocus={prefetchAtlasBundle}
+                onTouchStart={prefetchAtlasBundle}
                 data-testid="landing-bottom-open-atlas-cta"
                 className="glass-interactive group inline-flex min-h-[62px] items-center justify-center gap-3.5 rounded-2xl bg-gradient-to-r from-cyan-300 via-cyan-400 to-sky-400 px-10 py-4.5 sm:px-12 sm:py-5 font-display text-lg sm:text-xl font-bold text-slate-950 shadow-[0_18px_46px_-8px_rgba(34,211,238,0.65)] ring-1 ring-white/50 hover:-translate-y-0.5 hover:from-cyan-200 hover:to-sky-300 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cyan-300 whitespace-nowrap"
               >

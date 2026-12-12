@@ -377,16 +377,16 @@ export function GlobeAssemblyCanvas({
       callbacksRef.current.onThreeReveal?.(effectiveThreeReveal);
       callbacksRef.current.onEvolutionFrame?.(effectiveThreeReveal, stage.svgHandoffAlpha);
 
-      // Keep ThreeEarthCanvas & SVG underneath in lockstep without thrashing React SVG 60Hz while hidden
+      // Keep ThreeEarthCanvas & SVG underneath in lockstep without thrashing React SVG while fully hidden
       const rotSyncIntervalMs = isSoftwareGl
         ? 260
         : stage.svgHandoffAlpha > 0.005
           ? 28
-          : 95;
+          : 75;
       if (
         projectionMode === '3d' &&
         spinRate > 0 &&
-        (effectiveThreeReveal > 0.004 || stage.svgHandoffAlpha > 0.004 || progress >= 0.44) &&
+        (effectiveThreeReveal > 0.004 || stage.svgHandoffAlpha > 0.004) &&
         nowTs - lastRotSyncTs >= rotSyncIntervalMs
       ) {
         lastRotSyncTs = nowTs;
@@ -920,9 +920,18 @@ export function GlobeAssemblyCanvas({
 
     let smoothDtMs = 16.67;
     let threeWaitMs = 0;
+    let completedOnce = false;
+
+    const handleVisibilityChange = () => {
+      if (!document.hidden) {
+        lastTs = performance.now();
+        smoothDtMs = 16.67;
+      }
+    };
+    document.addEventListener('visibilitychange', handleVisibilityChange);
 
     const tick = (now: number) => {
-      if (cancelled) return;
+      if (cancelled || completedOnce) return;
       const maxDt = isSoftwareGl ? 180 : 48;
       const rawDtMs = Math.min(maxDt, Math.max(4, now - lastTs));
       lastTs = now;
@@ -949,6 +958,7 @@ export function GlobeAssemblyCanvas({
       if (progress < 1) {
         scheduleNext();
       } else {
+        completedOnce = true;
         rafId = 0;
         timerId = 0;
         callbacksRef.current.onRotationFrame?.(latestLiveRotation);
@@ -958,15 +968,18 @@ export function GlobeAssemblyCanvas({
       }
     };
 
+    const initNow = performance.now();
     drawFrame(
       Math.max(0, Math.min(1, elapsedMsRef.current / PLANET_ASSEMBLY_DURATION_MS)),
       0.016,
-      performance.now()
+      initNow
     );
+    lastTs = performance.now();
     scheduleNext();
 
     return () => {
       cancelled = true;
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
       if (rafId) window.cancelAnimationFrame(rafId);
       if (timerId) window.clearTimeout(timerId);
       if (audioCtx) {

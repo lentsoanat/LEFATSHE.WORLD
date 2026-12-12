@@ -844,6 +844,8 @@ export function SolarSystemIntroCanvas({
 }: SolarSystemIntroCanvasProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const mountRef = useRef<HTMLDivElement>(null);
+  const entryVeilRef = useRef<HTMLDivElement>(null);
+  const warpVignetteRef = useRef<HTMLDivElement>(null);
   const captionWrapRef = useRef<HTMLDivElement>(null);
   const captionEyebrowRef = useRef<HTMLSpanElement>(null);
   const captionTitleRef = useRef<HTMLSpanElement>(null);
@@ -851,6 +853,8 @@ export function SolarSystemIntroCanvas({
   const progressBarRef = useRef<HTMLDivElement>(null);
   const calloutRefs = useRef<Record<string, HTMLDivElement | null>>({});
   const pointerTargetRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
+  const finishedRef = useRef(false);
+  const skipTimerRef = useRef<number | null>(null);
   const initialPalette = getSolarIntroThemePalette(visualTheme);
 
   const propsRef = useRef({
@@ -878,10 +882,32 @@ export function SolarSystemIntroCanvas({
     onSkip,
   };
 
+  const requestSmoothSkip = () => {
+    if (finishedRef.current) return;
+    finishedRef.current = true;
+    const prefersReduced =
+      typeof window !== 'undefined' &&
+      window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    const outer = containerRef.current;
+    if (!outer || prefersReduced) {
+      propsRef.current.onSkip();
+      return;
+    }
+    outer.style.transition = 'opacity 165ms cubic-bezier(0.22, 1, 0.36, 1)';
+    outer.style.opacity = '0';
+    skipTimerRef.current = window.setTimeout(() => {
+      skipTimerRef.current = null;
+      propsRef.current.onSkip();
+    }, 170);
+  };
+
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
-        propsRef.current.onSkip();
+        requestSmoothSkip();
+      } else if (e.key === ' ' && !(e.target instanceof HTMLButtonElement)) {
+        e.preventDefault();
+        requestSmoothSkip();
       }
     };
     const onPointerMove = (e: PointerEvent) => {
@@ -895,6 +921,10 @@ export function SolarSystemIntroCanvas({
     return () => {
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('pointermove', onPointerMove);
+      if (skipTimerRef.current !== null) {
+        window.clearTimeout(skipTimerRef.current);
+        skipTimerRef.current = null;
+      }
     };
   }, []);
 
@@ -903,6 +933,8 @@ export function SolarSystemIntroCanvas({
     const outer = containerRef.current;
     if (!mount || !outer) return;
 
+    finishedRef.current = false;
+    outer.style.transition = '';
     const palette = getSolarIntroThemePalette(propsRef.current.visualTheme);
 
     let disposed = false;
@@ -1030,9 +1062,16 @@ export function SolarSystemIntroCanvas({
         ctx2d.fill();
       };
 
+      const handleVisibility2d = () => {
+        if (!document.hidden) {
+          lastNow = performance.now();
+        }
+      };
+      document.addEventListener('visibilitychange', handleVisibility2d);
+
       const step2d = (now: number) => {
-        if (disposed) return;
-        const dt = Math.min(120, Math.max(4, now - lastNow));
+        if (disposed || finishedRef.current) return;
+        const dt = Math.min(80, Math.max(4, now - lastNow));
         lastNow = now;
         const candidateProgress = Math.min(1, (elapsedMs + dt) / SOLAR_INTRO_DURATION_MS);
         if (candidateProgress >= HANDOFF_START_T && !propsRef.current.featuresReady) {
@@ -1048,17 +1087,26 @@ export function SolarSystemIntroCanvas({
           propsRef.current.onBeginHandoff();
         }
         draw2dFallback(progress, extraSpinSec);
+        const veilEl = entryVeilRef.current;
+        if (veilEl) {
+          const veilFade = 1 - smootherStep(Math.min(1, elapsedMs / 280));
+          veilEl.style.opacity = veilFade.toFixed(3);
+          veilEl.style.display = veilFade <= 0.004 ? 'none' : 'block';
+        }
         if (progress < 1) {
           frameId = window.requestAnimationFrame(step2d);
-        } else {
+        } else if (!finishedRef.current) {
+          finishedRef.current = true;
           propsRef.current.onComplete();
         }
       };
 
       draw2dFallback(0, 0);
+      lastNow = performance.now();
       frameId = window.requestAnimationFrame(step2d);
       return () => {
         disposed = true;
+        document.removeEventListener('visibilitychange', handleVisibility2d);
         window.cancelAnimationFrame(frameId);
       };
     }
@@ -1891,6 +1939,8 @@ export function SolarSystemIntroCanvas({
     let earthBeaconSprite: THREE.Sprite | null = null;
     let earthLockRingMesh: THREE.Mesh | null = null;
     let earthLockRingMat: THREE.MeshBasicMaterial | null = null;
+    let earthLockRingOuterMesh: THREE.Mesh | null = null;
+    let earthLockRingOuterMat: THREE.MeshBasicMaterial | null = null;
     let earthOceanMat: THREE.MeshPhysicalMaterial | null = null;
 
     for (const spec of SOLAR_SYSTEM_PLANETS) {
@@ -2134,6 +2184,23 @@ export function SolarSystemIntroCanvas({
         earthLockRingMesh.rotation.x = Math.PI * 0.5 - spec.axialTiltRad * 0.85;
         earthLockRingMesh.visible = false;
         group.add(earthLockRingMesh);
+
+        // Delicate inclined secondary orbital ring for a modern dual-gimbal approach accent
+        const earthLockRingOuterGeo = track(new THREE.TorusGeometry(spec.radius * 1.72, 0.0085, 8, 96));
+        earthLockRingOuterMat = track(
+          new THREE.MeshBasicMaterial({
+            color: new THREE.Color(palette.isLight ? '#0EA5E9' : '#7DD3FC'),
+            transparent: true,
+            opacity: 0,
+            depthWrite: false,
+            blending: palette.isLight ? THREE.NormalBlending : THREE.AdditiveBlending,
+          })
+        );
+        earthLockRingOuterMesh = new THREE.Mesh(earthLockRingOuterGeo, earthLockRingOuterMat);
+        earthLockRingOuterMesh.rotation.x = Math.PI * 0.34;
+        earthLockRingOuterMesh.rotation.y = 0.42;
+        earthLockRingOuterMesh.visible = false;
+        group.add(earthLockRingOuterMesh);
       } else {
         const mat = track(
           new THREE.MeshStandardMaterial({
@@ -2333,6 +2400,11 @@ export function SolarSystemIntroCanvas({
       });
     }
 
+    const planetRigById = new Map<string, PlanetRig>();
+    for (let i = 0; i < planetRigs.length; i++) {
+      planetRigById.set(planetRigs[i].spec.id, planetRigs[i]);
+    }
+
     // ---- 5. Camera-Space 3D Flight-Stream Ribbons (InstancedMesh) ----
     interface WarpStreakSeed {
       angle: number;
@@ -2426,21 +2498,25 @@ export function SolarSystemIntroCanvas({
     const FEATURED_CALLOUT_IDS = ['sun', 'earth', 'mars', 'jupiter', 'saturn'] as const;
 
     function formatFlightTelemetry(progress: number, warpIntensity: number): string {
-      // Smooth logarithmic approach from ~184,000,000 km down to low Earth orbit (~12,742 km)
+      // Smooth logarithmic approach from ~184 million km down to low Earth orbit (~12,742 km)
       const clamped = Math.max(0, Math.min(1, progress / 0.82));
       const eased = smootherStep(clamped);
       const logStart = Math.log10(184_000_000);
       const logEnd = Math.log10(12_742);
       const km = Math.pow(10, logStart + (logEnd - logStart) * eased);
       const distStr =
-        km >= 1_000_000 ? `${(km / 1_000_000).toFixed(1)}M KM` : `${Math.round(km).toLocaleString()} KM`;
-      // Orbital cruise speed peaking cleanly during warp transit, easing down to LEO velocity (7.8 km/s)
-      const velKms = 7.8 + (1 - eased) * 42.0 + warpIntensity * 185_000;
-      const velStr =
-        velKms >= 1000
-          ? `${Math.round(velKms).toLocaleString()} KM/S`
-          : `${velKms.toFixed(1)} KM/S`;
-      return `DIST · ${distStr}   VEL · ${velStr}`;
+        km >= 1_000_000
+          ? `${(km / 1_000_000).toFixed(1)} million km from Earth`
+          : `${Math.round(km).toLocaleString()} km from Earth`;
+      const stageLabel =
+        progress < 0.25
+          ? 'Solar System'
+          : warpIntensity > 0.28
+            ? 'High-Speed Approach'
+            : progress < 0.64
+              ? 'Approaching Orbit'
+              : 'Entering Earth Orbit';
+      return `${distStr} · ${stageLabel}`;
     }
 
     function renderFrame(progress: number, dtSec: number, extraSec: number) {
@@ -2463,12 +2539,37 @@ export function SolarSystemIntroCanvas({
       });
 
       const elapsedSec = (progress * SOLAR_INTRO_DURATION_MS) / 1000 + extraSec;
-      const entryCurtain = 0.52 + 0.48 * smootherStep(Math.min(1, elapsedSec / 0.22));
 
-      if (outer) {
+      // Internal opaque-to-transparent veil dissolves cleanly over the first 320ms so
+      // nothing underneath the intro canvas can ever bleed through on Frame 0.
+      const veilEl = entryVeilRef.current;
+      if (veilEl) {
+        const veilAlpha = 1 - smootherStep(Math.min(1, elapsedSec / 0.32));
+        if (veilAlpha <= 0.004) {
+          veilEl.style.opacity = '0';
+          veilEl.style.display = 'none';
+        } else {
+          veilEl.style.display = 'block';
+          veilEl.style.opacity = veilAlpha.toFixed(4);
+        }
+      }
+
+      // Dynamic optical warp vignette & atmospheric arrival glow (pure compositor opacity/transform)
+      const vignetteEl = warpVignetteRef.current;
+      if (vignetteEl) {
+        const warpGlow =
+          (0.22 * (1 - state.themeBackdropBlend) + state.warpIntensity * 0.58) *
+          state.canvasOpacity *
+          (1 - state.themeBackdropBlend * 0.85);
+        vignetteEl.style.opacity = Math.max(0, Math.min(1, warpGlow)).toFixed(3);
+        const vigScale = 1 + state.warpIntensity * 0.06;
+        vignetteEl.style.transform = `scale3d(${vigScale.toFixed(4)}, ${vigScale.toFixed(4)}, 1)`;
+      }
+
+      if (outer && !finishedRef.current) {
         outer.setAttribute('data-solar-phase', state.phase);
         outer.setAttribute('data-solar-progress', state.progress.toFixed(3));
-        outer.style.opacity = (state.canvasOpacity * entryCurtain).toFixed(4);
+        outer.style.opacity = state.canvasOpacity.toFixed(4);
       }
       if (state.phase !== lastPhase) {
         lastPhase = state.phase;
@@ -2485,22 +2586,22 @@ export function SolarSystemIntroCanvas({
         if (progress < 0.28) {
           capKey = 'solar';
           eyebrow = 'SOLAR SYSTEM';
-          title = 'Eight Worlds in Orbit';
-          const introIn = 0.62 + 0.38 * smootherStep(Math.min(1, progress / 0.05));
+          title = 'Our Solar System';
+          const introIn = 0.48 + 0.52 * smootherStep(Math.min(1, progress / 0.06));
           capAlpha =
             introIn *
             (1 - smootherStep(Math.max(0, (progress - 0.22) / 0.06)));
         } else if (progress >= 0.28 && progress < 0.65) {
           capKey = 'flight';
           eyebrow = 'APPROACHING';
-          title = 'Third Planet · Earth';
+          title = 'Heading Home · Earth';
           capAlpha =
             smootherStep(Math.min(1, (progress - 0.28) / 0.06)) *
             (1 - smootherStep(Math.max(0, (progress - 0.58) / 0.07)));
         } else if (progress >= 0.64 && progress < 0.80) {
           capKey = 'earth';
           eyebrow = 'PLANET EARTH';
-          title = 'Assembling the World';
+          title = 'Building the World Map';
           capAlpha =
             smootherStep(Math.min(1, (progress - 0.64) / 0.05)) *
             (1 - smootherStep(Math.max(0, (progress - 0.75) / 0.05)));
@@ -2579,7 +2680,12 @@ export function SolarSystemIntroCanvas({
       sunCoronaMat.uniforms.uTime.value = elapsedSec;
       sunCoronaMat.uniforms.uOpacity.value = sunFade;
       sunCoronaMesh.rotation.y = elapsedSec * 0.14;
+      const sunPulse = 1 + 0.032 * Math.sin(elapsedSec * 1.45);
+      sunInnerSprite.scale.setScalar(SUN_RADIUS * (palette.isLight ? 4.4 : 5.2) * sunPulse);
       sunInnerMat.opacity = palette.sunCoronaOpacity * sunFade;
+      sunRaysSprite.scale.setScalar(
+        SUN_RADIUS * (palette.isLight ? 7.2 : 8.8) * (1 + 0.025 * Math.cos(elapsedSec * 1.15))
+      );
       sunRaysMat.rotation = elapsedSec * 0.085;
       sunRaysMat.opacity = palette.sunRaysOpacity * sunFade;
       sunFlareMat.opacity =
@@ -2631,7 +2737,7 @@ export function SolarSystemIntroCanvas({
             _sunDirFromEarth.set(-pos.x, -pos.y, -pos.z).normalize();
             earthAtmoMat.uniforms.uSunDir.value.copy(_sunDirFromEarth);
           }
-          // Subtle mid-approach orbital lock-on ring (completely gone well before handoff at 0.80)
+          // Subtle mid-approach dual-gimbal orbital lock-on rings (completely gone well before handoff at 0.80)
           if (earthLockRingMesh && earthLockRingMat) {
             const lockIn = smootherStep(Math.max(0, Math.min(1, (progress - 0.16) / 0.14)));
             const lockOut = 1 - smootherStep(Math.max(0, Math.min(1, (progress - 0.46) / 0.16)));
@@ -2641,6 +2747,13 @@ export function SolarSystemIntroCanvas({
             const lockScale = 1.32 - lockIn * 0.28;
             earthLockRingMesh.scale.setScalar(lockScale);
             earthLockRingMesh.rotation.z = elapsedSec * 0.42;
+            if (earthLockRingOuterMesh && earthLockRingOuterMat) {
+              const outerOp = lockOp * 0.56;
+              earthLockRingOuterMesh.visible = outerOp > 0.005;
+              earthLockRingOuterMat.opacity = outerOp;
+              earthLockRingOuterMesh.scale.setScalar(1.42 - lockIn * 0.36);
+              earthLockRingOuterMesh.rotation.z = -elapsedSec * 0.28;
+            }
           }
         } else {
           rig.group.visible = planetsFade > 0.004;
@@ -2757,7 +2870,7 @@ export function SolarSystemIntroCanvas({
         if (cid === 'sun') {
           _projVec.set(0, 6.2, 0);
         } else {
-          const rig = planetRigs.find((r) => r.spec.id === cid);
+          const rig = planetRigById.get(cid);
           if (!rig) {
             el.style.opacity = '0';
             continue;
@@ -2772,12 +2885,14 @@ export function SolarSystemIntroCanvas({
         }
         const sx = (_projVec.x * 0.5 + 0.5) * w;
         const sy = (-_projVec.y * 0.5 + 0.5) * h;
-        const margin = 44;
-        if (sx < margin || sx > w - margin || sy < margin || sy > h - margin) {
+        const edgeDist = Math.min(sx, w - sx, sy, h - sy);
+        if (edgeDist < 28) {
           el.style.opacity = '0';
           continue;
         }
-        el.style.opacity = alpha.toFixed(3);
+        const edgeFade = smootherStep(Math.min(1, (edgeDist - 28) / 56));
+        const finalAlpha = alpha * edgeFade;
+        el.style.opacity = finalAlpha.toFixed(3);
         el.style.transform = `translate3d(${sx.toFixed(1)}px, ${sy.toFixed(1)}px, 0) translate(-50%, -100%)`;
       }
 
@@ -2880,8 +2995,27 @@ export function SolarSystemIntroCanvas({
 
     let smoothDtMs = 16.67;
 
+    const handleVisibilityChange = () => {
+      if (!document.hidden) {
+        lastNow = performance.now();
+        smoothDtMs = 16.67;
+      }
+    };
+    const handleContextLost = (ev: Event) => {
+      ev.preventDefault();
+      if (disposed || finishedRef.current) return;
+      finishedRef.current = true;
+      if (!handoffFired) {
+        handoffFired = true;
+        propsRef.current.onBeginHandoff();
+      }
+      propsRef.current.onComplete();
+    };
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    canvas.addEventListener('webglcontextlost', handleContextLost, false);
+
     function tick() {
-      if (disposed) return;
+      if (disposed || finishedRef.current) return;
       const now = performance.now();
       const inHandoff = elapsedMs / SOLAR_INTRO_DURATION_MS >= HANDOFF_START_T;
       const maxDtMs = isSoftwareGl ? (inHandoff ? 280 : 220) : 50;
@@ -2916,21 +3050,26 @@ export function SolarSystemIntroCanvas({
         // so SolarSystemIntroCanvas finishes fading & unmounts well before GlobeAssemblyCanvas ends.
         if (isSoftwareGl) afterDraw(tick, progress >= HANDOFF_START_T ? 12 : 80);
         else frameId = window.requestAnimationFrame(tick);
-      } else {
+      } else if (!finishedRef.current) {
+        finishedRef.current = true;
         propsRef.current.onComplete();
       }
     }
 
-    // Pre-compile shaders once on hardware GPUs so mid-flight approach & fades never hitch
+    // Pre-compile shaders once on hardware GPUs so mid-flight approach & fades never hitch,
+    // then reset lastNow right after Frame 0 so Frame 1 never leaps past shader-compile time.
     if (!isSoftwareGl) {
       renderer.compile(scene, camera);
     }
     renderFrame(0, 0.016, 0);
+    lastNow = performance.now();
     if (isSoftwareGl) afterDraw(tick);
     else frameId = window.requestAnimationFrame(tick);
 
     return () => {
       disposed = true;
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+      canvas.removeEventListener('webglcontextlost', handleContextLost, false);
       window.cancelAnimationFrame(frameId);
       window.clearTimeout(frameId);
       for (let i = 0; i < disposables.length; i++) {
@@ -2963,6 +3102,30 @@ export function SolarSystemIntroCanvas({
     >
       <div ref={mountRef} aria-hidden="true" className="h-full w-full" />
 
+      {/* Dynamic optical warp vignette & atmospheric depth layer (compositor-only, zero backdrop-blur) */}
+      <div
+        ref={warpVignetteRef}
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-0 z-[28] will-change-[opacity,transform]"
+        style={{
+          opacity: 0.22,
+          background: initialPalette.isLight
+            ? 'radial-gradient(ellipse 76% 72% at 50% 50%, rgba(255,255,255,0) 46%, rgba(14,116,144,0.16) 84%, rgba(12,74,110,0.26) 100%)'
+            : 'radial-gradient(ellipse 76% 72% at 50% 50%, rgba(2,5,13,0) 44%, rgba(8,47,73,0.26) 82%, rgba(2,5,13,0.68) 100%)',
+        }}
+      />
+
+      {/* Opaque-to-transparent Frame-0 entry veil (prevents any bleed-through while dissolving smoothly) */}
+      <div
+        ref={entryVeilRef}
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-0 z-[33] will-change-[opacity]"
+        style={{
+          backgroundColor: initialPalette.containerBg,
+          opacity: 1,
+        }}
+      />
+
       {/* Live 3D-projected minimalist planet callouts (direct DOM ref transforms — zero React re-renders) */}
       <div
         aria-hidden="true"
@@ -2972,7 +3135,7 @@ export function SolarSystemIntroCanvas({
         {(
           [
             { id: 'sun', label: 'SUN', accent: false },
-            { id: 'earth', label: 'EARTH · TARGET', accent: true },
+            { id: 'earth', label: 'EARTH · DESTINATION', accent: true },
             { id: 'mars', label: 'MARS', accent: false },
             { id: 'jupiter', label: 'JUPITER', accent: false },
             { id: 'saturn', label: 'SATURN', accent: false },
@@ -2984,7 +3147,7 @@ export function SolarSystemIntroCanvas({
               calloutRefs.current[id] = el;
             }}
             style={{ opacity: 0 }}
-            className="absolute left-0 top-0 flex flex-col items-center gap-1 will-change-[transform,opacity]"
+            className="absolute left-0 top-0 flex flex-col items-center gap-0.5 will-change-[transform,opacity]"
           >
             <span
               className={`font-mono text-[9.5px] font-semibold tracking-[0.2em] whitespace-nowrap ${
@@ -3010,11 +3173,22 @@ export function SolarSystemIntroCanvas({
                     : 'bg-white/35'
               }`}
             />
+            <span
+              className={`h-1 w-1 rounded-full ${
+                accent
+                  ? initialPalette.isLight
+                    ? 'bg-sky-600'
+                    : 'bg-cyan-300'
+                  : initialPalette.isLight
+                    ? 'bg-slate-600/65'
+                    : 'bg-white/60'
+              }`}
+            />
           </div>
         ))}
       </div>
 
-      {/* Quiet, pill-free editorial journey caption + live distance telemetry */}
+      {/* Quiet, pill-free editorial journey caption + clear live distance readout */}
       <div
         ref={captionWrapRef}
         aria-hidden="true"
@@ -3038,25 +3212,25 @@ export function SolarSystemIntroCanvas({
               : 'text-white/95 drop-shadow-[0_2px_14px_rgba(0,0,0,0.65)]'
           }`}
         >
-          Eight Worlds in Orbit
+          Our Solar System
         </span>
         <span
           ref={captionTelemetryRef}
-          className={`mt-0.5 font-mono text-[10px] tracking-[0.14em] tabular-nums ${
-            initialPalette.isLight ? 'text-slate-700/80' : 'text-slate-300/80'
+          className={`mt-0.5 font-sans text-[11px] font-medium tracking-wide tabular-nums ${
+            initialPalette.isLight ? 'text-slate-700/90' : 'text-slate-300/90'
           }`}
         >
-          DIST · 184.0M KM   VEL · 49.8 KM/S
+          184.0 million km from Earth · Solar System
         </span>
         <div
-          className={`mt-1 h-[2px] w-36 overflow-hidden rounded-full ${
+          className={`mt-1.5 h-[2px] w-40 overflow-hidden rounded-full ${
             initialPalette.isLight ? 'bg-slate-900/12' : 'bg-white/15'
           }`}
         >
           <div
             ref={progressBarRef}
             className={`h-full w-full origin-left ${
-              initialPalette.isLight ? 'bg-sky-600/80' : 'bg-cyan-400/85'
+              initialPalette.isLight ? 'bg-sky-600/85' : 'bg-cyan-400/90'
             }`}
             style={{ transform: 'scaleX(0)' }}
           />
@@ -3066,16 +3240,25 @@ export function SolarSystemIntroCanvas({
       {/* Quiet, accessible Skip Intro button (solid translucent fill — zero backdrop-blur over WebGL) */}
       <button
         type="button"
-        onClick={onSkip}
+        onClick={requestSmoothSkip}
         aria-label="Skip solar system intro"
         data-testid="skip-solar-intro"
-        className={`fixed bottom-[calc(var(--safe-bottom)+1.25rem)] right-[calc(var(--safe-right)+1.25rem)] z-[32] flex min-h-[40px] sm:min-h-[34px] items-center gap-1.5 rounded-full border px-4 sm:px-3.5 py-1.5 text-xs font-medium tracking-wide transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 ${
+        className={`fixed bottom-[calc(var(--safe-bottom)+1.25rem)] right-[calc(var(--safe-right)+1.25rem)] z-[32] flex min-h-[40px] sm:min-h-[36px] items-center gap-2 rounded-full border px-4 sm:px-3.5 py-1.5 text-xs font-medium tracking-wide transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 ${
           initialPalette.isLight
-            ? 'border-slate-900/15 bg-white/88 text-slate-800 hover:border-sky-600/50 hover:bg-white hover:text-slate-950'
-            : 'border-white/15 bg-[#070B14]/82 text-slate-200 hover:border-sky-400/50 hover:bg-[#0D1628]/92 hover:text-white'
+            ? 'border-slate-900/15 bg-white/90 text-slate-800 hover:border-sky-600/50 hover:bg-white hover:text-slate-950'
+            : 'border-white/15 bg-[#070B14]/86 text-slate-200 hover:border-sky-400/50 hover:bg-[#0D1628]/94 hover:text-white'
         }`}
       >
         <span>Skip Intro</span>
+        <kbd
+          className={`hidden sm:inline-block rounded border px-1.5 py-0.5 font-mono text-[9.5px] leading-none ${
+            initialPalette.isLight
+              ? 'border-slate-900/15 bg-slate-100/80 text-slate-600'
+              : 'border-white/15 bg-white/10 text-slate-300'
+          }`}
+        >
+          Esc
+        </kbd>
       </button>
     </div>
   );

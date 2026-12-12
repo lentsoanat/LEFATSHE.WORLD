@@ -793,3 +793,43 @@ html[data-kid-mode="true"] [data-projection-transition="flattening"] .liquid-gla
   );
 }
 
+@keyframes fadeIn {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes radio-eq-bar {
+  0%,
+  100% {
+    transform: scaleY(0.24);
+  }
+  25% {
+    transform: scaleY(0.95);
+  }
+  52% {
+    transform: scaleY(0.46);
+  }
+  76% {
+    transform: scaleY(0.84);
+  }
+}
+
+.radio-eq-bar {
+  animation-name: radio-eq-bar;
+  animation-timing-function: cubic-bezier(0.4, 0, 0.2, 1);
+  animation-iteration-count: infinite;
+  will-change: transform;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .radio-eq-bar {
+    animation: none;
+    transform: scaleY(0.68);
+  }
+}
+
+

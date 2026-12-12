@@ -1,7 +1,8 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   AlertCircle,
   ExternalLink,
+  Heart,
   Loader2,
   Pause,
   Play,
@@ -13,6 +14,7 @@ import {
   WifiOff,
   X,
 } from 'lucide-react';
+import { AnimatePresence, motion } from 'motion/react';
 import type {
   CountryMetadata,
   CountryRadioPayload,
@@ -25,6 +27,13 @@ import {
   formatRadioStationMeta,
   type RadioGenreFilter,
 } from '../utils/radioStations';
+import {
+  loadRadioFavoriteIds,
+  subscribeRadioFavorites,
+  toggleRadioFavoriteId,
+} from '../utils/radioFavorites';
+import { trayCollapseVariants } from '../utils/motionPresets';
+import { RadioEqualizer } from './RadioEqualizer';
 
 interface CountryRadioTabProps {
   country: CountryMetadata;
@@ -41,22 +50,15 @@ interface CountryRadioTabProps {
   onRefresh: () => void;
 }
 
-const GENRE_FILTERS: Array<{ id: RadioGenreFilter; label: string }> = [
+type CountryRadioFilterId = RadioGenreFilter | 'saved';
+
+const GENRE_FILTERS: Array<{ id: CountryRadioFilterId; label: string }> = [
   { id: 'all', label: 'All' },
+  { id: 'saved', label: 'Saved' },
   { id: 'news', label: 'News & Talk' },
   { id: 'music', label: 'Music' },
   { id: 'culture', label: 'Culture' },
 ];
-
-function LiveBars() {
-  return (
-    <span className="inline-flex h-3.5 items-end gap-[2px]" aria-hidden="true">
-      <span className="w-[2.5px] rounded-full bg-cyan-500 dark:bg-cyan-400 animate-[pulse_0.9s_ease-in-out_infinite] h-[60%]" />
-      <span className="w-[2.5px] rounded-full bg-cyan-500 dark:bg-cyan-400 animate-[pulse_0.65s_ease-in-out_infinite_0.15s] h-full" />
-      <span className="w-[2.5px] rounded-full bg-cyan-500 dark:bg-cyan-400 animate-[pulse_0.8s_ease-in-out_infinite_0.3s] h-[75%]" />
-    </span>
-  );
-}
 
 export function CountryRadioTab({
   country,
@@ -72,30 +74,52 @@ export function CountryRadioTab({
   onPlayNextStation,
   onRefresh,
 }: CountryRadioTabProps) {
-  const [genreFilter, setGenreFilter] = useState<RadioGenreFilter>('all');
+  const [genreFilter, setGenreFilter] = useState<CountryRadioFilterId>('all');
   const [searchQuery, setSearchQuery] = useState('');
+  const [favoriteIds, setFavoriteIds] = useState<string[]>(() => loadRadioFavoriteIds());
+
+  useEffect(() => subscribeRadioFavorites(setFavoriteIds), []);
 
   const stations = payload?.stations ?? [];
   const isThisCountryActive =
     activeCountryIso3 !== null && activeCountryIso3.toUpperCase() === country.cca3.toUpperCase();
 
+  const favoriteSet = useMemo(() => new Set(favoriteIds), [favoriteIds]);
+
+  const activeStation = useMemo(
+    () =>
+      isThisCountryActive && currentStationId
+        ? stations.find((st) => st.id === currentStationId) ?? null
+        : null,
+    [isThisCountryActive, currentStationId, stations]
+  );
+
   const genreCounts = useMemo(() => {
-    const counts: Record<RadioGenreFilter, number> = {
+    const counts: Record<CountryRadioFilterId, number> = {
       all: stations.length,
+      saved: 0,
       news: 0,
       music: 0,
       culture: 0,
     };
     for (const st of stations) {
+      if (favoriteSet.has(st.id)) counts.saved += 1;
       counts[classifyRadioGenre(st)] += 1;
     }
     return counts;
-  }, [stations]);
+  }, [stations, favoriteSet]);
 
-  const filteredStations = useMemo(
-    () => filterRadioStations(stations, genreFilter, searchQuery),
-    [stations, genreFilter, searchQuery]
-  );
+  const filteredStations = useMemo(() => {
+    if (genreFilter === 'saved') {
+      const savedOnly = stations.filter((st) => favoriteSet.has(st.id));
+      return filterRadioStations(savedOnly, 'all', searchQuery);
+    }
+    return filterRadioStations(stations, genreFilter, searchQuery);
+  }, [stations, favoriteSet, genreFilter, searchQuery]);
+
+  const handleToggleFavorite = (stationId: string) => {
+    setFavoriteIds(toggleRadioFavoriteId(stationId));
+  };
 
   const handleShufflePlay = () => {
     const pool = filteredStations.length > 0 ? filteredStations : stations;
@@ -107,6 +131,90 @@ export function CountryRadioTab({
 
   return (
     <div className="space-y-3.5" data-testid="country-radio-tab">
+      {/* Live On-Air Spotlight Card when this nation is actively tuned */}
+      <AnimatePresence initial={false}>
+        {activeStation && (
+          <motion.div
+            key={`radio-spotlight-${activeStation.id}`}
+            variants={trayCollapseVariants}
+            initial="hidden"
+            animate="visible"
+            exit="exit"
+            className="overflow-hidden"
+          >
+            <div className="rounded-xl border border-cyan-500/40 bg-gradient-to-r from-cyan-600/14 via-teal-500/10 to-sky-500/8 p-3.5">
+              <div className="flex items-center justify-between gap-3">
+                <div className="flex min-w-0 items-center gap-3">
+                  <button
+                    type="button"
+                    onClick={() => onPlayStation(activeStation, country, stations)}
+                    aria-label={
+                      playbackStatus === 'playing'
+                        ? `Pause ${activeStation.name}`
+                        : `Play ${activeStation.name}`
+                    }
+                    className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-cyan-500 to-teal-600 text-white shadow-[0_6px_16px_-4px_rgba(6,182,212,0.55)] hover:brightness-110 transition-all"
+                  >
+                    {playbackStatus === 'connecting' || playbackStatus === 'buffering' ? (
+                      <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+                    ) : playbackStatus === 'playing' ? (
+                      <Pause className="h-4 w-4 fill-current" aria-hidden="true" />
+                    ) : (
+                      <Play className="h-4 w-4 translate-x-[1px] fill-current" aria-hidden="true" />
+                    )}
+                  </button>
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-2">
+                      <span className="truncate font-display text-xs font-bold text-slate-950 dark:text-white">
+                        {activeStation.name}
+                      </span>
+                      <RadioEqualizer active={playbackStatus === 'playing'} size="md" />
+                    </div>
+                    <div className="mt-0.5 truncate text-[11px] text-slate-600 dark:text-slate-300">
+                      #{activeStation.rank} · {formatRadioStationMeta(activeStation)}
+                    </div>
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-1 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => handleToggleFavorite(activeStation.id)}
+                    aria-label={
+                      favoriteSet.has(activeStation.id)
+                        ? `Remove ${activeStation.name} from saved`
+                        : `Save ${activeStation.name}`
+                    }
+                    aria-pressed={favoriteSet.has(activeStation.id)}
+                    className={`flex h-8 w-8 items-center justify-center rounded-lg border transition-colors ${
+                      favoriteSet.has(activeStation.id)
+                        ? 'border-rose-500/40 bg-rose-500/15 text-rose-600 dark:text-rose-400'
+                        : 'border-slate-900/10 dark:border-white/12 bg-white/70 dark:bg-white/[0.06] text-slate-600 dark:text-slate-300 hover:text-rose-500'
+                    }`}
+                  >
+                    <Heart
+                      className={`h-3.5 w-3.5 ${favoriteSet.has(activeStation.id) ? 'fill-current' : ''}`}
+                      aria-hidden="true"
+                    />
+                  </button>
+                  {stations.length > 1 && (
+                    <button
+                      type="button"
+                      onClick={onPlayNextStation}
+                      aria-label="Next radio station"
+                      title="Next station"
+                      className="flex h-8 w-8 items-center justify-center rounded-lg border border-slate-900/10 dark:border-white/12 bg-white/70 dark:bg-white/[0.06] text-slate-700 dark:text-slate-200 hover:border-cyan-500/40"
+                    >
+                      <SkipForward className="h-3.5 w-3.5" aria-hidden="true" />
+                    </button>
+                  )}
+                </div>
+              </div>
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
       {/* Studio Media Header */}
       <div className="rounded-xl content-surface p-3.5 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2.5">
@@ -332,12 +440,13 @@ export function CountryRadioTab({
             const isConnecting =
               isCurrent && (playbackStatus === 'connecting' || playbackStatus === 'buffering');
             const isErrored = isCurrent && playbackStatus === 'error';
+            const isFav = favoriteSet.has(station.id);
 
             return (
               <li
                 key={station.id}
                 data-testid={`radio-station-row-${station.rank}`}
-                className={`group flex items-center gap-3 rounded-xl border px-3 py-2.5 transition-[background-color,border-color,transform] duration-150 ease-out hover:-translate-y-[1px] ${
+                className={`group flex items-center gap-2.5 rounded-xl border px-3 py-2.5 transition-[background-color,border-color,transform] duration-150 ease-out hover:-translate-y-[1px] ${
                   isCurrent
                     ? 'border-cyan-600/45 dark:border-cyan-400/45 bg-cyan-600/[0.11] dark:bg-cyan-500/[0.16] shadow-[inset_0_1px_0_rgba(255,255,255,0.2)]'
                     : 'glass-panel-subtle hover:border-cyan-600/35 dark:hover:border-cyan-400/35 hover:bg-cyan-50/50 dark:hover:bg-white/[0.08]'
@@ -350,9 +459,9 @@ export function CountryRadioTab({
                   data-testid={`radio-play-btn-${station.rank}`}
                   onClick={() => onPlayStation(station, country, stations)}
                   aria-label={isPlaying ? `Pause ${station.name}` : `Play ${station.name}`}
-                  className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full border transition-colors disabled:opacity-45 ${
+                  className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full border transition-all disabled:opacity-45 ${
                     isPlaying
-                      ? 'border-cyan-500 bg-cyan-600 text-white shadow-sm'
+                      ? 'border-cyan-400 bg-gradient-to-br from-cyan-500 to-teal-600 text-white shadow-sm'
                       : isCurrent
                         ? 'border-cyan-500/60 bg-cyan-500/20 text-cyan-900 dark:text-cyan-100'
                         : 'border-slate-900/12 dark:border-white/15 bg-slate-900/[0.05] dark:bg-white/[0.06] text-slate-800 dark:text-slate-100 group-hover:border-cyan-500/50 group-hover:bg-cyan-500/15 group-hover:text-cyan-900 dark:group-hover:text-cyan-100'
@@ -381,7 +490,7 @@ export function CountryRadioTab({
                     <span className="truncate text-xs font-semibold text-slate-950 dark:text-white">
                       {station.name}
                     </span>
-                    {isPlaying && <LiveBars />}
+                    {isPlaying && <RadioEqualizer active size="sm" />}
                   </div>
                   <div className="mt-0.5 flex flex-wrap items-center gap-x-1.5 text-[11px] text-slate-600 dark:text-slate-400">
                     <span className="truncate">{formatRadioStationMeta(station)}</span>
@@ -406,6 +515,22 @@ export function CountryRadioTab({
                       </span>
                     )}
                   </div>
+                </button>
+
+                {/* Favorite Station Toggle */}
+                <button
+                  type="button"
+                  onClick={() => handleToggleFavorite(station.id)}
+                  aria-label={isFav ? `Remove ${station.name} from saved stations` : `Save ${station.name}`}
+                  aria-pressed={isFav}
+                  title={isFav ? 'Remove from saved stations' : 'Save station'}
+                  className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-lg transition-colors ${
+                    isFav
+                      ? 'text-rose-500 dark:text-rose-400 hover:bg-rose-500/12'
+                      : 'text-slate-400 hover:bg-slate-900/8 dark:hover:bg-white/10 hover:text-rose-500'
+                  }`}
+                >
+                  <Heart className={`h-3.5 w-3.5 ${isFav ? 'fill-current' : ''}`} aria-hidden="true" />
                 </button>
 
                 {/* Optional Broadcaster Website Link */}

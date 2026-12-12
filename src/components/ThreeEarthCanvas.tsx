@@ -198,6 +198,23 @@ const ATMOSPHERE_FRAGMENT_SHADER = /* glsl */ `
   }
 `;
 
+const INNER_LIMB_FRAGMENT_SHADER = /* glsl */ `
+  uniform vec3 uColor;
+  uniform vec3 uSunColor;
+  uniform float uIntensity;
+  uniform float uPower;
+  varying vec3 vNormal;
+  varying vec3 vViewPosition;
+  void main() {
+    vec3 viewDir = normalize(vViewPosition);
+    vec3 norm = normalize(vNormal);
+    float fresnel = pow(clamp(1.0 - max(dot(norm, viewDir), 0.0), 0.0, 1.0), uPower);
+    float sunBias = clamp(dot(norm, normalize(vec3(0.72, 0.42, 0.56))) * 0.5 + 0.55, 0.25, 1.15);
+    vec3 finalCol = mix(uColor, uSunColor, smoothstep(0.65, 1.0, sunBias) * 0.35);
+    gl_FragColor = vec4(finalCol, fresnel * uIntensity * sunBias);
+  }
+`;
+
 // Scratch vectors pre-allocated outside render loop (zero GC)
 const _beaconPos = new THREE.Vector3();
 const _beaconUp = new THREE.Vector3(0, 1, 0);
@@ -780,13 +797,13 @@ export function ThreeEarthCanvas({
     cloudMesh.visible = false;
     globeBody.add(cloudMesh);
 
-    // 3. Fresnel Rayleigh Atmospheric Halo Shell (view-aligned on globeRoot)
-    const atmoGeo = new THREE.SphereGeometry(1.072, 32, 24);
+    // 3. Dual-Layer Fresnel Rayleigh Atmospheric Halo (Outer BackSide Halo + Inner FrontSide Limb Scatter)
+    const atmoGeo = new THREE.SphereGeometry(1.074, 36, 26);
     const atmoMat = new THREE.ShaderMaterial({
       uniforms: {
         uColor: { value: new THREE.Color('#38BDF8') },
-        uIntensity: { value: 0.44 },
-        uPower: { value: 2.65 },
+        uIntensity: { value: 0.50 },
+        uPower: { value: 2.55 },
       },
       vertexShader: ATMOSPHERE_VERTEX_SHADER,
       fragmentShader: ATMOSPHERE_FRAGMENT_SHADER,
@@ -797,6 +814,25 @@ export function ThreeEarthCanvas({
     });
     const atmoMesh = new THREE.Mesh(atmoGeo, atmoMat);
     globeRoot.add(atmoMesh);
+
+    const innerLimbGeo = new THREE.SphereGeometry(1.007, 40, 28);
+    const innerLimbMat = new THREE.ShaderMaterial({
+      uniforms: {
+        uColor: { value: new THREE.Color('#22D3EE') },
+        uSunColor: { value: new THREE.Color('#BAE6FD') },
+        uIntensity: { value: 0.28 },
+        uPower: { value: 3.6 },
+      },
+      vertexShader: ATMOSPHERE_VERTEX_SHADER,
+      fragmentShader: INNER_LIMB_FRAGMENT_SHADER,
+      transparent: true,
+      depthWrite: false,
+      side: THREE.FrontSide,
+      blending: THREE.AdditiveBlending,
+    });
+    const innerLimbMesh = new THREE.Mesh(innerLimbGeo, innerLimbMat);
+    innerLimbMesh.renderOrder = 3;
+    globeRoot.add(innerLimbMesh);
 
     // 4. 3D Extruded Country Pop-Out Relief + Luminous Pulsing Border Glow (Replaces Center Pulsing Dot)
     const selectedCountryGroup = new THREE.Group();
@@ -1245,42 +1281,53 @@ export function ThreeEarthCanvas({
     // Sync theme appearance & atmosphere/clouds visibility cleanly
     const applyTheme = (theme: VisualTheme, showClouds: boolean) => {
       atmoMesh.visible = showClouds;
+      innerLimbMesh.visible = showClouds;
       if (theme === 'photoreal') {
         earthMat.map = blueMarbleTex ?? darkTex;
         earthMat.bumpScale = 0.030;
-        earthMat.clearcoat = 0.80;
-        earthMat.clearcoatRoughness = 0.20;
-        earthMat.envMapIntensity = 0.52;
+        earthMat.clearcoat = 0.82;
+        earthMat.clearcoatRoughness = 0.18;
+        earthMat.envMapIntensity = 0.54;
         earthMat.needsUpdate = true;
-        scene.environmentIntensity = 0.50;
+        scene.environmentIntensity = 0.52;
         earthUniforms.uThemeMode.value = 2;
         earthUniforms.uTopoScale.value = 0.022;
         cloudMesh.visible = showClouds;
         cloudMat.opacity = 0.26;
         atmoMat.uniforms.uColor.value.set('#38BDF8');
-        atmoMat.uniforms.uIntensity.value = 0.62;
-        atmoMat.uniforms.uPower.value = 2.4;
+        atmoMat.uniforms.uIntensity.value = 0.68;
+        atmoMat.uniforms.uPower.value = 2.35;
         atmoMat.blending = THREE.AdditiveBlending;
-        sunKey.intensity = 1.48;
+        innerLimbMat.uniforms.uColor.value.set('#38BDF8');
+        innerLimbMat.uniforms.uSunColor.value.set('#E0F2FE');
+        innerLimbMat.uniforms.uIntensity.value = 0.34;
+        innerLimbMat.uniforms.uPower.value = 3.4;
+        innerLimbMat.blending = THREE.AdditiveBlending;
+        sunKey.intensity = 1.52;
         hemiFill.intensity = 0.94;
         stars.visible = showClouds;
-        starMat.opacity = 0.64;
+        starMat.opacity = 0.66;
         setStatus(blueMarbleLoaded ? 'ready' : 'loading');
       } else if (theme === 'light') {
         earthMat.map = lightTex;
         earthMat.bumpScale = 0.016;
-        earthMat.clearcoat = 0.80;
-        earthMat.clearcoatRoughness = 0.20;
-        earthMat.envMapIntensity = 0.66;
+        earthMat.clearcoat = 0.82;
+        earthMat.clearcoatRoughness = 0.19;
+        earthMat.envMapIntensity = 0.68;
         earthMat.needsUpdate = true;
         scene.environmentIntensity = 0.64;
         earthUniforms.uThemeMode.value = 1;
         earthUniforms.uTopoScale.value = 0.014;
         cloudMesh.visible = false;
         atmoMat.uniforms.uColor.value.set('#0284C7');
-        atmoMat.uniforms.uIntensity.value = 0.26;
-        atmoMat.uniforms.uPower.value = 2.9;
+        atmoMat.uniforms.uIntensity.value = 0.28;
+        atmoMat.uniforms.uPower.value = 2.85;
         atmoMat.blending = THREE.NormalBlending;
+        innerLimbMat.uniforms.uColor.value.set('#0284C7');
+        innerLimbMat.uniforms.uSunColor.value.set('#7DD3FC');
+        innerLimbMat.uniforms.uIntensity.value = 0.16;
+        innerLimbMat.uniforms.uPower.value = 4.0;
+        innerLimbMat.blending = THREE.NormalBlending;
         sunKey.intensity = 1.24;
         hemiFill.intensity = 1.20;
         stars.visible = false;
@@ -1288,23 +1335,28 @@ export function ThreeEarthCanvas({
       } else {
         earthMat.map = darkTex;
         earthMat.bumpScale = 0.020;
-        earthMat.clearcoat = 0.82;
-        earthMat.clearcoatRoughness = 0.19;
-        earthMat.envMapIntensity = 0.60;
+        earthMat.clearcoat = 0.84;
+        earthMat.clearcoatRoughness = 0.18;
+        earthMat.envMapIntensity = 0.62;
         earthMat.needsUpdate = true;
-        scene.environmentIntensity = 0.56;
+        scene.environmentIntensity = 0.58;
         earthUniforms.uThemeMode.value = 0;
         earthUniforms.uTopoScale.value = 0.016;
         cloudMesh.visible = showClouds;
         cloudMat.opacity = 0.09;
         atmoMat.uniforms.uColor.value.set('#38BDF8');
-        atmoMat.uniforms.uIntensity.value = 0.46;
-        atmoMat.uniforms.uPower.value = 2.65;
+        atmoMat.uniforms.uIntensity.value = 0.52;
+        atmoMat.uniforms.uPower.value = 2.55;
         atmoMat.blending = THREE.AdditiveBlending;
-        sunKey.intensity = 1.32;
-        hemiFill.intensity = 0.88;
+        innerLimbMat.uniforms.uColor.value.set('#22D3EE');
+        innerLimbMat.uniforms.uSunColor.value.set('#BAE6FD');
+        innerLimbMat.uniforms.uIntensity.value = 0.28;
+        innerLimbMat.uniforms.uPower.value = 3.6;
+        innerLimbMat.blending = THREE.AdditiveBlending;
+        sunKey.intensity = 1.36;
+        hemiFill.intensity = 0.90;
         stars.visible = showClouds;
-        starMat.opacity = 0.46;
+        starMat.opacity = 0.48;
         setStatus('ready');
       }
     };
@@ -1632,6 +1684,8 @@ export function ThreeEarthCanvas({
       cloudMat.dispose();
       atmoGeo.dispose();
       atmoMat.dispose();
+      innerLimbGeo.dispose();
+      innerLimbMat.dispose();
       starGeo.dispose();
       starMat.dispose();
       starSprite.dispose();

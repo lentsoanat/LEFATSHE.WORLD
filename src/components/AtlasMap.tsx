@@ -321,7 +321,14 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
   const containerRef = useRef<HTMLDivElement>(null);
   const svgRef = useRef<SVGSVGElement>(null);
   const threeCaptureRef = useRef<(() => HTMLCanvasElement | null) | null>(null);
-  const [size, setSize] = useState({ width: 1440, height: 860 });
+  const [size, setSize] = useState(() =>
+    typeof window !== 'undefined'
+      ? {
+          width: Math.max(320, Math.round(window.innerWidth)),
+          height: Math.max(240, Math.round(window.innerHeight)),
+        }
+      : { width: 1440, height: 860 }
+  );
 
   // 2D camera state (pan in px relative to default centered projection + zoom multiplier)
   const [zoom2d, setZoom2d] = useState(1);
@@ -2535,10 +2542,15 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
       new URLSearchParams(window.location.search).get('autostart') === '1'
   );
 
+  // Track whether the active Solar System intro has already begun handing off into GlobeAssemblyCanvas
+  // so arriving world features during t in [0.80, 1.00] never cancel or reset the active continent assembly.
+  const solarHandoffStartedRef = useRef<boolean>(false);
+
   // Trigger the sequential magnetic country-assembly entrance once on first arrival into the Atlas
   // (deferred while the Solar System warp intro is active, and bypassed when ?autostart=1 is set).
   useEffect(() => {
     if (solarIntroActive) {
+      if (solarHandoffStartedRef.current) return;
       assemblyPlayedRef.current = false;
       setAssemblyActive(false);
       setAssemblyFromSolar(false);
@@ -2553,6 +2565,7 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
       }
       return;
     }
+    solarHandoffStartedRef.current = false;
     if (assemblyPlayedRef.current || simplifiedMorphFeatures.length === 0) return;
     assemblyPlayedRef.current = true;
     const prefersReduced =
@@ -2569,6 +2582,7 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
   }, [solarIntroActive, skipInitialAssembly, simplifiedMorphFeatures.length, selectedIso3]);
 
   const handleSolarBeginHandoff = useCallback(() => {
+    solarHandoffStartedRef.current = true;
     assemblyPlayedRef.current = true;
     assemblyThreeOpacityRef.current = 0;
     assemblySvgOpacityRef.current = 0;
@@ -2578,6 +2592,7 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
   }, [onSolarIntroHandoff]);
 
   const handleSolarComplete = useCallback(() => {
+    solarHandoffStartedRef.current = false;
     if (projectionModeRef.current === '3d' && !webglFallback) {
       setThreeMountedOnce(true);
     }
@@ -2585,6 +2600,7 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
   }, [onSolarIntroComplete, webglFallback]);
 
   const handleSolarSkip = useCallback(() => {
+    solarHandoffStartedRef.current = false;
     assemblyPlayedRef.current = true;
     assemblyThreeOpacityRef.current = projectionModeRef.current === '3d' ? 1 : 0;
     assemblySvgOpacityRef.current = 1;
@@ -3396,9 +3412,11 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
               <path
                 d={spherePath}
                 fill={
-                  (useThreeGlobe && threeReady) || isPhotoreal
+                  useThreeGlobe && threeReady
                     ? 'transparent'
-                    : 'url(#globeOceanGradDynamic)'
+                    : isPhotoreal && !useThreeGlobe
+                      ? 'transparent'
+                      : 'url(#globeOceanGradDynamic)'
                 }
                 stroke={
                   isPhotoreal
@@ -4222,17 +4240,31 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
         />
       )}
 
-      {/* Subtle quiet interaction hint */}
+      {/* Live Orbital Coordinates & Quiet Interaction Hint */}
       {!selectedIso3 && viewVisibility.mapHints && (
         <div
           aria-hidden="true"
-          className="pointer-events-none fixed bottom-20 right-5 z-10 hidden lg:flex items-center gap-2 text-[11px] text-slate-600/85 dark:text-slate-400/75 select-none"
+          className="pointer-events-none fixed bottom-20 right-5 z-10 hidden lg:flex items-center gap-2 text-[11px] text-slate-600/85 dark:text-slate-400/80 select-none"
         >
+          {projectionMode === '3d' && (() => {
+            const rawLon = ((-rotation3d[0] + 540) % 360) - 180;
+            const rawLat = Math.max(-90, Math.min(90, -rotation3d[1]));
+            const latDir = rawLat >= 0 ? 'N' : 'S';
+            const lonDir = rawLon >= 0 ? 'E' : 'W';
+            return (
+              <>
+                <span className="font-mono text-[10.5px] font-medium text-cyan-700/90 dark:text-cyan-300/85 tabular-nums">
+                  {Math.abs(rawLat).toFixed(1)}° {latDir} · {Math.abs(rawLon).toFixed(1)}° {lonDir} · {zoom3d.toFixed(2)}×
+                </span>
+                <span>·</span>
+              </>
+            );
+          })()}
           <span>{projectionMode === '3d' ? 'Drag to rotate globe' : 'Drag to pan'}</span>
           <span>·</span>
           <span>Scroll or double-click to zoom</span>
           <span>·</span>
-          <span>Press / to search · Share keeps this view</span>
+          <span>Press / to search</span>
         </div>
       )}
 
@@ -4254,16 +4286,20 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
           <motion.div
             ref={countryTooltipRef}
             key="country-hover-tooltip"
-            initial={{ opacity: 0, scale: 0.94 }}
-            animate={{ opacity: 1, scale: 1 }}
-            exit={{ opacity: 0, scale: 0.95 }}
-            transition={{ duration: 0.14, ease: [0.22, 1, 0.36, 1] }}
+            initial={{ opacity: 0, y: 8, scale: 0.96 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={{ opacity: 0, y: 6, scale: 0.97 }}
+            transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
             role="tooltip"
             data-testid="country-hover-tooltip"
             data-floating-layer=""
             style={computeCountryTooltipCoords(hoverPosRef.current.x, hoverPosRef.current.y)}
-            className="pointer-events-none fixed z-[85] w-[274px] rounded-2xl liquid-glass modal-luminous-shell px-3.5 py-3 text-left"
+            className="pointer-events-none fixed z-[85] w-[274px] overflow-hidden rounded-2xl liquid-glass modal-luminous-shell px-3.5 py-3 text-left"
           >
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-x-4 top-0 h-px bg-gradient-to-r from-transparent via-cyan-400/70 to-transparent"
+            />
             <div className="flex items-center gap-2.5">
               <CountryFlag
                 svgUrl={hovered.country.flagSvg}
@@ -4343,10 +4379,10 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
         createPortal(
           <motion.div
             key={`corridor-tooltip-${hoveredCorridor.corridor.id}`}
-            initial={{ opacity: 0, scale: 0.94 }}
-            animate={{ opacity: 1, scale: 1 }}
-            exit={{ opacity: 0, scale: 0.95 }}
-            transition={{ duration: 0.13, ease: [0.22, 1, 0.36, 1] }}
+            initial={{ opacity: 0, y: 8, scale: 0.96 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={{ opacity: 0, y: 6, scale: 0.97 }}
+            transition={{ duration: 0.15, ease: [0.22, 1, 0.36, 1] }}
             role="tooltip"
             data-testid="corridor-hover-tooltip"
             data-floating-layer=""
@@ -4357,8 +4393,12 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
               278,
               170
             )}
-            className="pointer-events-none fixed z-[85] w-[278px] rounded-2xl liquid-glass modal-luminous-shell px-3.5 py-3 text-left"
+            className="pointer-events-none fixed z-[85] w-[278px] overflow-hidden rounded-2xl liquid-glass modal-luminous-shell px-3.5 py-3 text-left"
           >
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-x-4 top-0 h-px bg-gradient-to-r from-transparent via-cyan-400/70 to-transparent"
+            />
             <div className="flex items-center justify-between gap-2 text-[10.5px]">
               <span className="inline-flex items-center gap-1.5 font-semibold uppercase tracking-wider text-slate-700 dark:text-slate-200">
                 <span
