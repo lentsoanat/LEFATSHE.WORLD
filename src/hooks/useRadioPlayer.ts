@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import Hls from 'hls.js';
 import { fetchCountryRadioStations } from '../services/dataService';
 import type {
   CountryMetadata,
@@ -6,7 +7,7 @@ import type {
   RadioPlaybackStatus,
   RadioStation,
 } from '../types/atlas';
-import { resolvePlaybackUrl } from '../utils/radioStations';
+import { isHlsStreamUrl, resolvePlaybackUrl } from '../utils/radioStations';
 
 const VOLUME_STORAGE_KEY = 'lefatshe_radio_volume_v1';
 
@@ -66,6 +67,7 @@ export interface RadioPlayerController {
 
 export function useRadioPlayer(isOnline: boolean): RadioPlayerController {
   const audioRef = useRef<HTMLAudioElement | null>(null);
+  const hlsRef = useRef<Hls | null>(null);
   const playTokenRef = useRef(0);
   const stallTimerRef = useRef<number | null>(null);
 
@@ -104,6 +106,17 @@ export function useRadioPlayer(isOnline: boolean): RadioPlayerController {
     }
   }, []);
 
+  const destroyHls = useCallback(() => {
+    if (hlsRef.current) {
+      try {
+        hlsRef.current.destroy();
+      } catch {
+        // Ignore teardown error
+      }
+      hlsRef.current = null;
+    }
+  }, []);
+
   const ensureAudioElement = useCallback((): HTMLAudioElement => {
     if (!audioRef.current) {
       const audio = new Audio();
@@ -118,6 +131,7 @@ export function useRadioPlayer(isOnline: boolean): RadioPlayerController {
   const startStream = useCallback(
     (station: RadioStation, forceProxy: boolean, attemptToken: number) => {
       clearStallTimer();
+      destroyHls();
       const audio = ensureAudioElement();
 
       if (!isOnlineRef.current) {
@@ -126,12 +140,97 @@ export function useRadioPlayer(isOnline: boolean): RadioPlayerController {
         return;
       }
 
-      const playbackUrl = resolvePlaybackUrl(station, forceProxy);
-      const viaProxy = forceProxy || station.needsProxy || station.streamUrl.startsWith('http://');
+      const isHls = isHlsStreamUrl(station.streamUrl);
+      const playbackUrl = isHls ? station.streamUrl : resolvePlaybackUrl(station, forceProxy);
+      const viaProxy =
+        !isHls && (forceProxy || station.needsProxy || station.streamUrl.startsWith('http://'));
       setUsingProxy(viaProxy);
       usingProxyRef.current = viaProxy;
       setStatus('connecting');
       setError(null);
+
+      const attemptPlay = () => {
+        const playPromise = audio.play();
+        if (playPromise && typeof playPromise.catch === 'function') {
+          playPromise.catch((err: unknown) => {
+            if (playTokenRef.current !== attemptToken) return;
+            const name = err instanceof Error ? err.name : '';
+            if (name === 'AbortError') return;
+            if (name === 'NotAllowedError') {
+              clearStallTimer();
+              setStatus('paused');
+              setError('Click Play to start live audio playback.');
+              return;
+            }
+            if (!isHls && !usingProxyRef.current && station.streamUrl.startsWith('https://')) {
+              startStream(station, true, attemptToken);
+              return;
+            }
+            clearStallTimer();
+            setStatus('error');
+            setError('Broadcast stream unavailable right now. Try the next station.');
+          });
+        }
+      };
+
+      stallTimerRef.current = window.setTimeout(() => {
+        if (playTokenRef.current !== attemptToken) return;
+        const active = currentStationRef.current;
+        if (!active || active.id !== station.id) return;
+        if (!isHls && !usingProxyRef.current && active.streamUrl.startsWith('https://')) {
+          startStream(active, true, attemptToken);
+          return;
+        }
+        setStatus('error');
+        setError('Stream timed out. Try the next station in the lineup.');
+      }, 14_000);
+
+      if (isHls) {
+        try {
+          audio.pause();
+          audio.crossOrigin = 'anonymous';
+        } catch {
+          // Ignore reset error
+        }
+        const canPlayNativeHls =
+          typeof audio.canPlayType === 'function' &&
+          audio.canPlayType('application/vnd.apple.mpegurl') !== '';
+        if (canPlayNativeHls) {
+          audio.src = playbackUrl;
+          audio.load();
+          attemptPlay();
+          return;
+        }
+        if (Hls.isSupported()) {
+          const hls = new Hls({
+            enableWorker: true,
+            lowLatencyMode: true,
+          });
+          hlsRef.current = hls;
+          hls.on(Hls.Events.MANIFEST_PARSED, () => {
+            if (playTokenRef.current !== attemptToken) return;
+            attemptPlay();
+          });
+          hls.on(Hls.Events.ERROR, (_evt, data) => {
+            if (!data.fatal || playTokenRef.current !== attemptToken) return;
+            if (data.type === Hls.ErrorTypes.NETWORK_ERROR) {
+              hls.startLoad();
+              return;
+            }
+            if (data.type === Hls.ErrorTypes.MEDIA_ERROR) {
+              hls.recoverMediaError();
+              return;
+            }
+            clearStallTimer();
+            destroyHls();
+            setStatus('error');
+            setError('Could not connect to this HLS broadcast right now. Try another station.');
+          });
+          hls.loadSource(playbackUrl);
+          hls.attachMedia(audio);
+          return;
+        }
+      }
 
       try {
         audio.pause();
@@ -143,41 +242,9 @@ export function useRadioPlayer(isOnline: boolean): RadioPlayerController {
         // Ignore load reset error
       }
 
-      stallTimerRef.current = window.setTimeout(() => {
-        if (playTokenRef.current !== attemptToken) return;
-        const active = currentStationRef.current;
-        if (!active || active.id !== station.id) return;
-        if (!usingProxyRef.current && active.streamUrl.startsWith('https://')) {
-          startStream(active, true, attemptToken);
-          return;
-        }
-        setStatus('error');
-        setError('Stream timed out. Try the next station in the Top 10.');
-      }, 12_000);
-
-      const playPromise = audio.play();
-      if (playPromise && typeof playPromise.catch === 'function') {
-        playPromise.catch((err: unknown) => {
-          if (playTokenRef.current !== attemptToken) return;
-          const name = err instanceof Error ? err.name : '';
-          if (name === 'AbortError') return;
-          if (name === 'NotAllowedError') {
-            clearStallTimer();
-            setStatus('paused');
-            setError('Click Play to start live audio playback.');
-            return;
-          }
-          if (!usingProxyRef.current && station.streamUrl.startsWith('https://')) {
-            startStream(station, true, attemptToken);
-            return;
-          }
-          clearStallTimer();
-          setStatus('error');
-          setError('Broadcast stream unavailable right now. Try the next station.');
-        });
-      }
+      attemptPlay();
     },
-    [clearStallTimer, ensureAudioElement]
+    [clearStallTimer, destroyHls, ensureAudioElement]
   );
 
   // Wire persistent audio element lifecycle events once
@@ -237,13 +304,14 @@ export function useRadioPlayer(isOnline: boolean): RadioPlayerController {
   useEffect(() => {
     return () => {
       clearStallTimer();
+      destroyHls();
       if (audioRef.current) {
         audioRef.current.pause();
         audioRef.current.removeAttribute('src');
         audioRef.current.load();
       }
     };
-  }, [clearStallTimer]);
+  }, [clearStallTimer, destroyHls]);
 
   // Reflect offline state cleanly if connection drops mid-stream
   useEffect(() => {
@@ -402,6 +470,7 @@ export function useRadioPlayer(isOnline: boolean): RadioPlayerController {
   const stop = useCallback(() => {
     playTokenRef.current += 1;
     clearStallTimer();
+    destroyHls();
     if (audioRef.current) {
       audioRef.current.pause();
       audioRef.current.removeAttribute('src');
@@ -409,7 +478,7 @@ export function useRadioPlayer(isOnline: boolean): RadioPlayerController {
     }
     setStatus('idle');
     setError(null);
-  }, [clearStallTimer]);
+  }, [clearStallTimer, destroyHls]);
 
   const dismissTuner = useCallback(() => {
     stop();

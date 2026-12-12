@@ -1,15 +1,22 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  ArrowUpRight,
   Binoculars,
   BookOpen,
   Brain,
+  Calculator,
   Check,
   CheckCircle2,
   CloudRain,
   Compass,
   Droplets,
+  FileBarChart2,
   Flag,
+  FlaskConical,
+  Gamepad2,
   Globe2,
+  GraduationCap,
+  Landmark,
   Languages,
   Leaf,
   MapPin,
@@ -24,11 +31,11 @@ import {
   Stamp,
   Star,
   Sun,
+  TrendingUp,
   Users,
   Volume2,
   VolumeX,
   X,
-  ArrowUpRight,
 } from 'lucide-react';
 import { motion } from 'motion/react';
 import type {
@@ -37,20 +44,24 @@ import type {
   CountryOverviewMetrics,
 } from '../types/atlas';
 import {
+  buildCountrySubjectLessons,
   buildKidCountryMiniQuiz,
   buildKidCountryProfile,
+  type CountrySubjectId,
   type KidPackingItem,
 } from '../utils/kidMode';
 import {
   computeLocalSolarClock,
   evaluateClimateZoneByLatitude,
+  type LearningDepth,
+  type PlanetLabTab,
 } from '../utils/kidPlanetLab';
 import { openInAppLink } from '../utils/inAppWindowBus';
 import { drawerSlideVariants } from '../utils/motionPresets';
 import { selectPreferredFemaleVoice } from '../utils/speechVoice';
 import { CountryFlag } from './CountryFlag';
 
-type KidCardTab = 'discover' | 'compare' | 'explore';
+type KidCardTab = 'discover' | 'subjects' | 'compare' | 'explore';
 
 interface KidCountryCardProps {
   country: CountryMetadata;
@@ -60,12 +71,16 @@ interface KidCountryCardProps {
   isNewStamp: boolean;
   totalStamps: number;
   hasQuizStar?: boolean;
+  learningDepth?: LearningDepth;
+  onChangeLearningDepth?: (depth: LearningDepth) => void;
   onEarnQuizStar?: (iso3: string) => void;
-  onOpenPlanetLab?: () => void;
+  onOpenPlanetLab?: (tab?: PlanetLabTab) => void;
+  onOpenFullDossier?: () => void;
   onSelectNeighbor: (country: CountryMetadata) => void;
   onSpinAnother: () => void;
   onOpenSprint: () => void;
   onOpenTrivia: () => void;
+  onOpenArcade?: () => void;
   onClose: () => void;
 }
 
@@ -86,11 +101,34 @@ function PackingGearIcon({ icon }: { icon: KidPackingItem['icon'] }) {
   }
 }
 
+function SubjectIcon({ id }: { id: CountrySubjectId }) {
+  switch (id) {
+    case 'geography':
+      return <Compass className="h-4 w-4 text-sky-600 dark:text-sky-400" aria-hidden="true" />;
+    case 'climate':
+      return <Sun className="h-4 w-4 text-amber-500" aria-hidden="true" />;
+    case 'history':
+      return <Landmark className="h-4 w-4 text-rose-600 dark:text-rose-400" aria-hidden="true" />;
+    case 'economy':
+      return <TrendingUp className="h-4 w-4 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />;
+    case 'math-scale':
+      return <Calculator className="h-4 w-4 text-indigo-600 dark:text-indigo-400" aria-hidden="true" />;
+    default:
+      return <Languages className="h-4 w-4 text-violet-600 dark:text-violet-400" aria-hidden="true" />;
+  }
+}
+
+const DEPTH_OPTIONS: Array<{ id: LearningDepth; label: string }> = [
+  { id: 'young', label: 'Young' },
+  { id: 'student', label: 'Student' },
+  { id: 'researcher', label: 'Researcher' },
+];
+
 /**
- * Interactive Storybook Field-Guide Country Card shown whenever Kid Mode is enabled.
- * Uses progressive disclosure tabs (Discover / Compare & Pack / Explore More),
- * voice narration, a built-in Quick Discovery Mini-Quiz, visual scale meters,
- * an interactive explorer backpack checklist, and safe in-app learning links.
+ * Interactive Multi-Subject Field-Guide Country Card shown in Kid & Learning Mode.
+ * Scales cleanly across Young Explorer, Student, and Researcher depths with
+ * 6 globe-related subject lessons, voice narration, mini-quiz, scale/density meters,
+ * explorer backpack checklist, Planet Lab links, and one-tap switch to Full Research Dossier.
  */
 export function KidCountryCard({
   country,
@@ -100,15 +138,20 @@ export function KidCountryCard({
   isNewStamp,
   totalStamps,
   hasQuizStar = false,
+  learningDepth = 'young',
+  onChangeLearningDepth,
   onEarnQuizStar,
   onOpenPlanetLab,
+  onOpenFullDossier,
   onSelectNeighbor,
   onSpinAnother,
   onOpenSprint,
   onOpenTrivia,
+  onOpenArcade,
   onClose,
 }: KidCountryCardProps) {
   const [activeTab, setActiveTab] = useState<KidCardTab>('discover');
+  const [activeSubjectId, setActiveSubjectId] = useState<CountrySubjectId>('geography');
   const [speaking, setSpeaking] = useState(false);
   const [selectedQuizIdx, setSelectedQuizIdx] = useState<number | null>(null);
   const [packedIds, setPackedIds] = useState<Record<string, boolean>>({});
@@ -120,6 +163,24 @@ export function KidCountryCard({
   const profile = useMemo(
     () => buildKidCountryProfile(country, overview, weatherTemp, weatherCode),
     [country, overview, weatherTemp, weatherCode]
+  );
+
+  const subjectLessons = useMemo(
+    () =>
+      buildCountrySubjectLessons(
+        country,
+        overview,
+        weatherTemp,
+        weatherCode,
+        learningDepth,
+        dossier?.wikipedia?.extract ?? null
+      ),
+    [country, overview, weatherTemp, weatherCode, learningDepth, dossier?.wikipedia?.extract]
+  );
+
+  const activeSubject = useMemo(
+    () => subjectLessons.find((lesson) => lesson.id === activeSubjectId) ?? subjectLessons[0],
+    [subjectLessons, activeSubjectId]
   );
 
   const planetPlace = useMemo(() => {
@@ -135,6 +196,12 @@ export function KidCountryCard({
           : 'Ocean Coast';
     return { climate, localClock, geographyType };
   }, [country.latlng, country.landlocked, country.borders.length]);
+
+  const populationDensity = useMemo(() => {
+    const pop = overview?.population?.value ?? null;
+    if (!pop || !country.areaKm2 || country.areaKm2 <= 0) return null;
+    return pop / country.areaKm2;
+  }, [overview?.population?.value, country.areaKm2]);
 
   const miniQuiz = useMemo(
     () => buildKidCountryMiniQuiz(country, countriesByIso3),
@@ -153,7 +220,6 @@ export function KidCountryCard({
   const speechSupported =
     typeof window !== 'undefined' && typeof window.speechSynthesis !== 'undefined';
 
-  // Preload browser speech voices so a natural female English voice is ready immediately
   useEffect(() => {
     if (!speechSupported) return;
     const synth = window.speechSynthesis;
@@ -167,7 +233,6 @@ export function KidCountryCard({
     };
   }, [speechSupported]);
 
-  // Reset interactive per-country state whenever the child switches countries
   useEffect(() => {
     setSpeaking(false);
     setSelectedQuizIdx(null);
@@ -189,7 +254,11 @@ export function KidCountryCard({
       return;
     }
     synth.cancel();
-    const utterance = new SpeechSynthesisUtterance(profile.readAloudScript);
+    const script =
+      activeTab === 'subjects' && activeSubject
+        ? `${country.name}, ${activeSubject.label}. ${activeSubject.summary} ${activeSubject.formulaOrInsight}`
+        : profile.readAloudScript;
+    const utterance = new SpeechSynthesisUtterance(script);
     const availableVoices = voicesRef.current.length > 0 ? voicesRef.current : synth.getVoices();
     const femaleVoice = selectPreferredFemaleVoice(availableVoices, 'en');
     if (femaleVoice) {
@@ -198,8 +267,8 @@ export function KidCountryCard({
     } else {
       utterance.lang = 'en-US';
     }
-    utterance.rate = 0.95;
-    utterance.pitch = 1.05;
+    utterance.rate = learningDepth === 'young' ? 0.94 : 1.0;
+    utterance.pitch = 1.04;
     utterance.onend = () => setSpeaking(false);
     utterance.onerror = () => setSpeaking(false);
     setSpeaking(true);
@@ -230,7 +299,7 @@ export function KidCountryCard({
       exit="exit"
       aria-label={`${country.name} Kid Explorer Card`}
       data-testid="kid-country-card"
-      className="fixed inset-y-0 right-0 z-40 flex w-[min(100vw,460px)] flex-col overflow-hidden border-l border-slate-200/90 dark:border-white/12 bg-[#FFFDF8] dark:bg-[#0D1628] shadow-2xl"
+      className="fixed inset-y-0 right-0 z-40 flex w-[min(100vw,480px)] flex-col overflow-hidden border-l border-slate-200/90 dark:border-white/12 bg-[#FFFDF8] dark:bg-[#0D1628] shadow-2xl"
     >
       {/* Subtle sunlit top storybook rule */}
       <div
@@ -239,7 +308,7 @@ export function KidCountryCard({
       />
 
       {/* Editorial Country Hero Header */}
-      <div className="border-b border-slate-200/80 dark:border-white/10 bg-white/90 dark:bg-[#111D35]/90 px-5 pt-4 pb-3.5">
+      <div className="border-b border-slate-200/80 dark:border-white/10 bg-white/95 dark:bg-[#111D35]/95 px-5 pt-4 pb-3.5">
         <div className="flex items-start justify-between gap-3">
           <div className="flex items-center gap-3.5 min-w-0">
             <div className="rounded-2xl border border-slate-200 dark:border-white/15 bg-white dark:bg-slate-900 p-1.5 shadow-sm shrink-0">
@@ -258,14 +327,14 @@ export function KidCountryCard({
                   {country.africaSubregion ?? country.subregion ?? country.region}
                 </span>
                 {typeof weatherTemp === 'number' && Number.isFinite(weatherTemp) && (
-                  <span className="text-slate-400 dark:text-slate-500" aria-hidden="true">
-                    ·
-                  </span>
-                )}
-                {typeof weatherTemp === 'number' && Number.isFinite(weatherTemp) && (
-                  <span className="font-mono text-slate-700 dark:text-slate-200 tabular-nums shrink-0">
-                    {Math.round(weatherTemp)}°C
-                  </span>
+                  <>
+                    <span className="text-slate-400 dark:text-slate-500" aria-hidden="true">
+                      ·
+                    </span>
+                    <span className="font-mono text-slate-700 dark:text-slate-200 tabular-nums shrink-0">
+                      {Math.round(weatherTemp)}°C
+                    </span>
+                  </>
                 )}
               </div>
 
@@ -279,7 +348,7 @@ export function KidCountryCard({
                 <span className="text-slate-300 dark:text-slate-600" aria-hidden="true">
                   ·
                 </span>
-                <span className="shrink-0 text-amber-700 dark:text-amber-300 font-semibold">
+                <span className="shrink-0 text-amber-700 dark:text-amber-300 font-semibold tabular-nums">
                   Stamp #{totalStamps}
                 </span>
               </div>
@@ -297,7 +366,7 @@ export function KidCountryCard({
           </button>
         </div>
 
-        {/* Celebratory New Stamp Banner (only shown on newly discovered countries) */}
+        {/* Celebratory New Stamp Banner */}
         {isNewStamp && (
           <div
             data-testid="kid-new-stamp-badge"
@@ -308,12 +377,40 @@ export function KidCountryCard({
           </div>
         )}
 
-        {/* Wonder Subtitle + Primary Voice Read-Aloud Action */}
-        <div className="mt-3 flex items-center justify-between gap-2.5">
-          <div className="flex items-center gap-1.5 min-w-0 text-xs font-semibold text-slate-700 dark:text-slate-200">
-            <Sparkles className="h-3.5 w-3.5 text-amber-500 shrink-0" aria-hidden="true" />
-            <span className="truncate">{profile.wonderLabel}</span>
-          </div>
+        {/* Audience Depth Lens + Primary Voice Read-Aloud */}
+        <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
+          {onChangeLearningDepth ? (
+            <div
+              role="group"
+              aria-label="Learning depth"
+              className="inline-flex items-center gap-0.5 rounded-xl bg-slate-100 dark:bg-white/[0.06] p-0.5"
+            >
+              {DEPTH_OPTIONS.map((opt) => {
+                const active = learningDepth === opt.id;
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    data-testid={`kid-card-depth-${opt.id}`}
+                    onClick={() => onChangeLearningDepth(opt.id)}
+                    aria-pressed={active}
+                    className={`h-8 rounded-lg px-2.5 text-[11px] font-bold transition-all whitespace-nowrap ${
+                      active
+                        ? 'bg-white dark:bg-sky-500/25 text-slate-950 dark:text-white shadow-sm'
+                        : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                );
+              })}
+            </div>
+          ) : (
+            <div className="flex items-center gap-1.5 min-w-0 text-xs font-semibold text-slate-700 dark:text-slate-200">
+              <Sparkles className="h-3.5 w-3.5 text-amber-500 shrink-0" aria-hidden="true" />
+              <span className="truncate">{profile.wonderLabel}</span>
+            </div>
+          )}
 
           {speechSupported && (
             <button
@@ -334,7 +431,7 @@ export function KidCountryCard({
               ) : (
                 <>
                   <Volume2 className="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>Read Aloud</span>
+                  <span>{activeTab === 'subjects' ? 'Read Lesson' : 'Read Aloud'}</span>
                 </>
               )}
             </button>
@@ -345,13 +442,14 @@ export function KidCountryCard({
         <div
           role="tablist"
           aria-label="Country discovery sections"
-          className="mt-3.5 grid grid-cols-3 gap-1 rounded-xl bg-slate-100 dark:bg-white/[0.06] p-1"
+          className="mt-3 grid grid-cols-4 gap-1 rounded-xl bg-slate-100 dark:bg-white/[0.06] p-1"
         >
           {(
             [
               { id: 'discover', label: 'Discover' },
+              { id: 'subjects', label: 'Subjects' },
               { id: 'compare', label: 'Size & Pack' },
-              { id: 'explore', label: 'Explore More' },
+              { id: 'explore', label: 'Explore' },
             ] as const
           ).map((tab) => {
             const active = activeTab === tab.id;
@@ -363,7 +461,7 @@ export function KidCountryCard({
                 aria-selected={active}
                 data-testid={`kid-tab-${tab.id}`}
                 onClick={() => setActiveTab(tab.id)}
-                className={`h-9 rounded-lg text-xs font-bold transition-all ${
+                className={`h-9 rounded-lg px-1.5 text-xs font-bold transition-all whitespace-nowrap ${
                   active
                     ? 'bg-white dark:bg-sky-500/20 text-slate-950 dark:text-white shadow-sm ring-1 ring-slate-200/80 dark:ring-sky-400/40'
                     : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
@@ -382,16 +480,54 @@ export function KidCountryCard({
           <>
             {/* Super Fun Fact Editorial Spotlight */}
             <section className="rounded-2xl border border-amber-200/90 dark:border-amber-400/25 bg-amber-50/75 dark:bg-amber-500/10 p-4">
-              <div className="flex items-center gap-2 text-xs font-bold text-amber-800 dark:text-amber-300">
-                <BookOpen className="h-4 w-4 shrink-0" aria-hidden="true" />
-                <span>Did You Know?</span>
+              <div className="flex items-center justify-between gap-2 text-xs font-bold text-amber-800 dark:text-amber-300">
+                <span className="flex items-center gap-2">
+                  <BookOpen className="h-4 w-4 shrink-0" aria-hidden="true" />
+                  <span>Did You Know?</span>
+                </span>
+                <span className="truncate font-semibold text-amber-700/90 dark:text-amber-200/90">
+                  {profile.wonderLabel}
+                </span>
               </div>
               <p className="mt-2 text-[14.5px] font-medium leading-relaxed text-slate-900 dark:text-amber-50">
                 {profile.funFact}
               </p>
             </section>
 
-            {/* Where on Planet Earth? (Hemisphere, Climate Zone, Live Day/Night Local Clock, Equator Distance) */}
+            {/* Quick Jump to 6-Subject Classroom */}
+            <section className="rounded-2xl border border-slate-200/90 dark:border-white/10 bg-white dark:bg-white/[0.04] p-4">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5 text-xs font-bold text-indigo-700 dark:text-sky-300">
+                  <GraduationCap className="h-4 w-4 shrink-0" aria-hidden="true" />
+                  <span>Learn by Subject</span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('subjects')}
+                  className="text-xs font-bold text-sky-700 dark:text-sky-300 hover:underline whitespace-nowrap"
+                >
+                  Open All 6 →
+                </button>
+              </div>
+              <div className="mt-2.5 grid grid-cols-3 gap-2">
+                {subjectLessons.map((lesson) => (
+                  <button
+                    key={lesson.id}
+                    type="button"
+                    onClick={() => {
+                      setActiveSubjectId(lesson.id);
+                      setActiveTab('subjects');
+                    }}
+                    className="flex min-h-[40px] items-center gap-1.5 rounded-xl border border-slate-200 dark:border-white/12 bg-slate-50/75 dark:bg-white/[0.03] px-2.5 py-2 text-left text-xs font-bold text-slate-800 dark:text-slate-100 hover:border-sky-400 hover:bg-sky-50/60 dark:hover:bg-sky-500/15 transition-colors"
+                  >
+                    <SubjectIcon id={lesson.id} />
+                    <span className="truncate">{lesson.shortLabel}</span>
+                  </button>
+                ))}
+              </div>
+            </section>
+
+            {/* Where on Planet Earth? */}
             <section
               data-testid="kid-planet-context"
               className="rounded-2xl border border-slate-200/90 dark:border-white/10 bg-white dark:bg-white/[0.04] p-4"
@@ -542,9 +678,115 @@ export function KidCountryCard({
           </>
         )}
 
+        {activeTab === 'subjects' && activeSubject && (
+          <div data-testid="kid-subjects-panel" className="space-y-4">
+            {/* 6-Subject Selector Grid */}
+            <div
+              role="tablist"
+              aria-label="Global learning subjects"
+              className="grid grid-cols-2 gap-2 sm:grid-cols-3"
+            >
+              {subjectLessons.map((lesson) => {
+                const selected = lesson.id === activeSubject.id;
+                return (
+                  <button
+                    key={lesson.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={selected}
+                    data-testid={`kid-subject-btn-${lesson.id}`}
+                    onClick={() => setActiveSubjectId(lesson.id)}
+                    className={`flex min-h-[42px] items-center gap-2 rounded-xl border px-3 py-2 text-left text-xs font-bold transition-all ${
+                      selected
+                        ? 'border-sky-500 bg-sky-50 dark:bg-sky-500/20 text-slate-950 dark:text-white shadow-sm'
+                        : 'border-slate-200 dark:border-white/12 bg-white dark:bg-white/[0.03] text-slate-700 dark:text-slate-200 hover:border-sky-300'
+                    }`}
+                  >
+                    <SubjectIcon id={lesson.id} />
+                    <span className="truncate">{lesson.shortLabel}</span>
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* Active Subject Lesson Sheet */}
+            <section className="rounded-2xl border border-slate-200/90 dark:border-white/10 bg-white dark:bg-white/[0.04] p-4 space-y-3.5">
+              <div className="flex items-start justify-between gap-3">
+                <div>
+                  <div className="flex items-center gap-1.5 text-xs font-bold text-sky-700 dark:text-sky-300">
+                    <SubjectIcon id={activeSubject.id} />
+                    <span>{activeSubject.label}</span>
+                    <span className="text-slate-400" aria-hidden="true">·</span>
+                    <span className="capitalize text-slate-600 dark:text-slate-300">{learningDepth}</span>
+                  </div>
+                  <h3 className="mt-1 font-display text-lg font-extrabold text-slate-950 dark:text-white">
+                    {activeSubject.headline}
+                  </h3>
+                </div>
+              </div>
+
+              <p className="text-sm font-medium leading-relaxed text-slate-700 dark:text-slate-200">
+                {activeSubject.summary}
+              </p>
+
+              {/* Live Country Metrics for This Subject */}
+              <div className="grid grid-cols-2 gap-2.5 border-t border-slate-100 dark:border-white/10 pt-3">
+                {activeSubject.metrics.map((metric) => (
+                  <div
+                    key={metric.label}
+                    className="rounded-xl bg-slate-50/90 dark:bg-white/[0.04] px-3 py-2.5"
+                  >
+                    <div className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+                      {metric.label}
+                    </div>
+                    <div className="mt-0.5 text-xs font-bold text-slate-950 dark:text-white tabular-nums break-words">
+                      {metric.value}
+                    </div>
+                  </div>
+                ))}
+              </div>
+
+              {/* Key Concept / Formula Box */}
+              <div className="rounded-xl border border-sky-200/80 dark:border-sky-400/25 bg-sky-50/70 dark:bg-sky-500/10 px-3.5 py-2.5">
+                <div className="text-[11px] font-bold text-sky-800 dark:text-sky-300">
+                  {learningDepth === 'young' ? 'Big Idea' : 'Key Formula & Concept'}
+                </div>
+                <p className="mt-0.5 text-xs font-semibold leading-relaxed text-slate-800 dark:text-slate-100">
+                  {activeSubject.formulaOrInsight}
+                </p>
+              </div>
+
+              {/* Think Like an Explorer Prompt */}
+              <div className="rounded-xl border border-amber-200/80 dark:border-amber-400/25 bg-amber-50/70 dark:bg-amber-500/10 px-3.5 py-2.5">
+                <div className="text-[11px] font-bold text-amber-800 dark:text-amber-300">
+                  {learningDepth === 'researcher' ? 'Research Inquiry' : 'Think & Discuss'}
+                </div>
+                <p className="mt-0.5 text-xs font-semibold leading-relaxed text-slate-800 dark:text-amber-50">
+                  {activeSubject.inquiryPrompt}
+                </p>
+              </div>
+
+              {/* Direct Simulation Handoff to Planet Lab */}
+              {onOpenPlanetLab && activeSubject.relatedPlanetLabTab && (
+                <button
+                  type="button"
+                  onClick={() => onOpenPlanetLab(activeSubject.relatedPlanetLabTab)}
+                  className="flex min-h-[42px] w-full items-center justify-between gap-2 rounded-xl border border-sky-300/80 dark:border-sky-400/30 bg-sky-50/80 dark:bg-sky-500/15 px-3.5 py-2 text-xs font-bold text-sky-900 dark:text-sky-200 hover:bg-sky-100 dark:hover:bg-sky-500/25 transition-colors"
+                >
+                  <span className="flex items-center gap-2">
+                    <FlaskConical className="h-4 w-4 text-sky-600 dark:text-sky-300 shrink-0" aria-hidden="true" />
+                    <span>Experiment with this topic in Planet Lab</span>
+                  </span>
+                  <ArrowUpRight className="h-4 w-4 shrink-0" aria-hidden="true" />
+                </button>
+              )}
+            </section>
+          </div>
+        )}
+
         {activeTab === 'compare' && (
           <>
-            {/* Visual Size & Population Scale Meters */}
+            {/* Visual Size, Population & Density Scale Meters */}
             <section className="rounded-2xl border border-slate-200/90 dark:border-white/10 bg-white dark:bg-white/[0.04] p-4 space-y-4">
               <div>
                 <div className="flex items-center justify-between gap-2 text-xs font-bold text-indigo-700 dark:text-sky-300">
@@ -552,7 +794,7 @@ export function KidCountryCard({
                     <Ruler className="h-4 w-4 shrink-0" aria-hidden="true" />
                     <span>Land Size Comparison</span>
                   </span>
-                  <span className="font-mono text-[11px] text-slate-500 dark:text-slate-400">
+                  <span className="font-mono text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
                     {country.areaKm2 ? `${Math.round(country.areaKm2).toLocaleString()} km²` : 'Globe Scale'}
                   </span>
                 </div>
@@ -578,6 +820,13 @@ export function KidCountryCard({
                     <Users className="h-4 w-4 shrink-0" aria-hidden="true" />
                     <span>How Many People Live Here?</span>
                   </span>
+                  {populationDensity !== null && (
+                    <span className="font-mono text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
+                      {populationDensity >= 10
+                        ? `${Math.round(populationDensity).toLocaleString()} / km²`
+                        : `${populationDensity.toFixed(1)} / km²`}
+                    </span>
+                  )}
                 </div>
                 <p className="mt-1.5 text-sm font-bold text-slate-900 dark:text-white">
                   {profile.populationAnalogy}
@@ -602,7 +851,7 @@ export function KidCountryCard({
                 <span className="text-xs font-bold text-sky-700 dark:text-sky-300">
                   Pack Your Explorer Backpack
                 </span>
-                <span className="font-mono text-xs font-bold text-emerald-700 dark:text-emerald-300">
+                <span className="font-mono text-xs font-bold text-emerald-700 dark:text-emerald-300 tabular-nums">
                   {packedCount}/{profile.packingItems.length} Packed
                 </span>
               </div>
@@ -698,15 +947,15 @@ export function KidCountryCard({
                 <div className="flex items-center justify-between gap-3">
                   <div>
                     <div className="text-xs font-bold text-sky-800 dark:text-sky-300">
-                      Planet Lab: How Earth Works
+                      Planet Lab: Earth Science &amp; Simulations
                     </div>
                     <p className="mt-0.5 text-xs font-medium text-slate-700 dark:text-slate-300">
-                      Explore inside Earth’s core, day &amp; night spin, climate zones, and the 5 oceans!
+                      Explore inside Earth, seasons, tectonics, atmosphere, oceans, and distance math.
                     </p>
                   </div>
                   <button
                     type="button"
-                    onClick={onOpenPlanetLab}
+                    onClick={() => onOpenPlanetLab()}
                     className="flex h-10 shrink-0 items-center gap-1.5 rounded-xl bg-sky-600 px-3.5 text-xs font-bold text-white shadow-sm hover:bg-sky-700 transition-colors whitespace-nowrap"
                   >
                     <Globe2 className="h-4 w-4" aria-hidden="true" />
@@ -716,7 +965,32 @@ export function KidCountryCard({
               </section>
             )}
 
-            {/* Kid-Safe Culture, Heritage & Encyclopedia Portals (Opens INSIDE the App!) */}
+            {/* Seamless Switch to Full Research Dossier */}
+            {onOpenFullDossier && (
+              <section className="rounded-2xl border border-slate-200/90 dark:border-white/12 bg-white dark:bg-white/[0.04] p-4">
+                <div className="flex items-center justify-between gap-3">
+                  <div>
+                    <div className="text-xs font-bold text-slate-900 dark:text-white">
+                      Full Research &amp; Economic Dossier
+                    </div>
+                    <p className="mt-0.5 text-xs font-medium text-slate-600 dark:text-slate-300">
+                      Switch to adult research view with World Bank charts, live radio, sectors &amp; simulator.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    data-testid="kid-open-full-dossier-btn"
+                    onClick={onOpenFullDossier}
+                    className="flex h-10 shrink-0 items-center gap-1.5 rounded-xl border border-slate-300 dark:border-white/20 bg-slate-900 dark:bg-white px-3.5 text-xs font-bold text-white dark:text-slate-950 hover:opacity-90 transition-opacity whitespace-nowrap"
+                  >
+                    <FileBarChart2 className="h-4 w-4" aria-hidden="true" />
+                    <span>Full Dossier</span>
+                  </button>
+                </div>
+              </section>
+            )}
+
+            {/* Kid-Safe Culture, Heritage & Encyclopedia Portals */}
             {profile.kidSafeLinks.length > 0 && (
               <section className="rounded-2xl border border-slate-200/90 dark:border-white/10 bg-white dark:bg-white/[0.04] p-4">
                 <div className="text-xs font-bold text-emerald-700 dark:text-emerald-300">
@@ -754,13 +1028,13 @@ export function KidCountryCard({
         </p>
       </div>
 
-      {/* Clear Hierarchy Footer: 1 Primary CTA + 2 Clean Secondary Game Shortcuts */}
+      {/* Clear Hierarchy Footer: 1 Primary CTA + Clean Game Shortcuts */}
       <div className="border-t border-slate-200/80 dark:border-white/10 bg-white/95 dark:bg-[#0B1222]/95 px-4 py-3">
         <div className="flex items-center gap-2">
           <button
             type="button"
             onClick={onSpinAnother}
-            className="flex h-11 flex-1 items-center justify-center gap-2 rounded-xl bg-emerald-600 px-4 text-sm font-bold text-white shadow-sm hover:bg-emerald-700 active:scale-[0.98] transition-all whitespace-nowrap"
+            className="flex h-11 flex-1 items-center justify-center gap-2 rounded-xl bg-emerald-600 px-3.5 text-sm font-bold text-white shadow-sm hover:bg-emerald-700 active:scale-[0.98] transition-all whitespace-nowrap"
           >
             <Shuffle className="h-4 w-4 shrink-0" aria-hidden="true" />
             <span>Next Country</span>
@@ -769,7 +1043,7 @@ export function KidCountryCard({
           <button
             type="button"
             onClick={onOpenSprint}
-            className="flex h-11 items-center justify-center gap-1.5 rounded-xl border border-slate-200 dark:border-white/15 bg-slate-50 dark:bg-white/[0.06] px-3.5 text-xs font-bold text-slate-800 dark:text-slate-100 hover:border-amber-400 hover:bg-amber-50/70 dark:hover:bg-white/10 active:scale-[0.98] transition-all whitespace-nowrap"
+            className="flex h-11 items-center justify-center gap-1.5 rounded-xl border border-slate-200 dark:border-white/15 bg-slate-50 dark:bg-white/[0.06] px-3 text-xs font-bold text-slate-800 dark:text-slate-100 hover:border-amber-400 hover:bg-amber-50/70 dark:hover:bg-white/10 active:scale-[0.98] transition-all whitespace-nowrap"
           >
             <Flag className="h-4 w-4 text-orange-500 shrink-0" aria-hidden="true" />
             <span>Flags</span>
@@ -778,11 +1052,23 @@ export function KidCountryCard({
           <button
             type="button"
             onClick={onOpenTrivia}
-            className="flex h-11 items-center justify-center gap-1.5 rounded-xl border border-slate-200 dark:border-white/15 bg-slate-50 dark:bg-white/[0.06] px-3.5 text-xs font-bold text-slate-800 dark:text-slate-100 hover:border-sky-400 hover:bg-sky-50/70 dark:hover:bg-white/10 active:scale-[0.98] transition-all whitespace-nowrap"
+            className="flex h-11 items-center justify-center gap-1.5 rounded-xl border border-slate-200 dark:border-white/15 bg-slate-50 dark:bg-white/[0.06] px-3 text-xs font-bold text-slate-800 dark:text-slate-100 hover:border-sky-400 hover:bg-sky-50/70 dark:hover:bg-white/10 active:scale-[0.98] transition-all whitespace-nowrap"
           >
             <Brain className="h-4 w-4 text-violet-500 shrink-0" aria-hidden="true" />
             <span>Trivia</span>
           </button>
+
+          {onOpenArcade && (
+            <button
+              type="button"
+              onClick={onOpenArcade}
+              aria-label="Open All 5 Globe Games"
+              className="flex h-11 items-center justify-center gap-1.5 rounded-xl border border-slate-200 dark:border-white/15 bg-slate-50 dark:bg-white/[0.06] px-3 text-xs font-bold text-slate-800 dark:text-slate-100 hover:border-emerald-400 hover:bg-emerald-50/70 dark:hover:bg-white/10 active:scale-[0.98] transition-all whitespace-nowrap"
+            >
+              <Gamepad2 className="h-4 w-4 text-emerald-600 dark:text-emerald-400 shrink-0" aria-hidden="true" />
+              <span>More</span>
+            </button>
+          )}
         </div>
       </div>
     </motion.aside>

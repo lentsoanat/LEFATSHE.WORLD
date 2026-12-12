@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import type { CountryMetadata } from '../types/atlas';
 import {
+  buildCountrySubjectLessons,
   buildKidCountryMiniQuiz,
   buildKidCountryProfile,
   buildKidPackingItems,
@@ -9,6 +10,7 @@ import {
   computeKidPopulationScalePercent,
   computeKidSizeScalePercent,
   evaluateKidExplorerMissions,
+  evaluateKidSubjectBadges,
   formatKidPopulationAnalogy,
   formatKidSizeAnalogy,
   formatKidWeatherTip,
@@ -184,5 +186,35 @@ describe('Kid Mode profile, quiz, missions & rank helpers', () => {
     assert.equal(getKidExplorerRank(20).title, 'World Captain');
     assert.equal(getKidExplorerRank(35).title, 'Planet Hero');
   });
+
+  it('builds 6 depth-tailored subject lessons for any country across young, student, and researcher modes', () => {
+    const youngLessons = buildCountrySubjectLessons(BOTSWANA, undefined, 29, 0, 'young');
+    const researcherLessons = buildCountrySubjectLessons(
+      BOTSWANA,
+      {
+        population: { year: 2024, value: 2_675_000 },
+        gdp: { year: 2024, value: 20_350_000_000 },
+        gdpPerCapita: { year: 2024, value: 7_600 },
+        gdpGrowth: { year: 2024, value: 3.2 },
+      } as never,
+      29,
+      0,
+      'researcher'
+    );
+    assert.equal(youngLessons.length, 6);
+    assert.equal(researcherLessons.length, 6);
+    assert.notEqual(youngLessons[0].summary, researcherLessons[0].summary);
+    assert.ok(researcherLessons.some((l) => l.id === 'economy' && l.summary.includes('$20.4B')));
+    assert.ok(researcherLessons.some((l) => l.id === 'math-scale' && l.metrics.some((m) => m.label === 'Density')));
+  });
+
+  it('evaluates cross-subject mastery badges from stamps, quiz stars, and pledges', () => {
+    const badges = evaluateKidSubjectBadges(['BWA', 'KEN', 'ISL'], WORLD_MAP, ['BWA'], 1);
+    assert.equal(badges.length, 4);
+    assert.equal(badges.find((b) => b.id === 'subject-geography')?.completed, true);
+    assert.equal(badges.find((b) => b.id === 'subject-climate')?.completed, true);
+    assert.equal(badges.find((b) => b.id === 'subject-stewardship')?.completed, true);
+  });
 });
+
 

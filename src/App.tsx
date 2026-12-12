@@ -194,8 +194,12 @@ const KidPlanetLabModal = lazyWithRetry(() =>
 );
 import {
   loadKidEarthPledges,
+  loadLearningDepth,
   saveKidEarthPledges,
+  saveLearningDepth,
   type EarthFeatureDestination,
+  type LearningDepth,
+  type PlanetLabTab,
 } from './utils/kidPlanetLab';
 import type { AtlasGameTab } from './components/AtlasGamesModal';
 import type { YouTubePlayerDisplayMode } from './components/YouTubeMiniPlayer';
@@ -581,6 +585,10 @@ export default function App() {
   const [kidQuizStars, setKidQuizStars] = useState<string[]>(() => loadKidQuizStars());
   const [kidEarthPledges, setKidEarthPledges] = useState<string[]>(() => loadKidEarthPledges());
   const [kidPlanetLabOpen, setKidPlanetLabOpen] = useState<boolean>(false);
+  const [planetLabTab, setPlanetLabTab] = useState<PlanetLabTab>('inside');
+  const [learningDepth, setLearningDepth] = useState<LearningDepth>(() =>
+    loadLearningDepth(kidMode ? 'young' : 'researcher')
+  );
   const [latestNewStampIso3, setLatestNewStampIso3] = useState<string | null>(null);
   const preKidThemeRef = useRef<VisualTheme | null>(null);
   const [gamesModal, setGamesModal] = useState<{ open: boolean; initialGame: AtlasGameTab }>({
@@ -656,6 +664,10 @@ export default function App() {
     saveKidEarthPledges(kidEarthPledges);
   }, [kidEarthPledges]);
 
+  useEffect(() => {
+    saveLearningDepth(learningDepth);
+  }, [learningDepth]);
+
   const handleEarnKidQuizStar = useCallback((iso3: string) => {
     setKidQuizStars((prev) => {
       if (prev.includes(iso3)) return prev;
@@ -683,7 +695,7 @@ export default function App() {
           subregion: 'All',
           globeAutoSpin: false,
           rotation3d: [-dest.lonLat[0], -dest.lonLat[1], 0],
-          zoom3d: dest.kind === 'ocean' ? 1.12 : 1.38,
+          zoom3d: dest.kind === 'ocean' ? 1.12 : dest.kind === 'tectonic' ? 1.52 : 1.38,
           zoom2d: 1.5,
           pan2dNorm: { x: 0, y: 0 },
         },
@@ -784,6 +796,27 @@ export default function App() {
     },
     [isMobile, closeAllModals]
   );
+
+  const handleOpenPlanetLab = useCallback(
+    (tab?: PlanetLabTab) => {
+      setOverlayState((prev) => dismissTransientOverlays(prev, isMobile));
+      closeAllModals();
+      if (tab) {
+        setPlanetLabTab(tab);
+      }
+      setKidPlanetLabOpen(true);
+    },
+    [isMobile, closeAllModals]
+  );
+
+  const handleOpenFullDossierFromKidMode = useCallback(() => {
+    setKidMode(false);
+    if (preKidThemeRef.current) {
+      setVisualTheme(preKidThemeRef.current);
+      preKidThemeRef.current = null;
+    }
+    setDrawerOpen(true);
+  }, []);
 
   useEffect(() => {
     if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
@@ -2768,6 +2801,7 @@ export default function App() {
               gamesOpen={gamesModal.open}
               onToggleKidMode={handleToggleKidMode}
               onOpenGames={handleOpenGames}
+              onOpenPlanetLab={handleOpenPlanetLab}
               onRefreshLive={() => void handleRefreshLive()}
               onOpenSources={handleOpenSources}
               onCopyShareLink={handleCopyShareLink}
@@ -3200,6 +3234,7 @@ export default function App() {
             kidMode={kidMode}
             onToggleKidMode={handleToggleKidMode}
             onOpenGames={handleOpenGames}
+            onOpenPlanetLab={handleOpenPlanetLab}
             pinnedCount={pinnedIso3s.length}
             onOpenDailyDesk={handleOpenDailyDesk}
             onReplayIntro={handleReplayIntro}
@@ -3243,13 +3278,15 @@ export default function App() {
             <KidExplorerBar
               stamps={kidStamps}
               quizStars={kidQuizStars}
+              pledgeCount={kidEarthPledges.length}
               countriesByIso3={countriesByIso3}
               drawerOpen={drawerOpen}
               onSpinGlobe={handleExploreRandom}
-              onOpenPlanetLab={() => setKidPlanetLabOpen(true)}
+              onOpenPlanetLab={handleOpenPlanetLab}
               onExploreContinent={handleExploreKidContinent}
               onOpenSprint={() => handleOpenGames('sprint')}
               onOpenTrivia={() => handleOpenGames('trivia')}
+              onOpenGame={handleOpenGames}
               onSelectStampedCountry={handleSelectCountry}
               onClearStamps={() => {
                 setKidStamps([]);
@@ -3355,12 +3392,16 @@ export default function App() {
               isNewStamp={latestNewStampIso3 === selectedCountry.cca3}
               totalStamps={kidStamps.length}
               hasQuizStar={kidQuizStars.includes(selectedCountry.cca3)}
+              learningDepth={learningDepth}
+              onChangeLearningDepth={setLearningDepth}
               onEarnQuizStar={handleEarnKidQuizStar}
-              onOpenPlanetLab={() => setKidPlanetLabOpen(true)}
+              onOpenPlanetLab={handleOpenPlanetLab}
+              onOpenFullDossier={handleOpenFullDossierFromKidMode}
               onSelectNeighbor={handleSelectCountryInDrawer}
               onSpinAnother={handleExploreRandom}
               onOpenSprint={() => handleOpenGames('sprint')}
               onOpenTrivia={() => handleOpenGames('trivia')}
+              onOpenArcade={() => handleOpenGames('higher-lower')}
               onClose={() => {
                 setDrawerOpen(false);
                 setSelectedIso3(null);
@@ -3370,11 +3411,15 @@ export default function App() {
         )}
       </AnimatePresence>
 
-      {/* Interactive Planet Lab ("How Earth Works") Modal in Kid Mode */}
-      {kidMode && kidPlanetLabOpen && (
+      {/* Interactive Planet Lab ("How Earth Works" — accessible in both Kid Mode and Research Mode) */}
+      {kidPlanetLabOpen && (
         <Suspense fallback={null}>
           <KidPlanetLabModal
             open={kidPlanetLabOpen}
+            initialTab={planetLabTab}
+            learningDepth={learningDepth}
+            onChangeLearningDepth={setLearningDepth}
+            countries={countries}
             pledges={kidEarthPledges}
             onTogglePledge={handleToggleKidEarthPledge}
             onFlyToDestination={handleFlyToPlanetDestination}

@@ -1225,7 +1225,7 @@ export async function fetchCountryRadioStations(
 ): Promise<CountryRadioPayload> {
   const iso2 = country.cca2.toUpperCase();
   const iso3 = country.cca3.toUpperCase();
-  const cacheKey = `radio_stations_v3_${iso3 || iso2}`;
+  const cacheKey = `radio_stations_v4_${iso3 || iso2}`;
 
   if (!forceRefresh) {
     const cached = readCache<CountryRadioPayload>(cacheKey, RADIO_STATIONS_CLIENT_TTL_MS);

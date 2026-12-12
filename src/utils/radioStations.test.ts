@@ -149,6 +149,12 @@ test('getCuratedFallbackStations includes Metro FM for South Africa and validate
   assert.equal(za[0].rank, 1);
   assert.match(formatRadioStationMeta(za[0]), /kbps AAC/);
 
+  const yfm = za.find((s) => s.name.includes('YFM'));
+  assert.ok(yfm, 'Expected YFM 99.2 in South Africa curated radio list');
+  assert.equal(yfm.state, 'Johannesburg');
+  assert.equal(yfm.codec, 'HLS');
+  assert.equal(isBrowserPlayableCodec(yfm.codec, yfm.streamUrl, 0), true);
+
   const talk702 = za.find((s) => s.name.includes('702'));
   assert.ok(talk702);
   assert.equal(classifyRadioGenre(talk702), 'news');
@@ -168,7 +174,7 @@ test('getCuratedFallbackStations includes Metro FM for South Africa and validate
     }
   }
 
-  const merged = mergeWithCuratedStations(za.slice(0, 2), za, 20);
+  const merged = mergeWithCuratedStations(za.slice(0, 2), za, 24);
   assert.equal(merged.length, za.length);
   assert.equal(merged[0].name, 'Metro FM');
 });

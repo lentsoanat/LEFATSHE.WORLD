@@ -5,6 +5,13 @@ import type {
   KnowledgeInterestCategory,
 } from '../types/atlas';
 import { buildCountryKnowledgeBase } from './knowledgeBase';
+import {
+  computeLocalSolarClock,
+  evaluateClimateZoneByLatitude,
+  evaluateEarthSeason,
+  type LearningDepth,
+  type PlanetLabTab,
+} from './kidPlanetLab';
 
 export interface KidCountrySpotlight {
   greeting: string;
@@ -799,3 +806,413 @@ export function saveKidQuizStars(stars: string[]): void {
     // Ignore storage errors
   }
 }
+
+export type CountrySubjectId =
+  | 'geography'
+  | 'climate'
+  | 'history'
+  | 'economy'
+  | 'math-scale'
+  | 'languages-civics';
+
+export interface CountrySubjectMetric {
+  label: string;
+  value: string;
+}
+
+export interface CountrySubjectLesson {
+  id: CountrySubjectId;
+  label: string;
+  shortLabel: string;
+  headline: string;
+  summary: string;
+  metrics: CountrySubjectMetric[];
+  formulaOrInsight: string;
+  inquiryPrompt: string;
+  relatedPlanetLabTab?: PlanetLabTab;
+}
+
+export interface KidSubjectBadge {
+  id: string;
+  subject: string;
+  title: string;
+  description: string;
+  current: number;
+  target: number;
+  completed: boolean;
+}
+
+function formatCompactCurrency(value: number | null | undefined): string {
+  if (typeof value !== 'number' || !Number.isFinite(value) || value <= 0) return 'Data syncing';
+  if (value >= 1e12) return `$${(value / 1e12).toFixed(2)}T`;
+  if (value >= 1e9) return `$${(value / 1e9).toFixed(1)}B`;
+  if (value >= 1e6) return `$${(value / 1e6).toFixed(1)}M`;
+  return `$${Math.round(value).toLocaleString()}`;
+}
+
+function formatCompactCount(value: number | null | undefined): string {
+  if (typeof value !== 'number' || !Number.isFinite(value) || value <= 0) return 'N/A';
+  if (value >= 1e9) return `${(value / 1e9).toFixed(2)}B`;
+  if (value >= 1e6) return `${(value / 1e6).toFixed(1)}M`;
+  if (value >= 1e3) return `${Math.round(value / 1e3).toLocaleString()}K`;
+  return Math.round(value).toLocaleString();
+}
+
+function formatCoord(value: number, pos: string, neg: string): string {
+  return `${Math.abs(value).toFixed(1)}°${value >= 0 ? pos : neg}`;
+}
+
+/**
+ * Generates 6 structured, globe-related subject lessons for any country on Earth,
+ * dynamically adapted to Young Explorer, Student, or Researcher depth using live atlas data.
+ */
+export function buildCountrySubjectLessons(
+  country: CountryMetadata,
+  overview?: CountryOverviewMetrics,
+  tempC?: number | null,
+  weatherCode?: number | null,
+  depth: LearningDepth = 'young',
+  dossierExtract?: string | null
+): CountrySubjectLesson[] {
+  const lat = country.latlng?.[0] ?? 0;
+  const lon = country.latlng?.[1] ?? 0;
+  const climate = evaluateClimateZoneByLatitude(lat);
+  const clock = computeLocalSolarClock(lon);
+  const currentMonth = new Date().getUTCMonth();
+  const season = evaluateEarthSeason(currentMonth, lat);
+  const profile = buildKidCountryProfile(country, overview, tempC, weatherCode);
+
+  const areaKm2 = country.areaKm2 && country.areaKm2 > 0 ? country.areaKm2 : null;
+  const pop = overview?.population?.value ?? null;
+  const gdp = overview?.gdp?.value ?? null;
+  const gdpPerCap = overview?.gdpPerCapita?.value ?? null;
+  const gdpGrowth = overview?.gdpGrowth?.value ?? null;
+  const renewables = overview?.renewableEnergy?.value ?? null;
+  const urbanPct = overview?.urbanPopulation?.value ?? null;
+  const internetPct = overview?.internetUsers?.value ?? null;
+  const lifeExp = overview?.lifeExpectancy?.value ?? null;
+  const density = areaKm2 && pop ? pop / areaKm2 : null;
+  const earthLandSharePct = areaKm2 ? (areaKm2 / 148_940_000) * 100 : null;
+  const solarOffsetHours = Math.round(lon / 15);
+  const solarOffsetLabel = `UTC${solarOffsetHours >= 0 ? `+${solarOffsetHours}` : solarOffsetHours}`;
+  const isIsland = !country.landlocked && country.borders.length === 0;
+  const borderProfile = isIsland
+    ? 'Island Nation (0 land borders)'
+    : country.landlocked
+      ? `Landlocked (${country.borders.length} neighbors)`
+      : `Coastal (${country.borders.length} land borders)`;
+
+  const cleanExtract = dossierExtract
+    ? dossierExtract.split(/(?<=[.!?])\s+/).slice(0, 2).join(' ').trim()
+    : null;
+
+  const geographySummary =
+    depth === 'young'
+      ? `${country.name} sits in ${country.africaSubregion ?? country.subregion ?? country.region}. ${
+          isIsland
+            ? 'It is an island surrounded completely by ocean waves!'
+            : country.landlocked
+              ? `It is tucked inland and shares borders with ${country.borders.length} neighbor countries.`
+              : `It has ocean coastlines and meets ${country.borders.length} neighbor ${country.borders.length === 1 ? 'country' : 'countries'} on land.`
+        }`
+      : depth === 'student'
+        ? `Centered near ${formatCoord(lat, 'N', 'S')}, ${formatCoord(lon, 'E', 'W')} in the ${climate.hemisphere}, ${country.name} is classified as ${borderProfile.toLowerCase()}. Its capital is ${country.capital || 'N/A'}.`
+        : `Geospatial centroid at ${lat.toFixed(2)}°, ${lon.toFixed(2)}° (${country.subregion || country.region}). Territorial status: ${borderProfile}. ${
+            country.landlocked
+              ? 'Landlocked geography shapes trade logistics through neighbor transit corridors.'
+              : 'Maritime access enables direct container-port connectivity and Exclusive Economic Zone stewardship.'
+          }`;
+
+  const localSeasonName = lat < 0 ? season.southSeason : season.northSeason;
+
+  const climateSummary =
+    depth === 'young'
+      ? `${climate.equatorRelationText} Right now it is ${localSeasonName.toLowerCase()} here, and ${profile.wildlifeOrNature}`
+      : depth === 'student'
+        ? `At ${Math.abs(lat).toFixed(1)}° from the Equator, ${country.name} lies in Earth's ${climate.label} (${climate.koppenHint}). During ${season.monthName}, daylight averages ~${season.daylightHoursAtLat} hours.`
+        : `Latitudinal belt: ${climate.label} under the ${climate.circulationCell} (${climate.koppenHint}). Current solar declination (${season.solarDeclinationDeg}°) yields ~${season.daylightHoursAtLat}h photoperiod. ${
+            typeof renewables === 'number'
+              ? `Renewable share of final energy: ${renewables.toFixed(1)}%.`
+              : 'Track climate resilience via surface temperature and biome vulnerability.'
+          }`;
+
+  const historySummary =
+    depth === 'young'
+      ? `${profile.cultureNote} ${profile.funFact}`
+      : depth === 'student'
+        ? cleanExtract || `${country.officialName} carries deep heritage across ${country.africaSubregion ?? country.subregion ?? country.region}. ${profile.cultureNote}`
+        : cleanExtract || `${country.officialName} (${country.cca3}) represents a distinct cultural and institutional trajectory in ${country.subregion || country.region}. ${profile.cultureNote}`;
+
+  const economySummary =
+    depth === 'young'
+      ? `People in ${country.name} buy and trade goods using ${country.currencies?.[0]?.name ?? 'their local currency'}. Countries trade food, energy, technology, and ideas across the globe!`
+      : depth === 'student'
+        ? `${country.name} uses the ${country.currencies?.[0]?.name ?? 'local currency'} (${country.currencies?.[0]?.code ?? 'N/A'}). ${
+            gdp
+              ? `Its total economy (GDP) is about ${formatCompactCurrency(gdp)}, or roughly ${formatCompactCurrency(gdpPerCap)} per person.`
+              : 'World Bank economic indicators track how goods, services, and trade support families.'
+          }`
+        : `Macro snapshot (${overview?.gdp?.year ?? 'latest'}): Nominal GDP ${formatCompactCurrency(gdp)}, GDP per capita ${formatCompactCurrency(gdpPerCap)}${
+            typeof gdpGrowth === 'number' ? `, real GDP growth ${gdpGrowth >= 0 ? '+' : ''}${gdpGrowth.toFixed(1)}%` : ''
+          }.${typeof urbanPct === 'number' ? ` Urbanization stands at ${urbanPct.toFixed(1)}%` : ''}${
+            typeof internetPct === 'number' ? ` with ${internetPct.toFixed(1)}% internet penetration.` : '.'
+          }`;
+
+  const mathSummary =
+    depth === 'young'
+      ? `${profile.sizeAnalogy} ${profile.populationAnalogy}`
+      : depth === 'student'
+        ? `${country.name} covers ${areaKm2 ? `${Math.round(areaKm2).toLocaleString()} km²` : 'its territory'} (${
+            earthLandSharePct ? `${earthLandSharePct < 0.01 ? '<0.01' : earthLandSharePct.toFixed(2)}% of Earth's land` : 'globe scale'
+          }). ${
+            density
+              ? `Dividing population by area gives ~${Math.round(density).toLocaleString()} people per km².`
+              : 'Population density compares how many people share each square kilometer.'
+          }`
+        : `Spatial-demographic ratio: ${areaKm2 ? `${Math.round(areaKm2).toLocaleString()} km²` : 'N/A'} (${
+            earthLandSharePct ? `${earthLandSharePct.toFixed(3)}% global land` : 'N/A'
+          }) supporting ${formatCompactCount(pop)} residents${
+            density ? ` (${density.toFixed(1)} inhabitants/km²)` : ''
+          }. Solar meridian offset is ${solarOffsetLabel} (${lon.toFixed(1)}° ÷ 15°/hr).`;
+
+  const languagesList = (country.languages ?? []).slice(0, 4);
+  const civicsSummary =
+    depth === 'young'
+      ? `Say "${profile.greeting}" to greet someone in ${profile.greetingLanguage}! People from ${country.name} are called ${country.demonym || 'local explorers'}.`
+      : depth === 'student'
+        ? `Officially known as ${country.officialName}, people here speak ${languagesList.join(', ') || 'local languages'}. ${
+            country.unMember ? 'It is a member state of the United Nations' : 'It participates in global diplomacy'
+          } and uses international dialing code ${country.callingCode || 'N/A'}.`
+        : `Official designation: ${country.officialName} (ISO ${country.cca3}/${country.cca2}). Linguistic profile: ${
+            languagesList.join(', ') || 'N/A'
+          }. UN Membership: ${country.unMember ? 'Full Member State' : 'Non-UN / Observer territory'}${
+            typeof lifeExp === 'number' ? ` · Life expectancy: ${lifeExp.toFixed(1)} yrs.` : '.'
+          }`;
+
+  return [
+    {
+      id: 'geography',
+      label: 'Geography & Maps',
+      shortLabel: 'Geography',
+      headline: `${country.name} on the Global Grid`,
+      summary: geographySummary,
+      metrics: [
+        { label: 'Coordinates', value: `${formatCoord(lat, 'N', 'S')}, ${formatCoord(lon, 'E', 'W')}` },
+        { label: 'Capital', value: country.capital || 'Heartland' },
+        { label: 'Terrain Access', value: borderProfile },
+        { label: 'Hemisphere', value: climate.hemisphere },
+      ],
+      formulaOrInsight:
+        depth === 'young'
+          ? 'Latitude measures how far north or south a country is from the warm Equator line!'
+          : depth === 'student'
+            ? '1 degree of latitude ≈ 111 km north-south along Earth’s curved surface.'
+            : `Great-circle distance from Equator ≈ ${Math.round(Math.abs(lat) * 111.32).toLocaleString()} km (|lat| × 111.32 km/°).`,
+      inquiryPrompt:
+        depth === 'young'
+          ? `Can you spot whether ${country.name} touches an ocean or sits inland?`
+          : `How does ${country.name}'s ${isIsland ? 'island' : country.landlocked ? 'landlocked' : 'coastal'} position shape trade and travel?`,
+      relatedPlanetLabTab: 'distance-time',
+    },
+    {
+      id: 'climate',
+      label: 'Climate & Nature',
+      shortLabel: 'Climate',
+      headline: `${climate.shortLabel} Zone & Ecosystems`,
+      summary: climateSummary,
+      metrics: [
+        { label: 'Climate Belt', value: climate.shortLabel },
+        { label: 'Current Season', value: `${localSeasonName} (${season.monthName})` },
+        { label: 'Daylight Today', value: `~${season.daylightHoursAtLat} hrs` },
+        {
+          label: typeof tempC === 'number' ? 'Live Temp' : 'Renewables',
+          value:
+            typeof tempC === 'number'
+              ? `${Math.round(tempC)}°C`
+              : typeof renewables === 'number'
+                ? `${renewables.toFixed(1)}%`
+                : climate.koppenHint.split('·')[0].trim(),
+        },
+      ],
+      formulaOrInsight:
+        depth === 'young'
+          ? `Because Earth tilts 23.5°, ${country.name} experiences ${localSeasonName.toLowerCase()} in ${season.monthName}!`
+          : `Circulation: ${climate.circulationCell} · Köppen group: ${climate.koppenHint}`,
+      inquiryPrompt:
+        depth === 'young'
+          ? `What animals or plants thrive in a ${climate.shortLabel.toLowerCase()} climate?`
+          : `Why does ${country.name} receive ~${season.daylightHoursAtLat} hours of sunlight in ${season.monthName}?`,
+      relatedPlanetLabTab: 'day-climate',
+    },
+    {
+      id: 'history',
+      label: 'History & Culture',
+      shortLabel: 'Culture',
+      headline: `Heritage of ${country.name}`,
+      summary: historySummary,
+      metrics: [
+        { label: 'Official Name', value: country.officialName },
+        { label: 'Region', value: country.africaSubregion ?? country.subregion ?? country.region },
+        { label: 'Greeting', value: `${profile.greeting} (${profile.greetingLanguage})` },
+        { label: 'Landmark Focus', value: profile.wonderLabel },
+      ],
+      formulaOrInsight:
+        depth === 'young'
+          ? 'Every country’s music, food, and stories reflect its rivers, mountains, and neighbors.'
+          : 'Cross-referencing geography, trade corridors, and language families reveals how regional heritage evolved.',
+      inquiryPrompt:
+        depth === 'young'
+          ? `What is one tradition or landmark in ${country.name} you would love to see in person?`
+          : `Which neighboring regions most influenced ${country.name}'s cultural and historical links?`,
+      relatedPlanetLabTab: 'oceans',
+    },
+    {
+      id: 'economy',
+      label: 'Economy & Trade',
+      shortLabel: 'Economy',
+      headline: `Currency, Work & Global Trade`,
+      summary: economySummary,
+      metrics: [
+        {
+          label: 'Currency',
+          value: country.currencies?.[0]
+            ? `${country.currencies[0].name} (${country.currencies[0].symbol || country.currencies[0].code})`
+            : 'Local currency',
+        },
+        { label: 'Nominal GDP', value: formatCompactCurrency(gdp) },
+        { label: 'GDP / Person', value: formatCompactCurrency(gdpPerCap) },
+        {
+          label: typeof gdpGrowth === 'number' ? 'GDP Growth' : 'Urban Share',
+          value:
+            typeof gdpGrowth === 'number'
+              ? `${gdpGrowth >= 0 ? '+' : ''}${gdpGrowth.toFixed(1)}%`
+              : typeof urbanPct === 'number'
+                ? `${urbanPct.toFixed(0)}%`
+                : 'Live WDI',
+        },
+      ],
+      formulaOrInsight:
+        depth === 'young'
+          ? 'Countries swap goods they grow or build well—like cocoa, software, solar panels, or trains!'
+          : 'GDP per capita = Total National Output (GDP) ÷ Population — a baseline lens on economic productivity.',
+      inquiryPrompt:
+        depth === 'young'
+          ? `If you visited ${country.name}, what currency would you use at a local market?`
+          : `How do urbanization (${typeof urbanPct === 'number' ? `${urbanPct.toFixed(0)}%` : 'city growth'}) and digital access shape ${country.name}'s economy?`,
+      relatedPlanetLabTab: 'protect',
+    },
+    {
+      id: 'math-scale',
+      label: 'Math, Scale & Time',
+      shortLabel: 'Math & Scale',
+      headline: `Measuring ${country.name} by Numbers`,
+      summary: mathSummary,
+      metrics: [
+        { label: 'Land Area', value: areaKm2 ? `${Math.round(areaKm2).toLocaleString()} km²` : 'N/A' },
+        { label: 'Population', value: formatCompactCount(pop) },
+        {
+          label: 'Density',
+          value: density ? `${density >= 10 ? Math.round(density).toLocaleString() : density.toFixed(1)} / km²` : 'N/A',
+        },
+        { label: 'Solar Time', value: `${clock.formattedTime} (${solarOffsetLabel})` },
+      ],
+      formulaOrInsight:
+        depth === 'young'
+          ? 'Earth rotates 360° every 24 hours—that is 15° of longitude for every 1 hour on the clock!'
+          : `Density = Population ÷ Area${density ? ` ≈ ${density.toFixed(1)} people/km²` : ''} · Solar Clock ≈ UTC ${solarOffsetHours >= 0 ? '+' : ''}${solarOffsetHours}h`,
+      inquiryPrompt:
+        depth === 'young'
+          ? `Would you say ${country.name} feels spacious or bustling compared to a big city?`
+          : `How does ${country.name}'s population density compare with Earth's global land average (~55 people/km²)?`,
+      relatedPlanetLabTab: 'distance-time',
+    },
+    {
+      id: 'languages-civics',
+      label: 'Languages & Civics',
+      shortLabel: 'Civics',
+      headline: `Voices, People & Global Community`,
+      summary: civicsSummary,
+      metrics: [
+        { label: 'Languages', value: languagesList.slice(0, 2).join(', ') || 'Local' },
+        { label: 'Citizens Called', value: country.demonym || 'Citizens' },
+        { label: 'UN Status', value: country.unMember ? 'UN Member' : 'Territory / Observer' },
+        { label: 'Dial Code', value: country.callingCode || 'N/A' },
+      ],
+      formulaOrInsight:
+        depth === 'young'
+          ? `Over 7,000 languages are spoken on Earth! Learning even one greeting ("${profile.greeting}") connects cultures.`
+          : `ISO-3166 codes (${country.cca2} / ${country.cca3}) standardize international passports, web domains, and climate/economic datasets.`,
+      inquiryPrompt:
+        depth === 'young'
+          ? `Practice saying "${profile.greeting}" out loud—who can you teach it to today?`
+          : `Why do multilingual nations adopt shared civic languages alongside regional mother tongues?`,
+      relatedPlanetLabTab: 'protect',
+    },
+  ];
+}
+
+/**
+ * Evaluates cross-subject mastery badges from passport exploration, mini-quizzes, and Earth pledges.
+ */
+export function evaluateKidSubjectBadges(
+  stamps: readonly string[],
+  countriesByIso3: Record<string, CountryMetadata>,
+  quizStars: readonly string[],
+  pledgeCount = 0
+): KidSubjectBadge[] {
+  const visited = stamps
+    .map((iso3) => countriesByIso3[iso3])
+    .filter((c): c is CountryMetadata => Boolean(c));
+
+  const uniqueClimateZones = new Set(
+    visited.map((c) => evaluateClimateZoneByLatitude(c.latlng?.[0] ?? 0).id)
+  );
+  const uniqueLanguages = new Set(
+    visited.flatMap((c) => (c.languages ?? []).slice(0, 2))
+  );
+  const landlockedAndCoastal = new Set(
+    visited.map((c) =>
+      !c.landlocked && c.borders.length === 0 ? 'island' : c.landlocked ? 'landlocked' : 'coastal'
+    )
+  );
+
+  return [
+    {
+      id: 'subject-geography',
+      subject: 'Geography',
+      title: 'Terrain Detective',
+      description: 'Explore an island, a coastal country, and a landlocked country.',
+      current: Math.min(3, landlockedAndCoastal.size),
+      target: 3,
+      completed: landlockedAndCoastal.size >= 3,
+    },
+    {
+      id: 'subject-climate',
+      subject: 'Climate Science',
+      title: 'Climate Belt Tracker',
+      description: 'Visit countries across 2 different Earth climate zones.',
+      current: Math.min(2, uniqueClimateZones.size),
+      target: 2,
+      completed: uniqueClimateZones.size >= 2,
+    },
+    {
+      id: 'subject-languages',
+      subject: 'Languages & Culture',
+      title: 'Polyglot Greeter',
+      description: 'Discover countries representing 4 distinct world languages.',
+      current: Math.min(4, uniqueLanguages.size),
+      target: 4,
+      completed: uniqueLanguages.size >= 4,
+    },
+    {
+      id: 'subject-stewardship',
+      subject: 'Earth Science',
+      title: 'Planet Lab Scientist',
+      description: 'Earn 2 quiz stars or make 2 Earth Protector pledges in Planet Lab.',
+      current: Math.min(2, quizStars.length + pledgeCount),
+      target: 2,
+      completed: quizStars.length + pledgeCount >= 2,
+    },
+  ];
+}
+

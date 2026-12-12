@@ -8,6 +8,7 @@ import {
   Contrast,
   EyeOff,
   Factory,
+  FlaskConical,
   Gamepad2,
   GitCompareArrows,
   Globe2,
@@ -57,6 +58,8 @@ import { parseUniversalSearchQuery } from '../utils/intelligenceUtils';
 import type { TopBarPopoverId } from '../utils/atlasPanels';
 import { popoverZoomVariants, tabPanelFadeVariants } from '../utils/motionPresets';
 import { CountryFlag } from './CountryFlag';
+import type { AtlasGameTab } from './AtlasGamesModal';
+import type { PlanetLabTab } from '../utils/kidPlanetLab';
 import { BuiltByCredit } from './BuiltByCredit';
 import { FloatingOverlay, useFloatingBox } from './FloatingOverlay';
 import { PWAInstallButton } from './PWAInstallButton';
@@ -99,7 +102,8 @@ interface TopBarProps {
   kidMode?: boolean;
   gamesOpen?: boolean;
   onToggleKidMode?: () => void;
-  onOpenGames?: (game: 'sprint' | 'trivia') => void;
+  onOpenGames?: (game: AtlasGameTab) => void;
+  onOpenPlanetLab?: (tab?: PlanetLabTab) => void;
   onRefreshLive: () => void;
   onOpenSources: () => void;
   onCopyShareLink: () => Promise<boolean>;
@@ -165,6 +169,7 @@ export function TopBar({
   gamesOpen = false,
   onToggleKidMode,
   onOpenGames,
+  onOpenPlanetLab,
   onRefreshLive,
   onOpenSources,
   onCopyShareLink,
@@ -1096,6 +1101,27 @@ export function TopBar({
                         </button>
                       )}
 
+                      {onOpenPlanetLab && (
+                        <button
+                          type="button"
+                          role="menuitem"
+                          data-testid="open-planet-lab-btn"
+                          onClick={() => {
+                            onClosePopovers();
+                            onOpenPlanetLab();
+                          }}
+                          className="glass-interactive flex flex-col items-start gap-1 rounded-xl border border-slate-900/10 dark:border-white/10 bg-slate-900/[0.025] dark:bg-white/[0.03] p-2.5 text-left hover:border-sky-500/45 transition-colors"
+                        >
+                          <FlaskConical className="h-4 w-4 text-sky-600 dark:text-sky-400" aria-hidden="true" />
+                          <span className="text-xs font-semibold text-slate-950 dark:text-white">
+                            Planet Lab
+                          </span>
+                          <span className="text-[10px] leading-tight text-slate-500 dark:text-slate-400">
+                            Earth science &amp; math
+                          </span>
+                        </button>
+                      )}
+
                       {onOpenGames && (
                         <button
                           type="button"
@@ -1112,7 +1138,7 @@ export function TopBar({
                             Play Games
                           </span>
                           <span className="text-[10px] leading-tight text-slate-500 dark:text-slate-400">
-                            Flag Sprint &amp; Trivia
+                            5 World &amp; Science Games
                           </span>
                         </button>
                       )}

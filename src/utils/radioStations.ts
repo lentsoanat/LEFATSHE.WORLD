@@ -68,8 +68,14 @@ export function isSafeRadioStreamUrl(rawUrl: unknown): boolean {
 const UNSUPPORTED_CODECS = new Set(['WMA', 'WMV', 'ASF', 'REALAUDIO', 'RA', 'UNKNOWN-HLS', 'FLV']);
 const NATIVE_BROWSER_CODECS = new Set(['MP3', 'AAC', 'AAC+', 'OGG', 'OPUS', 'WEBM', 'FLAC']);
 
+export function isHlsStreamUrl(url: string): boolean {
+  return url.trim().toLowerCase().includes('.m3u8');
+}
+
 /**
- * Returns true if an HTML5 <audio> element can natively play this stream across Chromium, Safari, and Firefox.
+ * Returns true if the player can play this stream across Chromium, Safari, and Firefox.
+ * Curated HTTPS HLS streams (codec === 'HLS') are supported via hls.js / native Safari HLS,
+ * while unverified third-party Radio Browser HLS feeds remain excluded to prevent CORS failures.
  */
 export function isBrowserPlayableCodec(
   codec: string | undefined,
@@ -77,9 +83,9 @@ export function isBrowserPlayableCodec(
   hls?: number
 ): boolean {
   if (hls === 1) return false;
-  const lowerUrl = url.toLowerCase();
+  const lowerUrl = url.trim().toLowerCase();
+  const normalized = (codec || '').trim().toUpperCase();
   if (
-    lowerUrl.includes('.m3u8') ||
     lowerUrl.endsWith('.pls') ||
     lowerUrl.endsWith('.m3u') ||
     lowerUrl.endsWith('.asx') ||
@@ -87,7 +93,9 @@ export function isBrowserPlayableCodec(
   ) {
     return false;
   }
-  const normalized = (codec || '').trim().toUpperCase();
+  if (lowerUrl.includes('.m3u8')) {
+    return normalized === 'HLS' && lowerUrl.startsWith('https://');
+  }
   if (!normalized) return true;
   if (UNSUPPORTED_CODECS.has(normalized)) return false;
   if (normalized.includes('HLS')) return false;
@@ -356,6 +364,7 @@ interface CuratedStationSeed {
 const CURATED_BY_ISO2: Record<string, CuratedStationSeed[]> = {
   ZA: [
     { id: 'cur-za-metro', name: 'Metro FM', streamUrl: 'https://playerservices.streamtheworld.com/api/livestream-redirect/METROFMAAC.aac', homepageUrl: 'https://www.metrofm.co.za', state: 'Johannesburg', language: 'English', codec: 'AAC+', bitrateKbps: 48, tags: ['Urban', 'Afropop', 'Hip-Hop'] },
+    { id: 'cur-za-yfm', name: 'YFM 99.2', streamUrl: 'https://streaming.fabrik.fm/yfm/echocast/audio/index.m3u8', homepageUrl: 'https://www.yfm.co.za', state: 'Johannesburg', language: 'English', codec: 'HLS', bitrateKbps: 128, tags: ['Youth', 'Amapiano', 'Hip-Hop'] },
     { id: 'cur-za-1', name: 'Jacaranda FM', streamUrl: 'https://edge.iono.fm/xice/jacarandafm_live_medium.aac', homepageUrl: 'https://www.jacarandafm.com', state: 'Gauteng', language: 'English', codec: 'AAC', bitrateKbps: 96, tags: ['Pop', 'News'] },
     { id: 'cur-za-2', name: '702 Talk Radio', streamUrl: 'https://playerservices.streamtheworld.com/api/livestream-redirect/FM702AAC.aac', homepageUrl: 'https://www.702.co.za', state: 'Johannesburg', language: 'English', codec: 'AAC', bitrateKbps: 64, tags: ['News', 'Current Affairs'] },
     { id: 'cur-za-5fm', name: '5FM', streamUrl: 'https://playerservices.streamtheworld.com/api/livestream-redirect/5FMAAC.aac', homepageUrl: 'https://www.5fm.co.za', state: 'Johannesburg', language: 'English', codec: 'AAC+', bitrateKbps: 48, tags: ['Top 40', 'Youth', 'Pop'] },
@@ -603,7 +612,7 @@ export function getCuratedFallbackStations(iso2: string, countryName: string): R
   const playable = seeds.filter(
     (s) => isSafeRadioStreamUrl(s.streamUrl) && isBrowserPlayableCodec(s.codec, s.streamUrl, 0)
   );
-  return playable.slice(0, DEFAULT_RADIO_STATION_LIMIT).map((s, idx) => ({
+  return playable.slice(0, MAX_RADIO_STATION_LIMIT).map((s, idx) => ({
     id: s.id,
     rank: idx + 1,
     name: s.name,

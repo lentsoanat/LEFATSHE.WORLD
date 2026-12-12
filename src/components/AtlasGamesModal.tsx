@@ -8,9 +8,12 @@ import {
   Flag,
   Flame,
   Gamepad2,
+  Grid2x2,
   Lightbulb,
   Play,
   RotateCcw,
+  Scale,
+  Search,
   SkipForward,
   Sparkles,
   Star,
@@ -63,8 +66,18 @@ import {
   type TriviaScoreState,
 } from '../utils/worldTrivia';
 import { CountryFlag } from './CountryFlag';
+import {
+  DetectiveGameView,
+  HigherLowerGameView,
+  MemoryScienceGameView,
+} from './AtlasExtraGames';
 
-export type AtlasGameTab = 'sprint' | 'trivia';
+export type AtlasGameTab =
+  | 'sprint'
+  | 'trivia'
+  | 'higher-lower'
+  | 'detective'
+  | 'memory-science';
 
 interface AtlasGamesModalProps {
   isOpen: boolean;
@@ -498,87 +511,89 @@ export function AtlasGamesModal({
           >
             {kidMode && <div className="kid-rainbow-ring h-2 w-full shrink-0" aria-hidden="true" />}
 
-            {/* Top Studio Header with 2-Game Switcher */}
-            <div className="flex flex-wrap sm:flex-nowrap items-center justify-between gap-2.5 border-b border-slate-900/10 dark:border-white/10 px-4 py-3.5 sm:px-5">
-              <div className="flex items-center gap-2.5 min-w-0 flex-1">
-                <span
-                  className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-2xl text-white shadow-sm ${
-                    activeGame === 'sprint'
-                      ? 'bg-gradient-to-br from-orange-500 to-rose-500'
-                      : 'bg-gradient-to-br from-violet-500 to-fuchsia-500'
-                  }`}
-                >
-                  <Gamepad2 className="h-5 w-5" aria-hidden="true" />
-                </span>
-                <div className="min-w-0 flex-1">
-                  <h2 className="font-display text-base font-extrabold text-slate-950 dark:text-white leading-tight truncate">
-                    {kidMode ? 'Explorer Arcade' : 'Atlas Games Studio'}
-                  </h2>
-                  <p className="text-[11px] font-medium text-slate-600 dark:text-slate-300 truncate">
-                    {activeGame === 'sprint'
-                      ? 'Match flags & capital cities fast'
-                      : 'Wonders, wildlife & live atlas facts'}
-                  </p>
+            {/* Top Studio Header + Clean 5-Game Switcher Strip */}
+            <div className="border-b border-slate-900/10 dark:border-white/10 px-4 pt-3.5 pb-3 sm:px-5 space-y-3">
+              <div className="flex items-center justify-between gap-2.5">
+                <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                  <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-sky-600 text-white shadow-sm">
+                    <Gamepad2 className="h-5 w-5" aria-hidden="true" />
+                  </span>
+                  <div className="min-w-0 flex-1">
+                    <h2 className="font-display text-base font-extrabold text-slate-950 dark:text-white leading-tight truncate">
+                      {kidMode ? 'Explorer Arcade · 5 World Games' : 'Atlas Games Studio · 5 World Games'}
+                    </h2>
+                    <p className="text-[11px] font-medium text-slate-600 dark:text-slate-300 truncate">
+                      {activeGame === 'sprint'
+                        ? 'Match flags & capital cities fast'
+                        : activeGame === 'trivia'
+                          ? 'Wonders, wildlife & live atlas facts'
+                          : activeGame === 'higher-lower'
+                            ? 'Compare live population, area & GDP across nations'
+                            : activeGame === 'detective'
+                              ? 'Solve 3-clue mystery nations & border neighbor cases'
+                              : 'Flip flag memory cards & ace Earth science challenges'}
+                    </p>
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => setSoundEnabled((v) => !v)}
+                    aria-label={soundEnabled ? 'Mute game sounds' : 'Unmute game sounds'}
+                    title={soundEnabled ? 'Sound effects ON' : 'Sound effects OFF'}
+                    className="flex h-9 w-9 items-center justify-center rounded-xl border border-slate-900/12 dark:border-white/12 bg-white/80 dark:bg-white/[0.06] text-slate-700 dark:text-slate-200 hover:bg-slate-900/10"
+                  >
+                    {soundEnabled ? <Volume2 className="h-4 w-4" /> : <VolumeX className="h-4 w-4" />}
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={onClose}
+                    aria-label="Close games studio"
+                    data-testid="close-games-modal-btn"
+                    className="flex h-9 w-9 items-center justify-center rounded-xl border border-slate-900/12 dark:border-white/12 bg-white/80 dark:bg-white/[0.06] text-slate-700 dark:text-slate-200 hover:bg-slate-900/10"
+                  >
+                    <X className="h-4 w-4" />
+                  </button>
                 </div>
               </div>
 
-              <div className="flex items-center gap-2 shrink-0">
-                <div
-                  role="tablist"
-                  aria-label="Choose Atlas game"
-                  className="flex items-center rounded-xl border border-slate-900/12 dark:border-white/12 bg-slate-900/[0.05] dark:bg-slate-950/60 p-0.5"
-                >
-                  <button
-                    type="button"
-                    role="tab"
-                    aria-selected={activeGame === 'sprint'}
-                    data-testid="game-tab-sprint"
-                    onClick={() => setActiveGame('sprint')}
-                    className={`flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-bold transition-colors whitespace-nowrap ${
-                      activeGame === 'sprint'
-                        ? 'bg-gradient-to-r from-orange-500 to-rose-500 text-white shadow-sm'
-                        : 'text-slate-700 dark:text-slate-300 hover:text-slate-950 dark:hover:text-white'
-                    }`}
-                  >
-                    <Flag className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                    <span>Flag &amp; Capital Sprint</span>
-                  </button>
-                  <button
-                    type="button"
-                    role="tab"
-                    aria-selected={activeGame === 'trivia'}
-                    data-testid="game-tab-trivia"
-                    onClick={() => setActiveGame('trivia')}
-                    className={`flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-bold transition-colors whitespace-nowrap ${
-                      activeGame === 'trivia'
-                        ? 'bg-gradient-to-r from-violet-500 to-fuchsia-500 text-white shadow-sm'
-                        : 'text-slate-700 dark:text-slate-300 hover:text-slate-950 dark:hover:text-white'
-                    }`}
-                  >
-                    <Brain className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                    <span>World Trivia</span>
-                  </button>
-                </div>
-
-                <button
-                  type="button"
-                  onClick={() => setSoundEnabled((v) => !v)}
-                  aria-label={soundEnabled ? 'Mute game sounds' : 'Unmute game sounds'}
-                  title={soundEnabled ? 'Sound effects ON' : 'Sound effects OFF'}
-                  className="flex h-8 w-8 items-center justify-center rounded-xl border border-slate-900/12 dark:border-white/12 bg-white/75 dark:bg-white/[0.06] text-slate-700 dark:text-slate-200 hover:bg-slate-900/10"
-                >
-                  {soundEnabled ? <Volume2 className="h-4 w-4" /> : <VolumeX className="h-4 w-4" />}
-                </button>
-
-                <button
-                  type="button"
-                  onClick={onClose}
-                  aria-label="Close games studio"
-                  data-testid="close-games-modal-btn"
-                  className="flex h-8 w-8 items-center justify-center rounded-xl border border-slate-900/12 dark:border-white/12 bg-white/75 dark:bg-white/[0.06] text-slate-700 dark:text-slate-200 hover:bg-slate-900/10"
-                >
-                  <X className="h-4 w-4" />
-                </button>
+              <div
+                role="tablist"
+                aria-label="Choose Atlas game"
+                className="flex items-center gap-1 overflow-x-auto rounded-xl border border-slate-900/10 dark:border-white/10 bg-slate-900/[0.04] dark:bg-slate-950/50 p-1 atlas-scroll"
+              >
+                {(
+                  [
+                    { id: 'sprint', label: 'Flag Sprint', icon: Flag },
+                    { id: 'trivia', label: 'World Trivia', icon: Brain },
+                    { id: 'higher-lower', label: 'Higher / Lower', icon: Scale },
+                    { id: 'detective', label: 'Geo Detective', icon: Search },
+                    { id: 'memory-science', label: 'Memory & Science', icon: Grid2x2 },
+                  ] as const
+                ).map((tab) => {
+                  const Icon = tab.icon;
+                  const active = activeGame === tab.id;
+                  return (
+                    <button
+                      key={tab.id}
+                      type="button"
+                      role="tab"
+                      aria-selected={active}
+                      data-testid={`game-tab-${tab.id}`}
+                      onClick={() => setActiveGame(tab.id)}
+                      className={`flex h-9 shrink-0 items-center gap-1.5 rounded-lg px-3 text-xs font-bold transition-all whitespace-nowrap ${
+                        active
+                          ? 'bg-sky-600 text-white shadow-sm'
+                          : 'text-slate-700 dark:text-slate-300 hover:bg-white/70 dark:hover:bg-white/10 hover:text-slate-950 dark:hover:text-white'
+                      }`}
+                    >
+                      <Icon className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                      <span>{tab.label}</span>
+                    </button>
+                  );
+                })}
               </div>
             </div>
 
@@ -1502,6 +1517,54 @@ export function AtlasGamesModal({
                     </div>
                   )}
                 </>
+              )}
+
+              {/* ============================================================
+                  GAME 3: HIGHER OR LOWER — GLOBAL STAT SHOWDOWN
+                 ============================================================ */}
+              {activeGame === 'higher-lower' && (
+                <HigherLowerGameView
+                  kidMode={kidMode}
+                  defaultRegion={defaultRegion}
+                  soundEnabled={soundEnabled}
+                  countries={countries}
+                  countriesByIso3={countriesByIso3}
+                  overviewByIso3={overviewByIso3}
+                  onExploreCountry={onExploreCountry}
+                  onClose={onClose}
+                />
+              )}
+
+              {/* ============================================================
+                  GAME 4: GEO DETECTIVE (3-CLUE MYSTERY & BORDER DETECTIVE)
+                 ============================================================ */}
+              {activeGame === 'detective' && (
+                <DetectiveGameView
+                  kidMode={kidMode}
+                  defaultRegion={defaultRegion}
+                  soundEnabled={soundEnabled}
+                  countries={countries}
+                  countriesByIso3={countriesByIso3}
+                  overviewByIso3={overviewByIso3}
+                  onExploreCountry={onExploreCountry}
+                  onClose={onClose}
+                />
+              )}
+
+              {/* ============================================================
+                  GAME 5: FLAG MEMORY MATCH & PLANET SCIENCE QUIZ
+                 ============================================================ */}
+              {activeGame === 'memory-science' && (
+                <MemoryScienceGameView
+                  kidMode={kidMode}
+                  defaultRegion={defaultRegion}
+                  soundEnabled={soundEnabled}
+                  countries={countries}
+                  countriesByIso3={countriesByIso3}
+                  overviewByIso3={overviewByIso3}
+                  onExploreCountry={onExploreCountry}
+                  onClose={onClose}
+                />
               )}
             </div>
           </motion.div>

@@ -3609,14 +3609,16 @@ export async function createExpressApp(options?: {
       }
 
       let source: CountryRadioPayload['source'] = 'radio-browser';
+      let stationLimit = DEFAULT_RADIO_STATION_LIMIT;
       if (iso2) {
         const curated = getCuratedFallbackStations(iso2, countryName);
+        stationLimit = Math.max(DEFAULT_RADIO_STATION_LIMIT, curated.length);
         if (ranked.length === 0 && curated.length > 0) {
           ranked = curated;
           source = 'curated-fallback';
         } else if (curated.length > 0) {
-          // Always prioritize live-verified flagship stations (e.g. Metro FM in ZA) and top up with live Radio Browser stations
-          ranked = mergeWithCuratedStations(curated, ranked, DEFAULT_RADIO_STATION_LIMIT);
+          // Always prioritize live-verified flagship stations (e.g. Metro FM & YFM 99.2 in ZA) and top up with live Radio Browser stations
+          ranked = mergeWithCuratedStations(curated, ranked, stationLimit);
         }
       }
 
@@ -3624,7 +3626,7 @@ export async function createExpressApp(options?: {
         iso2,
         iso3,
         countryName,
-        stations: ranked.slice(0, DEFAULT_RADIO_STATION_LIMIT),
+        stations: ranked.slice(0, stationLimit),
         source,
         fetchedAt: new Date().toISOString(),
       };

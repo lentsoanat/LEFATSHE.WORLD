@@ -7,7 +7,9 @@ import {
   EyeOff,
   Factory,
   Flag,
+  FlaskConical,
   GitCompareArrows,
+  Grid2x2,
   Info,
   Layers,
   Link2,
@@ -16,6 +18,8 @@ import {
   Orbit,
   Radio,
   RefreshCw,
+  Scale,
+  Search,
   Shuffle,
   SlidersHorizontal,
   Smile,
@@ -43,6 +47,8 @@ import {
 import { AnimatedMetricValue } from './AnimatedMetricValue';
 import { CountryFlag } from './CountryFlag';
 import { MobileBottomSheet } from './MobileBottomSheet';
+import type { AtlasGameTab } from './AtlasGamesModal';
+import type { PlanetLabTab } from '../utils/kidPlanetLab';
 import { PWAInstallButton } from './PWAInstallButton';
 
 interface MobileCommandDockProps {
@@ -82,7 +88,8 @@ interface MobileCommandDockProps {
   onRefreshLive: () => void;
   kidMode?: boolean;
   onToggleKidMode?: () => void;
-  onOpenGames?: (game: 'sprint' | 'trivia') => void;
+  onOpenGames?: (game: AtlasGameTab) => void;
+  onOpenPlanetLab?: (tab?: PlanetLabTab) => void;
   pinnedCount?: number;
   onOpenDailyDesk?: () => void;
   onReplayIntro?: () => void;
@@ -130,6 +137,7 @@ export function MobileCommandDock({
   kidMode = false,
   onToggleKidMode,
   onOpenGames,
+  onOpenPlanetLab,
   pinnedCount = 0,
   onOpenDailyDesk,
   onReplayIntro,
@@ -428,8 +436,30 @@ export function MobileCommandDock({
         onClose={onCloseSheet}
       >
         <div className="space-y-3">
-          {/* Primary Analytical & Arcade Studios */}
+          {/* Primary Analytical, Planet Lab & Arcade Studios */}
           <div className="grid grid-cols-1 gap-2">
+            {onOpenPlanetLab && (
+              <button
+                type="button"
+                data-testid="mobile-tool-planet-lab"
+                onClick={() => {
+                  onCloseSheet();
+                  onOpenPlanetLab();
+                }}
+                className="flex min-h-[54px] items-center gap-3 rounded-2xl border border-sky-500/35 bg-sky-500/12 px-3.5 py-2.5 text-left"
+              >
+                <FlaskConical className="h-5 w-5 shrink-0 text-sky-600 dark:text-sky-400" aria-hidden="true" />
+                <div className="min-w-0">
+                  <div className="text-xs font-extrabold text-slate-950 dark:text-white leading-tight">
+                    Planet Lab: Earth Science &amp; Math
+                  </div>
+                  <div className="truncate text-[10.5px] text-slate-600 dark:text-slate-300">
+                    Inside Earth, seasons, tectonics, sky, oceans &amp; distance
+                  </div>
+                </div>
+              </button>
+            )}
+
             {onOpenGames && (
               <div className="grid grid-cols-2 gap-2">
                 <button
@@ -439,9 +469,9 @@ export function MobileCommandDock({
                     onCloseSheet();
                     onOpenGames('sprint');
                   }}
-                  className="flex min-h-[56px] items-center gap-2.5 rounded-2xl border border-orange-500/35 bg-gradient-to-br from-orange-500/14 to-rose-500/12 px-3 py-2.5 text-left"
+                  className="flex min-h-[54px] items-center gap-2.5 rounded-2xl border border-orange-500/35 bg-orange-500/10 px-3 py-2 text-left"
                 >
-                  <Flag className="h-5 w-5 shrink-0 text-orange-500" aria-hidden="true" />
+                  <Flag className="h-4 w-4 shrink-0 text-orange-500" aria-hidden="true" />
                   <div className="min-w-0">
                     <div className="text-xs font-extrabold text-slate-950 dark:text-white leading-tight">
                       Flag Sprint
@@ -458,15 +488,69 @@ export function MobileCommandDock({
                     onCloseSheet();
                     onOpenGames('trivia');
                   }}
-                  className="flex min-h-[56px] items-center gap-2.5 rounded-2xl border border-violet-500/35 bg-gradient-to-br from-violet-500/14 to-fuchsia-500/12 px-3 py-2.5 text-left"
+                  className="flex min-h-[54px] items-center gap-2.5 rounded-2xl border border-violet-500/35 bg-violet-500/10 px-3 py-2 text-left"
                 >
-                  <Brain className="h-5 w-5 shrink-0 text-violet-500" aria-hidden="true" />
+                  <Brain className="h-4 w-4 shrink-0 text-violet-500" aria-hidden="true" />
                   <div className="min-w-0">
                     <div className="text-xs font-extrabold text-slate-950 dark:text-white leading-tight">
                       World Trivia
                     </div>
                     <div className="truncate text-[10.5px] text-slate-600 dark:text-slate-300">
                       Wonders &amp; facts
+                    </div>
+                  </div>
+                </button>
+                <button
+                  type="button"
+                  data-testid="mobile-tool-higher-lower"
+                  onClick={() => {
+                    onCloseSheet();
+                    onOpenGames('higher-lower');
+                  }}
+                  className="flex min-h-[54px] items-center gap-2.5 rounded-2xl border border-sky-500/35 bg-sky-500/10 px-3 py-2 text-left"
+                >
+                  <Scale className="h-4 w-4 shrink-0 text-sky-600 dark:text-sky-400" aria-hidden="true" />
+                  <div className="min-w-0">
+                    <div className="text-xs font-extrabold text-slate-950 dark:text-white leading-tight">
+                      Higher / Lower
+                    </div>
+                    <div className="truncate text-[10.5px] text-slate-600 dark:text-slate-300">
+                      Stat showdown
+                    </div>
+                  </div>
+                </button>
+                <button
+                  type="button"
+                  data-testid="mobile-tool-detective"
+                  onClick={() => {
+                    onCloseSheet();
+                    onOpenGames('detective');
+                  }}
+                  className="flex min-h-[54px] items-center gap-2.5 rounded-2xl border border-emerald-500/35 bg-emerald-500/10 px-3 py-2 text-left"
+                >
+                  <Search className="h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
+                  <div className="min-w-0">
+                    <div className="text-xs font-extrabold text-slate-950 dark:text-white leading-tight">
+                      Geo Detective
+                    </div>
+                    <div className="truncate text-[10.5px] text-slate-600 dark:text-slate-300">
+                      Clues &amp; borders
+                    </div>
+                  </div>
+                </button>
+                <button
+                  type="button"
+                  data-testid="mobile-tool-memory-science"
+                  onClick={() => {
+                    onCloseSheet();
+                    onOpenGames('memory-science');
+                  }}
+                  className="col-span-2 flex min-h-[50px] items-center gap-2.5 rounded-2xl border border-amber-500/35 bg-amber-500/10 px-3 py-2 text-left"
+                >
+                  <Grid2x2 className="h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" aria-hidden="true" />
+                  <div className="min-w-0">
+                    <div className="text-xs font-extrabold text-slate-950 dark:text-white leading-tight">
+                      Flag Memory Match &amp; Planet Science Quiz
                     </div>
                   </div>
                 </button>
