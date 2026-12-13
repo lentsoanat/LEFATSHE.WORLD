@@ -471,7 +471,10 @@ export function WeatherDisruptionsPanel({
               aria-label="Live ocean turmoil and global weather hazard watch"
               ref={panelRef}
               data-testid="weather-disruptions-panel"
-              style={{ bottom: `${desktopBottomPx}px`, maxHeight: desktopMaxHeightCss }}
+              style={{
+                bottom: `${desktopBottomPx}px`,
+                maxHeight: `min(${desktopMaxHeightCss}, calc(100dvh - var(--atlas-hud-top) - 14rem))`,
+              }}
               className="pointer-events-auto fixed right-[4.5rem] z-30 flex w-[360px] max-w-[calc(100vw-6rem)] flex-col overflow-hidden rounded-2xl liquid-glass modal-luminous-shell transition-[bottom] duration-200"
             >
               {/* Desktop Header */}

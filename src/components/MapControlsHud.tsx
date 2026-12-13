@@ -1361,10 +1361,10 @@ export function MapControlsHud({
             animate="visible"
             exit="exit"
             aria-label="Map projection and zoom navigation"
-            className={`pointer-events-none fixed top-[var(--atlas-hud-top)] z-20 flex flex-col items-end gap-2 ${
+            className={`pointer-events-none fixed z-20 flex flex-col items-end gap-2 ${
               drawerOpen
-                ? 'right-[calc(var(--safe-right)+0.75rem)] sm:right-[calc(var(--safe-right)+1rem)] lg:right-[616px]'
-                : 'right-[calc(var(--safe-right)+0.75rem)] sm:right-[calc(var(--safe-right)+1rem)]'
+                ? 'top-[var(--atlas-hud-top)] right-[calc(var(--safe-right)+0.75rem)] sm:right-[calc(var(--safe-right)+1rem)] lg:bottom-[max(1rem,env(safe-area-inset-bottom))] lg:left-[calc(var(--safe-left)+1rem)] lg:right-auto lg:top-auto min-[1680px]:bottom-auto min-[1680px]:left-auto min-[1680px]:top-[var(--atlas-hud-top)] min-[1680px]:right-[616px]'
+                : 'top-[var(--atlas-hud-top)] right-[calc(var(--safe-right)+0.75rem)] sm:right-[calc(var(--safe-right)+1rem)]'
             }`}
           >
             {/* Modern Segmented 2D | 3D Projection Switcher with Sliding Active Pill */}
