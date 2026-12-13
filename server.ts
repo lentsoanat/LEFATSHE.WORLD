@@ -6,6 +6,7 @@ import { lookup as dnsLookup } from 'node:dns/promises';
 import { Readable } from 'node:stream';
 import type { ReadableStream as NodeWebReadableStream } from 'node:stream/web';
 import { fileURLToPath } from 'node:url';
+import { rewriteLinkPreviewUrl } from './src/server/linkPreview.ts';
 import {
   buildSafePreviewQueryString,
   escapeHtml,
@@ -839,6 +840,11 @@ export async function createExpressApp(options?: {
   const httpServer = options?.httpServer;
   const app = express();
   app.use(express.json({ limit: '64kb' }));
+  app.use((req, _res, next) => {
+    const previewUrl = rewriteLinkPreviewUrl(req.url, req.headers['user-agent']);
+    if (previewUrl) req.url = previewUrl;
+    next();
+  });
 
   app.use((req, res, next) => {
     if (req.method === 'POST' && AI_POST_PATHS.has(req.path)) {
@@ -1112,6 +1118,7 @@ export async function createExpressApp(options?: {
       'rail',
       'cables',
       'mapType',
+      'theme',
       'kid',
       'panel',
       'cmp',
@@ -1140,6 +1147,9 @@ export async function createExpressApp(options?: {
 <meta property="og:title" content="${title}"/>
 <meta property="og:description" content="${description}"/>
 <meta property="og:image" content="${image}"/>
+<meta property="og:image:type" content="image/png"/>
+<meta property="og:image:width" content="1200"/>
+<meta property="og:image:height" content="630"/>
 <meta name="twitter:card" content="summary_large_image"/>
 <meta name="twitter:title" content="${title}"/>
 <meta name="twitter:description" content="${description}"/>
@@ -1160,9 +1170,7 @@ export async function createExpressApp(options?: {
     const description = escapeHtml(
       `Open this ${rawMetric} view of ${rawCountry} on the Africa-first public atlas.`
     );
-    const image = escapeHtml(
-      `${origin}/api/og?country=${encodeURIComponent(rawCountry)}&metric=${encodeURIComponent(rawMetric)}`
-    );
+    const image = escapeHtml(`${origin}/og.png`);
     const safeCanonicalUrl = escapeHtml(canonicalUrl);
     const safeAtlasPath = escapeHtml(atlasPath);
     res.send(`<!doctype html><html><head>
@@ -1175,6 +1183,9 @@ export async function createExpressApp(options?: {
 <meta property="og:title" content="${title}"/>
 <meta property="og:description" content="${description}"/>
 <meta property="og:image" content="${image}"/>
+<meta property="og:image:type" content="image/png"/>
+<meta property="og:image:width" content="1200"/>
+<meta property="og:image:height" content="630"/>
 <meta name="twitter:card" content="summary_large_image"/>
 <meta name="twitter:title" content="${title}"/>
 <meta name="twitter:description" content="${description}"/>

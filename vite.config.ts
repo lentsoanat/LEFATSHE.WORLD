@@ -228,7 +228,16 @@ export default defineConfig(() => {
       },
     ],
     resolve: {
-      dedupe: ['react', 'react-dom', 'react/jsx-runtime', 'react/jsx-dev-runtime'],
+      dedupe: [
+        'react',
+        'react-dom',
+        'react/jsx-runtime',
+        'react/jsx-dev-runtime',
+        // One d3-selection copy so d3-transition's prototype patch lands on
+        // the selection the Industries chart actually uses.
+        'd3-selection',
+        'd3-transition',
+      ],
       alias: {
         '@': path.resolve(import.meta.dirname, '.'),
       },
@@ -244,6 +253,8 @@ export default defineConfig(() => {
         'lucide-react',
         'd3',
         'd3-geo',
+        'd3-selection',
+        'd3-transition',
         'hls.js',
         'recharts',
         'three',
@@ -257,6 +268,12 @@ export default defineConfig(() => {
           codeSplitting: {
             groups: [
               { name: 'three', test: /node_modules[\\/]three[\\/]/ },
+              {
+                // Keep the selection prototype and its transition patch in one
+                // chunk so the Industries tab cannot run before the patch.
+                name: 'd3-motion',
+                test: /node_modules[\\/](d3-selection|d3-transition)[\\/]/,
+              },
               {
                 name: 'charts',
                 test: /node_modules[\\/](recharts|d3-shape|d3-scale|d3-array)[\\/]/,
