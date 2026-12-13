@@ -17,6 +17,12 @@ export const PLANET_ASSEMBLY_DURATION_MS = 3000;
 export const SOLAR_HANDOFF_ASSEMBLY_PREROLL = 0.125;
 
 /**
+ * Earliest normalized progress at which aviation paths may begin revealing —
+ * strictly after every continent piece has finished plugging into place (endT <= 0.85).
+ */
+export const AVIATION_REVEAL_START_T = 0.86;
+
+/**
  * Computes Earth's live D3 orthographic longitude rotation (`rotation3d[0]`) during
  * continent assembly so the planet rotates continuously eastward at the exact same
  * natural speed as the Atlas Play / Auto-Spin button.
@@ -89,6 +95,8 @@ export interface PlanetEvolutionStage {
   atmosphereBloom: number;
   /** Radial evolution wave radius factor in [0, 1.35] sweeping from sunlit center to limb. */
   evolutionWaveRadius: number;
+  /** Post-assembly aviation & corridor reveal factor in [0, 1] (strictly 0 until all continents are seated). */
+  aviationRevealAlpha: number;
 }
 
 export function clamp01(v: number): number {
@@ -475,6 +483,17 @@ export function computeAssemblyThreeRevealAlpha(globalProgress: number): number 
 }
 
 /**
+ * Computes post-assembly aviation path reveal alpha in [0, 1].
+ * Strictly returns 0 while any continent is still flying in or plugging into place
+ * (globalProgress <= AVIATION_REVEAL_START_T), then eases smoothly to 1 once settled.
+ */
+export function computePostAssemblyAviationReveal(globalProgress: number): number {
+  const g = clamp01(globalProgress);
+  if (g <= AVIATION_REVEAL_START_T) return 0;
+  return smootherStep((g - AVIATION_REVEAL_START_T) / (1 - AVIATION_REVEAL_START_T));
+}
+
+/**
  * Evaluates all synchronized planetary evolution channels (primordial sphere breathing,
  * lossless glossy-ball-to-3D-Earth handoff, atmosphere bloom, and invisible SVG handoff)
  * at normalized globalProgress in [0, 1].
@@ -503,6 +522,7 @@ export function evaluatePlanetEvolutionStage(
   const atmosphereBloom = bloomSin * bloomSin;
 
   const evolutionWaveRadius = smootherStep(clamp01((g - 0.48) / 0.40)) * 1.32;
+  const aviationRevealAlpha = computePostAssemblyAviationReveal(g);
 
   return {
     sphereScale,
@@ -512,6 +532,7 @@ export function evaluatePlanetEvolutionStage(
     canvasAlpha,
     atmosphereBloom,
     evolutionWaveRadius,
+    aviationRevealAlpha,
   };
 }
 

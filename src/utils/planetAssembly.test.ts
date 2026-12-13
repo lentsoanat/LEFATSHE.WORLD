@@ -2,11 +2,13 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import type { Feature, Polygon } from 'geojson';
 import {
+  AVIATION_REVEAL_START_T,
   PLANET_ASSEMBLY_DURATION_MS,
   SOLAR_HANDOFF_ASSEMBLY_PREROLL,
   buildPlanetAssemblyPlan,
   computeAssemblyThreeRevealAlpha,
   computeOffViewportLaunchDistance,
+  computePostAssemblyAviationReveal,
   computeRotatingAssemblyLambda,
   easeMagneticSnap,
   evaluateCountryAssemblyFrame,
@@ -305,6 +307,39 @@ describe('planetAssembly', () => {
     assert.equal(endStage.threeRevealAlpha, 1);
     assert.equal(endStage.svgHandoffAlpha, 1);
     assert.equal(endStage.canvasAlpha, 0);
+    assert.equal(endStage.aviationRevealAlpha, 1);
+  });
+
+  it('keeps aviation paths strictly hidden until every continent piece has settled into place', () => {
+    const features = [
+      makeBoxFeature(-95, 38, 'North America'),
+      makeBoxFeature(-58, -14, 'South America'),
+      makeBoxFeature(15, 48, 'Europe'),
+      makeBoxFeature(24, 2, 'Africa'),
+      makeBoxFeature(98, 34, 'Asia'),
+      makeBoxFeature(134, -25, 'Australia'),
+      makeBoxFeature(-150, -30, 'Far Backside'),
+    ];
+    const plan = buildPlanetAssemblyPlan(features, [20, 10]);
+    const latestContinentEndT = Math.max(...plan.map((p) => p.endT));
+
+    assert.ok(
+      AVIATION_REVEAL_START_T > latestContinentEndT,
+      `Expected aviation reveal (${AVIATION_REVEAL_START_T}) strictly after all continents settle (${latestContinentEndT})`
+    );
+    assert.equal(computePostAssemblyAviationReveal(0), 0);
+    assert.equal(computePostAssemblyAviationReveal(latestContinentEndT), 0);
+    assert.equal(computePostAssemblyAviationReveal(AVIATION_REVEAL_START_T), 0);
+
+    const midAviation = computePostAssemblyAviationReveal(0.93);
+    assert.ok(midAviation > 0.25 && midAviation < 0.75, `Expected smooth post-assembly ease, got ${midAviation}`);
+    assert.equal(computePostAssemblyAviationReveal(1), 1);
+
+    // Evolution stage mirrors this invariant
+    assert.equal(evaluatePlanetEvolutionStage(0.5, true).aviationRevealAlpha, 0);
+    assert.equal(evaluatePlanetEvolutionStage(0.85, true).aviationRevealAlpha, 0);
+    assert.ok(evaluatePlanetEvolutionStage(0.94, true).aviationRevealAlpha > 0.3);
+    assert.equal(evaluatePlanetEvolutionStage(1, true).aviationRevealAlpha, 1);
   });
 });
 

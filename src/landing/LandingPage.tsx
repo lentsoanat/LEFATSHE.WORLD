@@ -521,7 +521,6 @@ export default function LandingPage() {
   const [pulseError, setPulseError] = useState<string | null>(null);
   const [pulseLoading, setPulseLoading] = useState(false);
   const [theme, setTheme] = useState<VisualTheme>(readStoredTheme);
-  const [scrollProgress, setScrollProgress] = useState(0);
   const [activeSection, setActiveSection] = useState<string>('');
   const [launchingAtlas, setLaunchingAtlas] = useState<'light' | 'dark' | null>(null);
   const [countryQuery, setCountryQuery] = useState('');
@@ -537,6 +536,7 @@ export default function LandingPage() {
   const [clockNow, setClockNow] = useState(() => new Date());
   const launchTimerRef = useRef<number | null>(null);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
+  const scrollProgressBarRef = useRef<HTMLDivElement | null>(null);
   const catalogFetchStartedRef = useRef(false);
   const light = theme === 'light';
 
@@ -566,32 +566,61 @@ export default function LandingPage() {
     return () => window.clearInterval(id);
   }, []);
 
-  // Track scroll progress bar + active header section smoothly
+  // Track scroll progress bar via compositor-only DOM ref (zero React re-renders per scroll frame) + active header section
   useEffect(() => {
     let frameId = 0;
+    let cachedMaxScroll = Math.max(1, document.documentElement.scrollHeight - window.innerHeight);
+    let sectionTops: Array<{ id: string; top: number }> = [];
+
+    const measureLayout = () => {
+      cachedMaxScroll = Math.max(1, document.documentElement.scrollHeight - window.innerHeight);
+      const scrollYNow = window.scrollY || document.documentElement.scrollTop || 0;
+      const nextTops: Array<{ id: string; top: number }> = [];
+      for (const item of NAV_SECTIONS) {
+        const el = document.getElementById(item.id);
+        if (el) {
+          nextTops.push({ id: item.id, top: el.getBoundingClientRect().top + scrollYNow });
+        }
+      }
+      sectionTops = nextTops;
+    };
+
     const syncScrollUi = () => {
       frameId = 0;
       const y = window.scrollY || document.documentElement.scrollTop || 0;
-      const maxScroll = Math.max(1, document.documentElement.scrollHeight - window.innerHeight);
-      setScrollProgress(Math.min(1, Math.max(0, y / maxScroll)));
+      const progress = Math.min(1, Math.max(0, y / cachedMaxScroll));
+      if (scrollProgressBarRef.current) {
+        scrollProgressBarRef.current.style.transform = `scaleX(${progress.toFixed(4)})`;
+      }
 
       let current = '';
-      for (const item of NAV_SECTIONS) {
-        const el = document.getElementById(item.id);
-        if (!el) continue;
-        const top = el.getBoundingClientRect().top;
-        if (top <= 160) current = item.id;
+      const thresholdY = y + 160;
+      for (let i = 0; i < sectionTops.length; i++) {
+        if (sectionTops[i].top <= thresholdY) {
+          current = sectionTops[i].id;
+        }
       }
-      setActiveSection(current);
+      setActiveSection((prev) => (prev === current ? prev : current));
     };
 
     const onScroll = () => {
       if (!frameId) frameId = requestAnimationFrame(syncScrollUi);
     };
+    const onResize = () => {
+      measureLayout();
+      syncScrollUi();
+    };
+
+    measureLayout();
     syncScrollUi();
+    // Re-measure once after lazy sections / fonts settle
+    const settleTimer = window.setTimeout(onResize, 650);
     window.addEventListener('scroll', onScroll, { passive: true });
+    window.addEventListener('resize', onResize, { passive: true });
     return () => {
+      window.clearTimeout(settleTimer);
       window.removeEventListener('scroll', onScroll);
+      window.removeEventListener('resize', onResize);
       if (frameId) cancelAnimationFrame(frameId);
     };
   }, []);
@@ -1003,8 +1032,9 @@ export default function LandingPage() {
         {/* Smooth Compositor-Only Scroll Progress Hairline */}
         <div aria-hidden="true" className="h-[2px] w-full overflow-hidden bg-transparent">
           <div
-            className="h-full w-full origin-left bg-gradient-to-r from-cyan-400 via-sky-400 to-emerald-400 transition-transform duration-100 ease-out"
-            style={{ transform: `scaleX(${scrollProgress})` }}
+            ref={scrollProgressBarRef}
+            className="h-full w-full origin-left bg-gradient-to-r from-cyan-400 via-sky-400 to-emerald-400 will-change-transform"
+            style={{ transform: 'scaleX(0)' }}
           />
         </div>
       </header>

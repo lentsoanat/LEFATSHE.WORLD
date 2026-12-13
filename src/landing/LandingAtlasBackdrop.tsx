@@ -13,6 +13,10 @@ import {
   type HeatmapPulseConfig,
   type HeatmapPulseSchedulerState,
 } from '../utils/globeHeatmapPulse';
+import {
+  createPhotorealLandingGlobeRenderer,
+  type PhotorealLandingGlobeRenderer,
+} from './photorealGlobeRenderer';
 
 const LANDING_HEATMAP_CONFIG: HeatmapPulseConfig = {
   minDurationMs: 560,
@@ -261,14 +265,19 @@ export function LandingAtlasBackdrop({
     });
 
     let scrollY = window.scrollY || 0;
-    let scrollProgress = 0;
+    let cachedMaxScroll = Math.max(1, document.documentElement.scrollHeight - window.innerHeight);
+    let scrollProgress = Math.min(1, Math.max(0, scrollY / cachedMaxScroll));
     const readScroll = () => {
       scrollY = window.scrollY || document.documentElement.scrollTop || 0;
-      const maxScroll = Math.max(1, document.documentElement.scrollHeight - window.innerHeight);
-      scrollProgress = Math.min(1, Math.max(0, scrollY / maxScroll));
+      scrollProgress = Math.min(1, Math.max(0, scrollY / cachedMaxScroll));
+    };
+    const refreshScrollBounds = () => {
+      cachedMaxScroll = Math.max(1, document.documentElement.scrollHeight - window.innerHeight);
+      readScroll();
     };
     readScroll();
     window.addEventListener('scroll', readScroll, { passive: true });
+    window.addEventListener('resize', refreshScrollBounds, { passive: true });
 
     let idleLon = 0;
     let currentLon = -18 + scrollY * 0.095;
@@ -277,6 +286,17 @@ export function LandingAtlasBackdrop({
     let lastDrawTime = 0;
     let rafId = 0;
     let isHidden = document.hidden;
+
+    // Lazily created WebGL2 photorealistic NASA Blue Marble renderer for Satellite view (zero overhead in Dark/Light modes)
+    let photorealRenderer: PhotorealLandingGlobeRenderer | null = null;
+    let photorealInitAttempted = false;
+    const ensurePhotorealRenderer = () => {
+      if (!photorealInitAttempted) {
+        photorealInitAttempted = true;
+        photorealRenderer = createPhotorealLandingGlobeRenderer();
+      }
+      return photorealRenderer;
+    };
 
     const renderFrame = (now: number) => {
       if (disposed) return;
@@ -346,66 +366,89 @@ export function LandingAtlasBackdrop({
         }
       }
 
-      // Outer atmospheric Rayleigh scattering halo (stronger on the sunlit upper-left horizon)
-      const halo = ctx.createRadialGradient(
-        cx - radius * 0.14,
-        cy - radius * 0.14,
-        radius * 0.84,
-        cx,
-        cy,
-        radius * 1.28
-      );
-      if (isLight) {
-        halo.addColorStop(0, 'rgba(14, 165, 233, 0.24)');
-        halo.addColorStop(0.45, 'rgba(56, 189, 248, 0.10)');
-        halo.addColorStop(1, 'rgba(56, 189, 248, 0)');
-      } else if (isSat) {
-        halo.addColorStop(0, 'rgba(56, 189, 248, 0.48)');
-        halo.addColorStop(0.38, 'rgba(14, 165, 233, 0.20)');
-        halo.addColorStop(0.7, 'rgba(30, 64, 175, 0.06)');
-        halo.addColorStop(1, 'rgba(14, 165, 233, 0)');
-      } else {
-        halo.addColorStop(0, 'rgba(34, 211, 238, 0.34)');
-        halo.addColorStop(0.44, 'rgba(14, 165, 233, 0.13)');
-        halo.addColorStop(1, 'rgba(14, 165, 233, 0)');
-      }
-      ctx.fillStyle = halo;
-      ctx.beginPath();
-      ctx.arc(cx, cy, radius * 1.28, 0, Math.PI * 2);
-      ctx.fill();
-
-      // Sphere ocean base with realistic sunlit key, subsurface depth & terminator drop-off
-      const sphereGrad = ctx.createRadialGradient(
-        cx - radius * 0.36,
-        cy - radius * 0.32,
-        radius * 0.06,
-        cx + radius * 0.08,
-        cy + radius * 0.08,
-        radius * 1.06
-      );
-      if (isLight) {
-        sphereGrad.addColorStop(0, '#eef7ff');
-        sphereGrad.addColorStop(0.36, '#cbe5f9');
-        sphereGrad.addColorStop(0.72, '#99c4e6');
-        sphereGrad.addColorStop(1, '#6f9ec9');
-      } else if (isSat) {
-        sphereGrad.addColorStop(0, '#2a8ad4');
-        sphereGrad.addColorStop(0.34, '#155fa6');
-        sphereGrad.addColorStop(0.7, '#093468');
-        sphereGrad.addColorStop(1, '#041229');
-      } else {
-        sphereGrad.addColorStop(0, '#1a4276');
-        sphereGrad.addColorStop(0.4, '#0f284e');
-        sphereGrad.addColorStop(0.76, '#07152c');
-        sphereGrad.addColorStop(1, '#030814');
+      // Realistic WebGL2 NASA Blue Marble Earth in Satellite mode (matches in-app ThreeEarthCanvas Satellite view)
+      let photorealRendered = false;
+      if (isSat) {
+        const satRenderer = ensurePhotorealRenderer();
+        if (satRenderer) {
+          const cloudShift = prefersReducedMotion ? 0.08 : (now * 0.0000034) % 1;
+          const out = satRenderer.render({
+            radiusCssPx: radius,
+            dpr,
+            rotationDeg: [currentLon, currentLat, 5],
+            cloudShift,
+            nowMs: now,
+          });
+          if (out) {
+            const halfSpan = radius * out.spanFactor;
+            ctx.drawImage(out.canvas, cx - halfSpan, cy - halfSpan, halfSpan * 2, halfSpan * 2);
+            photorealRendered = true;
+          }
+        }
       }
 
-      ctx.beginPath();
-      ctx.arc(cx, cy, radius, 0, Math.PI * 2);
-      ctx.fillStyle = sphereGrad;
-      ctx.fill();
+      if (!photorealRendered) {
+        // Outer atmospheric Rayleigh scattering halo (stronger on the sunlit upper-left horizon)
+        const halo = ctx.createRadialGradient(
+          cx - radius * 0.14,
+          cy - radius * 0.14,
+          radius * 0.84,
+          cx,
+          cy,
+          radius * 1.28
+        );
+        if (isLight) {
+          halo.addColorStop(0, 'rgba(14, 165, 233, 0.24)');
+          halo.addColorStop(0.45, 'rgba(56, 189, 248, 0.10)');
+          halo.addColorStop(1, 'rgba(56, 189, 248, 0)');
+        } else if (isSat) {
+          halo.addColorStop(0, 'rgba(56, 189, 248, 0.48)');
+          halo.addColorStop(0.38, 'rgba(14, 165, 233, 0.20)');
+          halo.addColorStop(0.7, 'rgba(30, 64, 175, 0.06)');
+          halo.addColorStop(1, 'rgba(14, 165, 233, 0)');
+        } else {
+          halo.addColorStop(0, 'rgba(34, 211, 238, 0.34)');
+          halo.addColorStop(0.44, 'rgba(14, 165, 233, 0.13)');
+          halo.addColorStop(1, 'rgba(14, 165, 233, 0)');
+        }
+        ctx.fillStyle = halo;
+        ctx.beginPath();
+        ctx.arc(cx, cy, radius * 1.28, 0, Math.PI * 2);
+        ctx.fill();
 
-      // Clip interior of Earth sphere
+        // Sphere ocean base with realistic sunlit key, subsurface depth & terminator drop-off
+        const sphereGrad = ctx.createRadialGradient(
+          cx - radius * 0.36,
+          cy - radius * 0.32,
+          radius * 0.06,
+          cx + radius * 0.08,
+          cy + radius * 0.08,
+          radius * 1.06
+        );
+        if (isLight) {
+          sphereGrad.addColorStop(0, '#eef7ff');
+          sphereGrad.addColorStop(0.36, '#cbe5f9');
+          sphereGrad.addColorStop(0.72, '#99c4e6');
+          sphereGrad.addColorStop(1, '#6f9ec9');
+        } else if (isSat) {
+          sphereGrad.addColorStop(0, '#2a8ad4');
+          sphereGrad.addColorStop(0.34, '#155fa6');
+          sphereGrad.addColorStop(0.7, '#093468');
+          sphereGrad.addColorStop(1, '#041229');
+        } else {
+          sphereGrad.addColorStop(0, '#1a4276');
+          sphereGrad.addColorStop(0.4, '#0f284e');
+          sphereGrad.addColorStop(0.76, '#07152c');
+          sphereGrad.addColorStop(1, '#030814');
+        }
+
+        ctx.beginPath();
+        ctx.arc(cx, cy, radius, 0, Math.PI * 2);
+        ctx.fillStyle = sphereGrad;
+        ctx.fill();
+      }
+
+      // Clip interior of Earth sphere for vector borders, heatmap pulses & search locator
       ctx.save();
       ctx.beginPath();
       ctx.arc(cx, cy, radius, 0, Math.PI * 2);
@@ -432,86 +475,92 @@ export function LandingAtlasBackdrop({
         ctx.save();
         ctx.globalAlpha = landFade;
 
-        // Soft coastal bathymetric glow behind coastlines
-        ctx.beginPath();
-        path(worldLayers.coastlines);
-        ctx.strokeStyle = isLight
-          ? 'rgba(14, 165, 233, 0.16)'
-          : isSat
-            ? 'rgba(56, 189, 248, 0.24)'
-            : 'rgba(34, 211, 238, 0.16)';
-        ctx.lineWidth = isSat ? 3.2 : 2.6;
-        ctx.lineJoin = 'round';
-        ctx.stroke();
+        if (!photorealRendered) {
+          // Soft coastal bathymetric glow behind coastlines
+          ctx.beginPath();
+          path(worldLayers.coastlines);
+          ctx.strokeStyle = isLight
+            ? 'rgba(14, 165, 233, 0.16)'
+            : isSat
+              ? 'rgba(56, 189, 248, 0.24)'
+              : 'rgba(34, 211, 238, 0.16)';
+          ctx.lineWidth = isSat ? 3.2 : 2.6;
+          ctx.lineJoin = 'round';
+          ctx.stroke();
 
-        // Sunlit continental elevation fill
-        ctx.beginPath();
-        path(worldLayers.countries);
-        if (isLight) {
-          const lightLand = ctx.createRadialGradient(
-            cx - radius * 0.32,
-            cy - radius * 0.3,
-            radius * 0.05,
-            cx,
-            cy,
-            radius * 1.15
-          );
-          lightLand.addColorStop(0, '#ffffff');
-          lightLand.addColorStop(0.65, '#f2f7fc');
-          lightLand.addColorStop(1, '#dce9f5');
-          ctx.fillStyle = lightLand;
-          ctx.fill();
-        } else if (isSat) {
-          const satLand = ctx.createLinearGradient(cx, cy - radius, cx, cy + radius);
-          satLand.addColorStop(0, '#e8f0f6');
-          satLand.addColorStop(0.16, '#4f7a52');
-          satLand.addColorStop(0.38, '#bfa16b');
-          satLand.addColorStop(0.54, '#2a6b41');
-          satLand.addColorStop(0.78, '#718556');
-          satLand.addColorStop(1, '#e8f0f6');
-          ctx.fillStyle = satLand;
-          ctx.fill();
-        } else {
-          const darkLand = ctx.createRadialGradient(
-            cx - radius * 0.32,
-            cy - radius * 0.3,
-            radius * 0.08,
-            cx + radius * 0.12,
-            cy + radius * 0.12,
-            radius * 1.12
-          );
-          darkLand.addColorStop(0, '#224f84');
-          darkLand.addColorStop(0.52, '#163864');
-          darkLand.addColorStop(1, '#0c203e');
-          ctx.fillStyle = darkLand;
-          ctx.fill();
+          // Sunlit continental elevation fill
+          ctx.beginPath();
+          path(worldLayers.countries);
+          if (isLight) {
+            const lightLand = ctx.createRadialGradient(
+              cx - radius * 0.32,
+              cy - radius * 0.3,
+              radius * 0.05,
+              cx,
+              cy,
+              radius * 1.15
+            );
+            lightLand.addColorStop(0, '#ffffff');
+            lightLand.addColorStop(0.65, '#f2f7fc');
+            lightLand.addColorStop(1, '#dce9f5');
+            ctx.fillStyle = lightLand;
+            ctx.fill();
+          } else if (isSat) {
+            const satLand = ctx.createLinearGradient(cx, cy - radius, cx, cy + radius);
+            satLand.addColorStop(0, '#e8f0f6');
+            satLand.addColorStop(0.16, '#4f7a52');
+            satLand.addColorStop(0.38, '#bfa16b');
+            satLand.addColorStop(0.54, '#2a6b41');
+            satLand.addColorStop(0.78, '#718556');
+            satLand.addColorStop(1, '#e8f0f6');
+            ctx.fillStyle = satLand;
+            ctx.fill();
+          } else {
+            const darkLand = ctx.createRadialGradient(
+              cx - radius * 0.32,
+              cy - radius * 0.3,
+              radius * 0.08,
+              cx + radius * 0.12,
+              cy + radius * 0.12,
+              radius * 1.12
+            );
+            darkLand.addColorStop(0, '#224f84');
+            darkLand.addColorStop(0.52, '#163864');
+            darkLand.addColorStop(1, '#0c203e');
+            ctx.fillStyle = darkLand;
+            ctx.fill();
+          }
         }
 
-        // Delicate interior country borders
+        // Delicate interior country borders (hairline overlay on realistic Satellite Blue Marble)
         ctx.beginPath();
         path(worldLayers.borders);
         ctx.strokeStyle = isLight
           ? 'rgba(14, 116, 144, 0.24)'
-          : isSat
-            ? 'rgba(224, 242, 254, 0.16)'
-            : 'rgba(125, 211, 252, 0.20)';
-        ctx.lineWidth = 0.6;
+          : photorealRendered
+            ? 'rgba(224, 242, 254, 0.15)'
+            : isSat
+              ? 'rgba(224, 242, 254, 0.16)'
+              : 'rgba(125, 211, 252, 0.20)';
+        ctx.lineWidth = photorealRendered ? 0.5 : 0.6;
         ctx.stroke();
 
-        // Razor-sharp exterior shorelines
-        ctx.beginPath();
-        path(worldLayers.coastlines);
-        ctx.strokeStyle = isLight
-          ? 'rgba(14, 116, 144, 0.54)'
-          : isSat
-            ? 'rgba(186, 230, 253, 0.34)'
-            : 'rgba(56, 189, 248, 0.52)';
-        ctx.lineWidth = isSat ? 0.75 : 0.95;
-        ctx.lineJoin = 'round';
-        ctx.stroke();
+        // Razor-sharp exterior shorelines in vector modes (and ultra-faint cartographic outline on Blue Marble)
+        if (!photorealRendered) {
+          ctx.beginPath();
+          path(worldLayers.coastlines);
+          ctx.strokeStyle = isLight
+            ? 'rgba(14, 116, 144, 0.54)'
+            : isSat
+              ? 'rgba(186, 230, 253, 0.34)'
+              : 'rgba(56, 189, 248, 0.52)';
+          ctx.lineWidth = isSat ? 0.75 : 0.95;
+          ctx.lineJoin = 'round';
+          ctx.stroke();
+        }
 
-        // Soft diffused orbital cloud patches in Satellite mode (organic radial puffs, zero curved lines)
-        if (isSat) {
+        // Soft diffused orbital cloud patches only in Canvas2D Satellite fallback (WebGL2 renders volumetric drifting clouds natively)
+        if (isSat && !photorealRendered) {
           const cloudDrift = prefersReducedMotion ? 0 : (now * 0.0012) % 360;
           ctx.save();
           for (const patch of SATELLITE_CLOUD_PATCHES) {
@@ -597,70 +646,72 @@ export function LandingAtlasBackdrop({
         ctx.restore();
       }
 
-      // Directional sunlight highlight + deep limb terminator shading
-      const rimShade = ctx.createRadialGradient(
-        cx - radius * 0.34,
-        cy - radius * 0.3,
-        radius * 0.36,
-        cx,
-        cy,
-        radius
-      );
-      rimShade.addColorStop(0, 'rgba(255, 255, 255, 0.08)');
-      rimShade.addColorStop(0.65, 'rgba(2, 6, 23, 0.06)');
-      rimShade.addColorStop(1, isLight ? 'rgba(14, 116, 144, 0.26)' : 'rgba(2, 6, 23, 0.68)');
-      ctx.fillStyle = rimShade;
-      ctx.fillRect(cx - radius, cy - radius, radius * 2, radius * 2);
+      if (!photorealRendered) {
+        // Directional sunlight highlight + deep limb terminator shading
+        const rimShade = ctx.createRadialGradient(
+          cx - radius * 0.34,
+          cy - radius * 0.3,
+          radius * 0.36,
+          cx,
+          cy,
+          radius
+        );
+        rimShade.addColorStop(0, 'rgba(255, 255, 255, 0.08)');
+        rimShade.addColorStop(0.65, 'rgba(2, 6, 23, 0.06)');
+        rimShade.addColorStop(1, isLight ? 'rgba(14, 116, 144, 0.26)' : 'rgba(2, 6, 23, 0.68)');
+        ctx.fillStyle = rimShade;
+        ctx.fillRect(cx - radius, cy - radius, radius * 2, radius * 2);
 
-      // Subtle upper-left sunlit specular sheen harmonizing with the in-app 3D globe
-      ctx.save();
-      ctx.translate(cx - radius * 0.31, cy - radius * 0.26);
-      ctx.rotate(-0.56);
-      ctx.scale(1, 0.78);
-      const specGlint = ctx.createRadialGradient(0, 0, radius * 0.01, 0, 0, radius * 0.3);
-      specGlint.addColorStop(0, isLight ? 'rgba(255, 255, 255, 0.36)' : 'rgba(224, 242, 254, 0.18)');
-      specGlint.addColorStop(
-        0.52,
-        isLight ? 'rgba(224, 242, 254, 0.12)' : 'rgba(125, 211, 252, 0.06)'
-      );
-      specGlint.addColorStop(1, 'rgba(255, 255, 255, 0)');
-      ctx.fillStyle = specGlint;
-      ctx.beginPath();
-      ctx.arc(0, 0, radius * 0.3, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.restore();
+        // Subtle upper-left sunlit specular sheen harmonizing with the in-app 3D globe
+        ctx.save();
+        ctx.translate(cx - radius * 0.31, cy - radius * 0.26);
+        ctx.rotate(-0.56);
+        ctx.scale(1, 0.78);
+        const specGlint = ctx.createRadialGradient(0, 0, radius * 0.01, 0, 0, radius * 0.3);
+        specGlint.addColorStop(0, isLight ? 'rgba(255, 255, 255, 0.36)' : 'rgba(224, 242, 254, 0.18)');
+        specGlint.addColorStop(
+          0.52,
+          isLight ? 'rgba(224, 242, 254, 0.12)' : 'rgba(125, 211, 252, 0.06)'
+        );
+        specGlint.addColorStop(1, 'rgba(255, 255, 255, 0)');
+        ctx.fillStyle = specGlint;
+        ctx.beginPath();
+        ctx.arc(0, 0, radius * 0.3, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
 
-      // Sunlit atmospheric limb crescent along the horizon edge
-      const limbGrad = ctx.createLinearGradient(
-        cx - radius,
-        cy - radius,
-        cx + radius * 0.85,
-        cy + radius * 0.85
-      );
-      if (isLight) {
-        limbGrad.addColorStop(0, 'rgba(255, 255, 255, 0.85)');
-        limbGrad.addColorStop(0.45, 'rgba(14, 165, 233, 0.36)');
-        limbGrad.addColorStop(1, 'rgba(15, 23, 42, 0.12)');
-      } else if (isSat) {
-        limbGrad.addColorStop(0, 'rgba(186, 230, 253, 0.78)');
-        limbGrad.addColorStop(0.45, 'rgba(56, 189, 248, 0.38)');
-        limbGrad.addColorStop(1, 'rgba(2, 6, 23, 0.2)');
-      } else {
-        limbGrad.addColorStop(0, 'rgba(165, 243, 252, 0.62)');
-        limbGrad.addColorStop(0.45, 'rgba(56, 189, 248, 0.28)');
-        limbGrad.addColorStop(1, 'rgba(2, 6, 23, 0.18)');
+        // Sunlit atmospheric limb crescent along the horizon edge
+        const limbGrad = ctx.createLinearGradient(
+          cx - radius,
+          cy - radius,
+          cx + radius * 0.85,
+          cy + radius * 0.85
+        );
+        if (isLight) {
+          limbGrad.addColorStop(0, 'rgba(255, 255, 255, 0.85)');
+          limbGrad.addColorStop(0.45, 'rgba(14, 165, 233, 0.36)');
+          limbGrad.addColorStop(1, 'rgba(15, 23, 42, 0.12)');
+        } else if (isSat) {
+          limbGrad.addColorStop(0, 'rgba(186, 230, 253, 0.78)');
+          limbGrad.addColorStop(0.45, 'rgba(56, 189, 248, 0.38)');
+          limbGrad.addColorStop(1, 'rgba(2, 6, 23, 0.2)');
+        } else {
+          limbGrad.addColorStop(0, 'rgba(165, 243, 252, 0.62)');
+          limbGrad.addColorStop(0.45, 'rgba(56, 189, 248, 0.28)');
+          limbGrad.addColorStop(1, 'rgba(2, 6, 23, 0.18)');
+        }
+        ctx.beginPath();
+        ctx.arc(cx, cy, radius - 0.85, 0, Math.PI * 2);
+        ctx.strokeStyle = limbGrad;
+        ctx.lineWidth = 1.85;
+        ctx.stroke();
       }
-      ctx.beginPath();
-      ctx.arc(cx, cy, radius - 0.85, 0, Math.PI * 2);
-      ctx.strokeStyle = limbGrad;
-      ctx.lineWidth = 1.85;
-      ctx.stroke();
 
       ctx.restore(); // end sphere clip
       ctx.restore();
 
       window.__LEFATSHE_LANDING_GLOBE__ = {
-        mode: 'canvas2d-3d',
+        mode: photorealRendered ? 'webgl3d' : 'canvas2d-3d',
         rotationY: Number(((currentLon * Math.PI) / 180).toFixed(4)),
         rotationX: Number(((currentLat * Math.PI) / 180).toFixed(4)),
         scrollY: Math.round(scrollY),
@@ -690,7 +741,10 @@ export function LandingAtlasBackdrop({
       cancelAnimationFrame(rafId);
       ro.disconnect();
       window.removeEventListener('scroll', readScroll);
+      window.removeEventListener('resize', refreshScrollBounds);
       document.removeEventListener('visibilitychange', handleVisibility);
+      photorealRenderer?.dispose();
+      photorealRenderer = null;
       if (canvas.parentNode === host) {
         host.removeChild(canvas);
       }

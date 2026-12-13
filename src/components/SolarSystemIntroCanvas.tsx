@@ -19,7 +19,6 @@ import {
 } from '../utils/solarSystemIntro';
 import { acquireWebGL2Context, detectWebGLCapability } from '../utils/webglSupport';
 import { detectThermalPerformanceProfile, scaleSegments } from '../utils/devicePerformance';
-import { LANDING_AVIATION_ROUTES } from '../data/globalFlows';
 
 export interface SolarSystemIntroCanvasProps {
   width: number;
@@ -2150,17 +2149,6 @@ export function SolarSystemIntroCanvas({
     let earthLockRingOuterMesh: THREE.Mesh | null = null;
     let earthLockRingOuterMat: THREE.MeshBasicMaterial | null = null;
     let earthOceanMat: THREE.MeshPhysicalMaterial | null = null;
-    interface EarthPreviewArc {
-      points: THREE.Vector3[];
-      lineMat: THREE.LineBasicMaterial;
-      phase: number;
-      speed: number;
-    }
-    let earthFlightGroup: THREE.Group | null = null;
-    let earthFlightArcs: EarthPreviewArc[] = [];
-    let earthFlightPulseGeo: THREE.BufferGeometry | null = null;
-    let earthFlightPulseMat: THREE.PointsMaterial | null = null;
-    let earthFlightPulsePositions: Float32Array | null = null;
 
     for (const spec of SOLAR_SYSTEM_PLANETS) {
       const orbitGeo = track(createOrbitLoopGeometry(spec, 160));
@@ -2431,82 +2419,6 @@ export function SolarSystemIntroCanvas({
         earthLockRingOuterMesh.rotation.y = 0.42;
         earthLockRingOuterMesh.visible = false;
         group.add(earthLockRingOuterMesh);
-
-        // Luminous orbital aviation preview arcs bridging space arrival into the live Atlas flight network
-        earthFlightGroup = new THREE.Group();
-        earthFlightGroup.visible = false;
-        const previewRoutes = LANDING_AVIATION_ROUTES.slice(0, 5);
-        const latLonToEarthVec = (lonDeg: number, latDeg: number, r: number): THREE.Vector3 => {
-          const phi = (90 - latDeg) * (Math.PI / 180);
-          const theta = (lonDeg + 180) * (Math.PI / 180);
-          return new THREE.Vector3(
-            -r * Math.sin(phi) * Math.cos(theta),
-            r * Math.cos(phi),
-            r * Math.sin(phi) * Math.sin(theta)
-          );
-        };
-        const ARC_STEPS = 32;
-        const arcColor = new THREE.Color(palette.isLight ? '#0284C7' : '#7DD3FC');
-        earthFlightArcs = previewRoutes.map((route, idx) => {
-          const [startLon, startLat] = route.waypoints[0];
-          const [endLon, endLat] = route.waypoints[route.waypoints.length - 1];
-          const startVec = latLonToEarthVec(startLon, startLat, 1).normalize();
-          const endVec = latLonToEarthVec(endLon, endLat, 1).normalize();
-          const chord = startVec.distanceTo(endVec);
-          const peakLift = spec.radius * (0.045 + Math.min(0.11, chord * 0.06));
-          const pts: THREE.Vector3[] = [];
-          const posArr = new Float32Array((ARC_STEPS + 1) * 3);
-          for (let s = 0; s <= ARC_STEPS; s++) {
-            const u = s / ARC_STEPS;
-            const interp = startVec.clone().lerp(endVec, u).normalize();
-            const r = spec.radius * 1.016 + Math.sin(Math.PI * u) * peakLift;
-            interp.multiplyScalar(r);
-            pts.push(interp);
-            posArr[s * 3] = interp.x;
-            posArr[s * 3 + 1] = interp.y;
-            posArr[s * 3 + 2] = interp.z;
-          }
-          const lineGeo = track(new THREE.BufferGeometry());
-          lineGeo.setAttribute('position', new THREE.BufferAttribute(posArr, 3));
-          const lineMat = track(
-            new THREE.LineBasicMaterial({
-              color: arcColor,
-              transparent: true,
-              opacity: 0,
-              depthWrite: false,
-              blending: palette.isLight ? THREE.NormalBlending : THREE.AdditiveBlending,
-            })
-          );
-          const arcLine = new THREE.Line(lineGeo, lineMat);
-          earthFlightGroup!.add(arcLine);
-          return {
-            points: pts,
-            lineMat,
-            phase: idx * 0.21,
-            speed: 0.24 + (idx % 3) * 0.055,
-          };
-        });
-        earthFlightPulsePositions = new Float32Array(earthFlightArcs.length * 3);
-        earthFlightPulseGeo = track(new THREE.BufferGeometry());
-        earthFlightPulseGeo.setAttribute(
-          'position',
-          new THREE.BufferAttribute(earthFlightPulsePositions, 3)
-        );
-        earthFlightPulseMat = track(
-          new THREE.PointsMaterial({
-            color: new THREE.Color(palette.isLight ? '#0EA5E9' : '#E0F2FE'),
-            size: spec.radius * 0.068,
-            transparent: true,
-            opacity: 0,
-            depthWrite: false,
-            sizeAttenuation: true,
-            blending: palette.isLight ? THREE.NormalBlending : THREE.AdditiveBlending,
-          })
-        );
-        const flightPulses = new THREE.Points(earthFlightPulseGeo, earthFlightPulseMat);
-        flightPulses.frustumCulled = false;
-        earthFlightGroup.add(flightPulses);
-        spinMesh.add(earthFlightGroup);
       } else {
         const mat = track(
           new THREE.MeshStandardMaterial({
@@ -3078,37 +2990,6 @@ export function SolarSystemIntroCanvas({
               earthLockRingOuterMat.opacity = outerOp;
               earthLockRingOuterMesh.scale.setScalar(1.42 - lockIn * 0.36);
               earthLockRingOuterMesh.rotation.z = -elapsedSec * 0.28;
-            }
-          }
-          // Luminous orbital aviation preview arcs shimmer in during final approach, foreshadowing the Atlas flight layer
-          if (
-            earthFlightGroup &&
-            earthFlightPulseGeo &&
-            earthFlightPulseMat &&
-            earthFlightPulsePositions
-          ) {
-            const arcIn = smootherStep(Math.max(0, Math.min(1, (progress - 0.48) / 0.18)));
-            const arcOut = 1 - smootherStep(Math.max(0, Math.min(1, (progress - 0.76) / 0.14)));
-            const arcAlpha = arcIn * arcOut;
-            earthFlightGroup.visible = arcAlpha > 0.008;
-            if (earthFlightGroup.visible) {
-              const lineOp = arcAlpha * (palette.isLight ? 0.44 : 0.62);
-              earthFlightPulseMat.opacity = arcAlpha * (palette.isLight ? 0.82 : 0.96);
-              for (let a = 0; a < earthFlightArcs.length; a++) {
-                const arc = earthFlightArcs[a];
-                arc.lineMat.opacity = lineOp;
-                const u = (arc.phase + elapsedSec * arc.speed) % 1;
-                const fIdx = u * (arc.points.length - 1);
-                const i0 = Math.floor(fIdx);
-                const i1 = Math.min(arc.points.length - 1, i0 + 1);
-                const frac = fIdx - i0;
-                const p0 = arc.points[i0];
-                const p1 = arc.points[i1];
-                earthFlightPulsePositions[a * 3] = p0.x + (p1.x - p0.x) * frac;
-                earthFlightPulsePositions[a * 3 + 1] = p0.y + (p1.y - p0.y) * frac;
-                earthFlightPulsePositions[a * 3 + 2] = p0.z + (p1.z - p0.z) * frac;
-              }
-              earthFlightPulseGeo.attributes.position.needsUpdate = true;
             }
           }
         } else {

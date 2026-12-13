@@ -221,6 +221,9 @@ interface AtlasMapProps {
   onIntroArrivalComplete?: () => void;
 }
 
+// Hoisted once at module scope to avoid regenerating GeoJSON graticule arrays on every 3D rotation frame
+const GRATICULE_10_GEO = geoGraticule10();
+
 interface HoverState {
   country: CountryMetadata;
   x: number;
@@ -1884,7 +1887,7 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
       return {
         projection: proj,
         pathGen: pg,
-        graticulePath: pg(geoGraticule10()) || '',
+        graticulePath: viewVisibility.graticule ? pg(GRATICULE_10_GEO) || '' : '',
         spherePath: pg({ type: 'Sphere' }) || '',
       };
     }
@@ -1903,7 +1906,7 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
     return {
       projection: proj,
       pathGen: pg,
-      graticulePath: pg(geoGraticule10()) || '',
+      graticulePath: viewVisibility.graticule ? pg(GRATICULE_10_GEO) || '' : '',
       spherePath: pg({ type: 'Sphere' }) || '',
     };
   }, [
@@ -1915,12 +1918,33 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
     zoom3d,
     globeCenterOffset.x,
     globeCenterOffset.y,
+    viewVisibility.graticule,
   ]);
+
+  // Decimate 50m world polygons ONCE on atlas load (~100k -> ~17k vertices) for locked 60fps 2D <-> 3D morph, assembly & live 3D motion LOD
+  const simplifiedMorphFeatures = useMemo(() => {
+    if (!features) return [];
+    return features.features.map((f) =>
+      simplifyFeatureForMorph(f as Feature<Geometry, WorldFeatureProperties>, 0.85)
+    );
+  }, [features]);
+
+  // Use winding-safe simplified geometry while actively spinning/dragging/flying in 3D, restoring full 50m detail immediately on settle
+  const useMotionLod3d =
+    projectionMode === '3d' &&
+    simplifiedMorphFeatures.length > 0 &&
+    (isDragging ||
+      globeAutoSpin ||
+      cinematicFlyover ||
+      Boolean(flightArc) ||
+      assemblyActive ||
+      solarIntroActive);
 
   // Precompute SVG paths for countries
   const renderedFeatures = useMemo(() => {
     if (!features) return [];
-    return features.features
+    const sourceList = useMotionLod3d ? simplifiedMorphFeatures : features.features;
+    return sourceList
       .map((f) => {
         const ccn3 = featureCountryCcn3(f);
         const d = pathGen(f as Feature<Geometry>);
@@ -1934,7 +1958,7 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
         };
       })
       .filter((item): item is NonNullable<typeof item> => item !== null);
-  }, [features, pathGen]);
+  }, [features, simplifiedMorphFeatures, useMotionLod3d, pathGen]);
 
   // Project global & regional small/island nation pins with C² smooth 3D horizon attenuation
   const renderedPins = useMemo(() => {
@@ -1967,17 +1991,24 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
       .filter((item): item is NonNullable<typeof item> => item !== null);
   }, [projection, projectionMode, rotation3d, countriesByIso3, regionFocus]);
 
-  // Interactive 3D & 2D hit-test paths for active aviation & trade corridors
-  const interactiveCorridorPaths = useMemo(() => {
+  // Pre-sample great-circle corridor waypoints ONCE per active particleLayers toggle (never recompute per rotation frame!)
+  const sampledActiveCorridors = useMemo(() => {
     const active = getActiveCorridors(particleLayers);
-    if (active.length === 0) return [];
+    return active.map((corridor) => ({
+      corridor,
+      sampled: interpolateGreatCircleWaypoints(
+        corridor.waypoints,
+        corridor.kind === 'air' ? 24 : 14
+      ),
+    }));
+  }, [particleLayers]);
+
+  // Interactive 3D & 2D hit-test paths for active aviation & trade corridors (strictly hidden during intro & continent assembly)
+  const interactiveCorridorPaths = useMemo(() => {
+    if (solarIntroActive || assemblyActive || sampledActiveCorridors.length === 0) return [];
     const viewCenterLonLat: [number, number] = [-rotation3d[0], -rotation3d[1]];
-    return active
-      .map((corridor) => {
-        const sampled = interpolateGreatCircleWaypoints(
-          corridor.waypoints,
-          corridor.kind === 'air' ? 28 : 16
-        );
+    return sampledActiveCorridors
+      .map(({ corridor, sampled }) => {
         let d = '';
         let prevPt: [number, number] | null = null;
         let visiblePoints = 0;
@@ -2009,7 +2040,15 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
         return { corridor, d };
       })
       .filter((item): item is NonNullable<typeof item> => item !== null);
-  }, [projectionMode, particleLayers, projection, rotation3d, size.width]);
+  }, [
+    solarIntroActive,
+    assemblyActive,
+    sampledActiveCorridors,
+    projectionMode,
+    projection,
+    rotation3d,
+    size.width,
+  ]);
 
   // Pointer drag / rotate + multi-touch 2-finger pinch-to-zoom, release momentum & double-tap zoom
   const handlePointerDown = (e: React.PointerEvent<SVGSVGElement>) => {
@@ -2565,14 +2604,6 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
       y: computeTertileThresholds(ys),
     };
   }, [activeMapType, overviewByIso3, mapSubOptions.bivariateX, mapSubOptions.bivariateY]);
-
-  // Decimate 50m world polygons ONCE on atlas load (~100k -> ~17k vertices) for locked 60fps 2D <-> 3D folding/flattening & magnetic assembly
-  const simplifiedMorphFeatures = useMemo(() => {
-    if (!features) return [];
-    return features.features.map((f) =>
-      simplifyFeatureForMorph(f as Feature<Geometry, WorldFeatureProperties>, 0.85)
-    );
-  }, [features]);
 
   // Preserve ?autostart=1 from initial load before URL state synchronization strips query flags
   const initialAutostartSkipRef = useRef<boolean>(
@@ -3260,6 +3291,7 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
               oceanTurmoil={oceanTurmoil}
               worldFeatures={features}
               active={isThreeActive}
+              suppressFlows={solarIntroActive || assemblyActive}
               captureRef={threeCaptureRef}
               onReady={() => setThreeReady(true)}
               onWebglFallback={() => setWebglFallback(true)}
@@ -4413,8 +4445,8 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
         )}
       </AnimatePresence>
 
-      {/* 2D Animated 4-Modality Trade & Connectivity Particle Overlay */}
-      {projectionMode === '2d' && !isMorphing && !pauseAmbientMotion && (
+      {/* 2D Animated 4-Modality Trade & Connectivity Particle Overlay (only after intro & continent assembly) */}
+      {projectionMode === '2d' && !isMorphing && !assemblyActive && !solarIntroActive && !pauseAmbientMotion && (
         <ParticleFlowsCanvas
           width={size.width}
           height={size.height}

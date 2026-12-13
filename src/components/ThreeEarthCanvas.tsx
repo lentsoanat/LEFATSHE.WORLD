@@ -51,6 +51,8 @@ interface ThreeEarthCanvasProps {
   worldFeatures: FeatureCollection<Geometry, WorldFeatureProperties> | null;
   active?: boolean;
   revealOpacity?: number;
+  /** Suppresses aviation & trade flow layers during intro/continent assembly, then smoothly draws them in once continents settle. */
+  suppressFlows?: boolean;
   centerOffset?: { x: number; y: number };
   captureRef?: MutableRefObject<(() => HTMLCanvasElement | null) | null>;
   onReady?: () => void;
@@ -283,6 +285,7 @@ export function ThreeEarthCanvas({
   worldFeatures,
   active = true,
   revealOpacity = 1,
+  suppressFlows = false,
   centerOffset = { x: 0, y: 0 },
   captureRef,
   onReady,
@@ -312,6 +315,7 @@ export function ThreeEarthCanvas({
     oceanTurmoil,
     worldFeatures,
     active,
+    suppressFlows,
     centerOffset,
   });
   stateRef.current = {
@@ -332,6 +336,7 @@ export function ThreeEarthCanvas({
     oceanTurmoil,
     worldFeatures,
     active,
+    suppressFlows,
     centerOffset,
   };
 
@@ -1118,20 +1123,50 @@ export function ThreeEarthCanvas({
     };
     syncTurmoilRef.current = syncTurmoil;
 
+    let coastSdfTimerId = 0;
+    let coastSdfIdleId = 0;
+    const cancelPendingCoastSdf = () => {
+      if (coastSdfTimerId) {
+        window.clearTimeout(coastSdfTimerId);
+        coastSdfTimerId = 0;
+      }
+      if (coastSdfIdleId && typeof window.cancelIdleCallback === 'function') {
+        window.cancelIdleCallback(coastSdfIdleId);
+        coastSdfIdleId = 0;
+      }
+    };
+
     const rebuildCoastSdf = (
       features: FeatureCollection<Geometry, WorldFeatureProperties> | null
     ) => {
+      cancelPendingCoastSdf();
       if (!features?.features?.length) return;
-      const sdfW = isSoftwareGl ? 512 : 1024;
-      const sdfH = isSoftwareGl ? 256 : 512;
-      const nextTex = createCoastalSdfTexture(features, sdfW, sdfH);
-      if (!nextTex) return;
-      if (coastSdfTex) {
-        coastSdfTex.dispose();
+      const runBuild = () => {
+        coastSdfTimerId = 0;
+        coastSdfIdleId = 0;
+        if (disposed) return;
+        const sdfW = isSoftwareGl ? 512 : 1024;
+        const sdfH = isSoftwareGl ? 256 : 512;
+        const nextTex = createCoastalSdfTexture(features, sdfW, sdfH);
+        if (!nextTex) return;
+        if (disposed) {
+          nextTex.dispose();
+          return;
+        }
+        if (coastSdfTex) {
+          coastSdfTex.dispose();
+        }
+        coastSdfTex = nextTex;
+        earthUniforms.uCoastSdfMap.value = coastSdfTex;
+        earthUniforms.uCoastSdfReady.value = 1;
+        requestRender();
+      };
+      // Defer the synchronous Chamfer EDT off the initial mount / intro handoff frame to avoid main-thread hitches
+      if (typeof window.requestIdleCallback === 'function') {
+        coastSdfIdleId = window.requestIdleCallback(runBuild, { timeout: 240 });
+      } else {
+        coastSdfTimerId = window.setTimeout(runBuild, 64);
       }
-      coastSdfTex = nextTex;
-      earthUniforms.uCoastSdfMap.value = coastSdfTex;
-      earthUniforms.uCoastSdfReady.value = 1;
     };
     syncCoastSdfRef.current = rebuildCoastSdf;
     rebuildCoastSdf(stateRef.current.worldFeatures);
@@ -1162,10 +1197,16 @@ export function ThreeEarthCanvas({
       const group = new THREE.Group();
       group.visible = false;
       const lineGeos: THREE.BufferGeometry[] = [];
+      const lineVertexCounts: number[] = [];
+      let baseLineOpacity = aviationStyle ? 0.34 : 0.5;
+      let basePtsOpacity = aviationStyle ? 0.94 : 0.95;
+      let baseHubOpacity = 0.78;
+      let lastRevealApplied = -1;
+
       const lineMat = new THREE.LineBasicMaterial({
         color: lineHex,
         transparent: true,
-        opacity: aviationStyle ? 0.34 : 0.5,
+        opacity: baseLineOpacity,
         depthWrite: false,
       });
 
@@ -1210,6 +1251,7 @@ export function ThreeEarthCanvas({
 
         const lg = new THREE.BufferGeometry().setFromPoints(vectors);
         lineGeos.push(lg);
+        lineVertexCounts.push(vectors.length);
         group.add(new THREE.Line(lg, lineMat));
 
         const speedVariance = aviationStyle ? 0.88 + ((cIdx * 7) % 5) * 0.065 : 1;
@@ -1230,7 +1272,7 @@ export function ThreeEarthCanvas({
         map: starSprite,
         color: particleHex,
         transparent: true,
-        opacity: aviationStyle ? 0.94 : 0.95,
+        opacity: basePtsOpacity,
         depthWrite: false,
         blending: THREE.AdditiveBlending,
       });
@@ -1247,7 +1289,7 @@ export function ThreeEarthCanvas({
           map: starSprite,
           color: 0xbae6fd,
           transparent: true,
-          opacity: 0.78,
+          opacity: baseHubOpacity,
           depthWrite: false,
           blending: THREE.AdditiveBlending,
         });
@@ -1255,6 +1297,40 @@ export function ThreeEarthCanvas({
       }
 
       globeBody.add(group);
+
+      const setReveal = (reveal: number) => {
+        const r = Math.max(0, Math.min(1, reveal));
+        if (Math.abs(r - lastRevealApplied) < 0.001) return;
+        lastRevealApplied = r;
+
+        // Progressive hub -> arc draw-in -> flight comet launch once continents settle
+        const lineEase = r * r * (3 - 2 * r);
+        const cometEase = Math.max(0, Math.min(1, (r - 0.28) / 0.72));
+        const cometSmooth = cometEase * cometEase * (3 - 2 * cometEase);
+        const hubEase = Math.min(1, r * 1.45);
+
+        lineMat.opacity = baseLineOpacity * lineEase;
+        ptsMat.opacity = basePtsOpacity * cometSmooth;
+        if (hubMat) {
+          hubMat.opacity = baseHubOpacity * hubEase;
+        }
+
+        const nLines = lineGeos.length;
+        for (let i = 0; i < nLines; i++) {
+          const totalVerts = lineVertexCounts[i];
+          if (r >= 0.998) {
+            lineGeos[i].setDrawRange(0, totalVerts);
+          } else if (r <= 0.002) {
+            lineGeos[i].setDrawRange(0, 0);
+          } else {
+            const stagger = nLines > 1 ? (i / (nLines - 1)) * 0.24 : 0;
+            const localT = Math.max(0, Math.min(1, (r - stagger) / (1 - stagger)));
+            const easedT = localT * localT * (3 - 2 * localT);
+            const drawCount = localT <= 0.01 ? 0 : Math.max(2, Math.round(totalVerts * easedT));
+            lineGeos[i].setDrawRange(0, drawCount);
+          }
+        }
+      };
 
       const updateParticles = (elapsedSec: number) => {
         const attr = ptsGeo.getAttribute('position') as THREE.BufferAttribute;
@@ -1290,38 +1366,41 @@ export function ThreeEarthCanvas({
         if (!aviationStyle) return;
         if (theme === 'light') {
           lineMat.color.setHex(0x0284c7);
-          lineMat.opacity = 0.36;
+          baseLineOpacity = 0.36;
           ptsMat.color.setHex(0x0369a1);
           ptsMat.blending = THREE.NormalBlending;
-          ptsMat.opacity = 0.88;
+          basePtsOpacity = 0.88;
           if (hubMat) {
             hubMat.color.setHex(0x0284c7);
             hubMat.blending = THREE.NormalBlending;
-            hubMat.opacity = 0.72;
+            baseHubOpacity = 0.72;
           }
         } else if (theme === 'photoreal') {
           lineMat.color.setHex(0x7dd3fc);
-          lineMat.opacity = 0.34;
+          baseLineOpacity = 0.34;
           ptsMat.color.setHex(0xe0f2fe);
           ptsMat.blending = THREE.AdditiveBlending;
-          ptsMat.opacity = 0.96;
+          basePtsOpacity = 0.96;
           if (hubMat) {
             hubMat.color.setHex(0xbae6fd);
             hubMat.blending = THREE.AdditiveBlending;
-            hubMat.opacity = 0.82;
+            baseHubOpacity = 0.82;
           }
         } else {
           lineMat.color.setHex(0x38bdf8);
-          lineMat.opacity = 0.32;
+          baseLineOpacity = 0.32;
           ptsMat.color.setHex(0xbae6fd);
           ptsMat.blending = THREE.AdditiveBlending;
-          ptsMat.opacity = 0.94;
+          basePtsOpacity = 0.94;
           if (hubMat) {
             hubMat.color.setHex(0x7dd3fc);
             hubMat.blending = THREE.AdditiveBlending;
-            hubMat.opacity = 0.78;
+            baseHubOpacity = 0.78;
           }
         }
+        const prevReveal = lastRevealApplied < 0 ? 1 : lastRevealApplied;
+        lastRevealApplied = -1;
+        setReveal(prevReveal);
       };
 
       const dispose = () => {
@@ -1333,7 +1412,7 @@ export function ThreeEarthCanvas({
         hubMat?.dispose();
       };
 
-      return { group, updateParticles, syncTheme, dispose };
+      return { group, updateParticles, setReveal, syncTheme, dispose };
     };
 
     const shippingLayer3D = buildFlowLayer(
@@ -1559,6 +1638,8 @@ export function ThreeEarthCanvas({
     let renderBusy = false;
     let renderDirty = false;
     let lastTick = performance.now();
+    // Smooth post-assembly reveal progress for aviation & trade flow networks (0 while continents assemble -> 1 once settled)
+    let flowRevealProgress = stateRef.current.suppressFlows ? 0 : 1;
 
     function afterDraw(cb: () => void) {
       try {
@@ -1660,21 +1741,36 @@ export function ThreeEarthCanvas({
         }
       }
 
-      // Toggle & animate 3D geodesic 4-modality flows
-      shippingLayer3D.group.visible = s.particleLayers.shippingLanes;
-      if (s.particleLayers.shippingLanes) {
+      // Toggle & animate 3D geodesic 4-modality flows — strictly hidden while continents are assembling,
+      // then gracefully drawn across the settled continents from hub to hub!
+      if (s.suppressFlows) {
+        flowRevealProgress = 0;
+      } else if (flowRevealProgress < 1) {
+        flowRevealProgress =
+          prefersReducedMotion || isSoftwareGl
+            ? 1
+            : Math.min(1, flowRevealProgress + dt * 0.92);
+      }
+      const flowsVisible = !s.suppressFlows && flowRevealProgress > 0.004;
+
+      shippingLayer3D.group.visible = flowsVisible && s.particleLayers.shippingLanes;
+      if (shippingLayer3D.group.visible) {
+        shippingLayer3D.setReveal(flowRevealProgress);
         shippingLayer3D.updateParticles(elapsedSec);
       }
-      airLayer3D.group.visible = s.particleLayers.airRoutes;
-      if (s.particleLayers.airRoutes) {
+      airLayer3D.group.visible = flowsVisible && s.particleLayers.airRoutes;
+      if (airLayer3D.group.visible) {
+        airLayer3D.setReveal(flowRevealProgress);
         airLayer3D.updateParticles(elapsedSec);
       }
-      railLayer3D.group.visible = s.particleLayers.railCorridors;
-      if (s.particleLayers.railCorridors) {
+      railLayer3D.group.visible = flowsVisible && s.particleLayers.railCorridors;
+      if (railLayer3D.group.visible) {
+        railLayer3D.setReveal(flowRevealProgress);
         railLayer3D.updateParticles(elapsedSec);
       }
-      cablesLayer3D.group.visible = s.particleLayers.internetCables;
-      if (s.particleLayers.internetCables) {
+      cablesLayer3D.group.visible = flowsVisible && s.particleLayers.internetCables;
+      if (cablesLayer3D.group.visible) {
+        cablesLayer3D.setReveal(flowRevealProgress);
         cablesLayer3D.updateParticles(elapsedSec);
       }
 
@@ -1705,6 +1801,12 @@ export function ThreeEarthCanvas({
           if (disposed || !stateRef.current.active) return;
           const hidden = typeof document !== 'undefined' && document.hidden;
           const ambientOcean = !coarseDevice && stateRef.current.showOceanWaves;
+          const activeFlowsAnimating =
+            !stateRef.current.suppressFlows &&
+            (stateRef.current.particleLayers.shippingLanes ||
+              stateRef.current.particleLayers.airRoutes ||
+              stateRef.current.particleLayers.railCorridors ||
+              stateRef.current.particleLayers.internetCables);
           const shouldContinue =
             !isSoftwareGl &&
             !prefersReducedMotion &&
@@ -1714,10 +1816,8 @@ export function ThreeEarthCanvas({
               Boolean(stateRef.current.selectedFeature) ||
               (stateRef.current.visualTheme === 'photoreal' && stateRef.current.showAtmosphereClouds) ||
               stateRef.current.globeAutoSpin ||
-              stateRef.current.particleLayers.shippingLanes ||
-              stateRef.current.particleLayers.airRoutes ||
-              stateRef.current.particleLayers.railCorridors ||
-              stateRef.current.particleLayers.internetCables);
+              activeFlowsAnimating ||
+              (!stateRef.current.suppressFlows && flowRevealProgress < 0.999));
           if (renderDirty || shouldContinue) {
             requestRender();
           }
@@ -1767,6 +1867,7 @@ export function ThreeEarthCanvas({
 
     return () => {
       disposed = true;
+      cancelPendingCoastSdf();
       window.cancelAnimationFrame(frameId);
       window.clearTimeout(contextLossFallbackTimer);
       document.removeEventListener('visibilitychange', onVisibility);
@@ -1869,6 +1970,7 @@ export function ThreeEarthCanvas({
     }
   }, [
     active,
+    suppressFlows,
     rotation3d,
     zoom3d,
     centerOffset.x,
