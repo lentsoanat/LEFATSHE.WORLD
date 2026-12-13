@@ -196,8 +196,9 @@ export function WeatherDisruptionsPanel({
             turmoilEvents.map((ev) => {
               const meta = OCEAN_TURMOIL_META[ev.kind];
               const isSelected = selectedTurmoilId === ev.id;
-              const ageLabel =
-                ev.hoursAgo < 1
+              const ageLabel = ev.updatedAt
+                ? formatDisruptionAge(ev.updatedAt)
+                : ev.hoursAgo < 1
                   ? 'Just now'
                   : `${Math.round(ev.hoursAgo)}h ago`;
 

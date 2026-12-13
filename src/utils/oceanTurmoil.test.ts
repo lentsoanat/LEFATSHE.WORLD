@@ -72,6 +72,7 @@ describe('oceanTurmoil 24-48h classification and merging', () => {
     const derived = deriveOceanTurmoilFromDisruptions(disruptions, 48, now);
     assert.equal(derived.length, 1);
     assert.equal(derived[0].kind, 'cyclone');
+    assert.equal(derived[0].updatedAt, recentIso);
     assert.equal(derived[0].hemisphere, -1); // Southern Hemisphere CW spin
     assert.ok(derived[0].hoursAgo <= 48);
   });

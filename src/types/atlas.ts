@@ -734,6 +734,8 @@ export interface OceanTurmoilEvent {
   summary: string;
   region: string;
   occurredAt: string; // ISO timestamp within last 24–48h
+  /** Same instant as occurredAt, exposed so ocean rows can be aged like hazard alerts. */
+  updatedAt: string;
   hoursAgo: number;
   sourceName: string;
   sourceUrl: string | null;

@@ -175,7 +175,7 @@ export function normalizeEonetEvents(payload: RawEonetPayload): WeatherDisruptio
       }
     }
 
-    if (!latestPoint) continue;
+    if (!latestPoint || !latestDate || !Number.isFinite(Date.parse(latestDate))) continue;
 
     const primaryCat = ev.categories?.[0];
     const category = mapEonetCategory(primaryCat?.id || primaryCat?.title || 'storm');
@@ -219,7 +219,7 @@ export function normalizeEonetEvents(payload: RawEonetPayload): WeatherDisruptio
       summary: cleanDesc,
       sourceName: 'NASA EONET',
       sourceUrl,
-      updatedAt: latestDate || new Date().toISOString(),
+      updatedAt: latestDate,
     });
   }
 
@@ -290,6 +290,9 @@ export function normalizeGdacsEvents(payload: RawGdacsPayload): WeatherDisruptio
     const summary = stripHtmlTags(
       String(props.htmldescription || props.description || 'Active alert issued by UN/EC GDACS.')
     );
+    const updatedAt = props.todate || props.fromdate || '';
+    if (!Number.isFinite(Date.parse(updatedAt))) continue;
+
     const reportUrl = isValidHttpUrl(props.url?.report)
       ? props.url!.report!
       : 'https://www.gdacs.org/';
@@ -313,7 +316,7 @@ export function normalizeGdacsEvents(payload: RawGdacsPayload): WeatherDisruptio
       summary,
       sourceName: 'GDACS (UN/EC)',
       sourceUrl: reportUrl,
-      updatedAt: props.todate || props.fromdate || new Date().toISOString(),
+      updatedAt,
     });
   }
 
@@ -443,6 +446,98 @@ export function deduplicateDisruptions(
   }
 
   return kept;
+}
+
+/** Hide hazards with no timestamp or an update older than this window. */
+export const HAZARD_FRESH_WINDOW_MS = 14 * 24 * 60 * 60 * 1000;
+
+export function filterFreshDisruptions(
+  events: WeatherDisruptionEvent[],
+  nowMs = Date.now(),
+  maxAgeMs = HAZARD_FRESH_WINDOW_MS
+): WeatherDisruptionEvent[] {
+  return events.filter((event) => {
+    const ts = Date.parse(event.updatedAt);
+    if (!Number.isFinite(ts)) return false;
+    const age = nowMs - ts;
+    return age >= -60 * 60 * 1000 && age <= maxAgeMs;
+  });
+}
+
+function decodeXmlText(value: string): string {
+  return value
+    .replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, '$1')
+    .replace(/&amp;/g, '&')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;/g, "'")
+    .trim();
+}
+
+function readXmlTag(block: string, name: string): string | null {
+  const match = block.match(new RegExp(`<${name}[^>]*>([\\s\\S]*?)</${name}>`, 'i'));
+  if (!match) return null;
+  const text = decodeXmlText(match[1]);
+  return text || null;
+}
+
+/**
+ * GDACS' JSON search URL currently returns an empty 204. The public RSS feed
+ * is the keyless source that still lists current alerts with coordinates.
+ */
+export function normalizeGdacsRss(xml: string): WeatherDisruptionEvent[] {
+  const blocks = xml.match(/<item\b[\s\S]*?<\/item>/gi) ?? [];
+  const out: WeatherDisruptionEvent[] = [];
+
+  for (const block of blocks) {
+    const lat = Number(readXmlTag(block, 'geo:lat'));
+    const lon = Number(readXmlTag(block, 'geo:long'));
+    if (!Number.isFinite(lat) || !Number.isFinite(lon) || lon < -180 || lon > 180 || lat < -90 || lat > 90) {
+      continue;
+    }
+    const updatedRaw =
+      readXmlTag(block, 'gdacs:datemodified') ||
+      readXmlTag(block, 'pubDate') ||
+      readXmlTag(block, 'gdacs:todate');
+    const updatedMs = updatedRaw ? Date.parse(updatedRaw) : NaN;
+    if (!Number.isFinite(updatedMs)) continue;
+
+    const typeCode = String(readXmlTag(block, 'gdacs:eventtype') || '').toUpperCase();
+    let category: WeatherDisruptionCategory = 'storm';
+    if (typeCode === 'FL') category = 'flood';
+    else if (typeCode === 'WF') category = 'wildfire';
+    else if (typeCode === 'VO') category = 'volcano';
+    else if (typeCode === 'DR') category = 'drought';
+    else if (typeCode === 'EQ') category = 'earthquake';
+
+    const rawAlert = String(readXmlTag(block, 'gdacs:alertlevel') || '').toLowerCase();
+    const severity: WeatherDisruptionSeverity =
+      rawAlert === 'red' ? 'red' : rawAlert === 'orange' ? 'orange' : 'advisory';
+    const title = stripHtmlTags(readXmlTag(block, 'title') || `GDACS ${typeCode || 'alert'}`);
+    const summary = stripHtmlTags(
+      readXmlTag(block, 'description') || 'Active alert issued by UN/EC GDACS.'
+    );
+    const link = readXmlTag(block, 'link');
+    const guid = readXmlTag(block, 'guid') || `${typeCode}-${lat.toFixed(2)}-${lon.toFixed(2)}`;
+
+    out.push({
+      id: `gdacs_${guid.replace(/[^a-zA-Z0-9_-]/g, '')}`,
+      title: typeCode === 'TS' && !title.toLowerCase().includes('tsunami') ? `Tsunami Alert · ${title}` : title,
+      category,
+      categoryLabel: WEATHER_CATEGORY_META[category].shortLabel,
+      severity,
+      coordinates: [lon, lat],
+      magnitudeLabel: typeCode === 'TS' ? 'Tsunami Advisory' : null,
+      countryHint: null,
+      summary,
+      sourceName: 'GDACS (UN/EC)',
+      sourceUrl: link && isValidHttpUrl(link) ? link : 'https://www.gdacs.org/',
+      updatedAt: new Date(updatedMs).toISOString(),
+    });
+  }
+
+  return out;
 }
 
 export function countDisruptionsByCategory(
