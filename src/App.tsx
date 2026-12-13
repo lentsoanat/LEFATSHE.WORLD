@@ -92,6 +92,7 @@ import { lazyWithRetry } from './utils/lazyWithRetry';
 const AtlasMap = lazyWithRetry(() =>
   import('./components/AtlasMap').then((module) => ({ default: module.AtlasMap }))
 );
+import { SolarIntroPending } from './components/SolarIntroPending';
 import { TopBar } from './components/TopBar';
 import { MapControlsHud } from './components/MapControlsHud';
 import { MapTypeGallery } from './components/MapTypeGallery';
@@ -3085,12 +3086,24 @@ export default function App() {
         <main id="atlas-map" className="h-full w-full">
           <Suspense
             fallback={
-              <div
-                aria-hidden="true"
-                className={`pointer-events-none absolute inset-0 ${
-                  visualTheme === 'light' ? 'bg-[#D4E6F8]' : 'bg-[#02050D]'
-                }`}
-              />
+              solarIntroActive ? (
+                <SolarIntroPending
+                  isLight={visualTheme === 'light'}
+                  destinationLabel={introTargetCountry?.name ?? null}
+                  onSkip={() => {
+                    setIntroArrivalPending(false);
+                    setSolarIntroActive(false);
+                    setHudRevealReady(true);
+                  }}
+                />
+              ) : (
+                <div
+                  aria-hidden="true"
+                  className={`pointer-events-none absolute inset-0 ${
+                    visualTheme === 'light' ? 'bg-[#D4E6F8]' : 'bg-[#07111f]'
+                  }`}
+                />
+              )
             }
           >
           <AtlasMap

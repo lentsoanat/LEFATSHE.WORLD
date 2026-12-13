@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useLayoutEffect, useRef } from 'react';
 import * as THREE from 'three';
 import type { VisualTheme } from '../types/atlas';
 import { createSmoothStudioEnvTexture } from '../utils/studioEnv';
@@ -977,6 +977,28 @@ export function SolarSystemIntroCanvas({
   const progressBarRef = useRef<HTMLDivElement>(null);
   const calloutRefs = useRef<Record<string, HTMLDivElement | null>>({});
   const pointerTargetRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
+
+  useLayoutEffect(() => {
+    const cap = captionWrapRef.current;
+    if (cap) cap.style.opacity = '1';
+    const bar = progressBarRef.current;
+    if (bar) bar.style.transform = 'scaleX(0.04)';
+    const veil = entryVeilRef.current;
+    if (!veil) return;
+    const started = performance.now();
+    let frame = 0;
+    const tick = (now: number) => {
+      const alpha = 1 - Math.min(1, (now - started) / 220);
+      veil.style.opacity = alpha.toFixed(3);
+      if (alpha <= 0.004) {
+        veil.style.display = 'none';
+        return;
+      }
+      frame = window.requestAnimationFrame(tick);
+    };
+    frame = window.requestAnimationFrame(tick);
+    return () => window.cancelAnimationFrame(frame);
+  }, []);
   const finishedRef = useRef(false);
   const skipTimerRef = useRef<number | null>(null);
   const initialPalette = getSolarIntroThemePalette(visualTheme);
@@ -3449,7 +3471,7 @@ export function SolarSystemIntroCanvas({
         aria-hidden="true"
         data-testid="solar-intro-caption"
         className="pointer-events-none fixed bottom-[calc(var(--safe-bottom)+1.35rem)] left-[calc(var(--safe-left)+1.25rem)] z-[31] flex flex-col gap-0.5 select-none will-change-[opacity,transform]"
-        style={{ opacity: 0 }}
+        style={{ opacity: 1 }}
       >
         <span
           ref={captionEyebrowRef}
