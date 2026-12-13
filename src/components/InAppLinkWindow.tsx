@@ -153,10 +153,11 @@ export function InAppLinkWindow({
     };
   }, [open, viewMode, currentUrl, readerFetchNonce]);
 
-  if (!open || !currentEntry || !resolvedEmbed) return null;
-
-  const activeExternalUrl = readerData?.url || currentEntry.url;
-  const domain = extractDomainLabel(activeExternalUrl);
+  const canRenderWindow = Boolean(open && currentEntry && resolvedEmbed);
+  const activeExternalUrl = currentEntry
+    ? normalizeInAppUrl(readerData?.url ?? '') ?? currentEntry.url
+    : '';
+  const domain = activeExternalUrl ? extractDomainLabel(activeExternalUrl) : '';
   const canBack = canGoBackHistory(history);
   const canForward = canGoForwardHistory(history);
 
@@ -175,6 +176,7 @@ export function InAppLinkWindow({
   };
 
   const handleCopyUrl = async () => {
+    if (!activeExternalUrl) return;
     try {
       await navigator.clipboard.writeText(activeExternalUrl);
       setCopied(true);
@@ -193,7 +195,7 @@ export function InAppLinkWindow({
 
   return (
     <AnimatePresence>
-      {open && windowMode === 'minimized' && (
+      {canRenderWindow && currentEntry && windowMode === 'minimized' && (
         <motion.div
           key="in-app-link-minimized-pill"
           variants={dockSlideUpVariants}
@@ -242,7 +244,7 @@ export function InAppLinkWindow({
         </motion.div>
       )}
 
-      {open && windowMode !== 'minimized' && (
+      {canRenderWindow && currentEntry && resolvedEmbed && windowMode !== 'minimized' && (
         <motion.div
           key="in-app-link-overlay"
           initial={{ opacity: 0 }}

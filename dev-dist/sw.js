@@ -78,7 +78,7 @@ define(['./workbox-53feb3a3'], (function (workbox) { 'use strict';
 	 */
 	workbox.precacheAndRoute([{
 	  "url": "/index.html",
-	  "revision": "0.lqfn6edtiuo"
+	  "revision": "0.qrkdr6hubog"
 	}], {});
 	workbox.cleanupOutdatedCaches();
 	workbox.registerRoute(new workbox.NavigationRoute(workbox.createHandlerBoundToURL("/index.html"), {
@@ -87,7 +87,7 @@ define(['./workbox-53feb3a3'], (function (workbox) { 'use strict';
 	}));
 	workbox.registerRoute(({
 	  url
-	}) => url.pathname === "/api/world-atlas" || /^https:\/\/(cdn\.jsdelivr\.net|unpkg\.com)\/npm\/world-atlas@2\/countries-50m\.json/i.test(url.href), new workbox.CacheFirst({
+	}) => url.pathname === "/api/world-atlas" || url.pathname === "/api/world-atlas-lite" || /^https:\/\/(cdn\.jsdelivr\.net|unpkg\.com)\/npm\/world-atlas@2\/countries-(50m|110m)\.json/i.test(url.href), new workbox.CacheFirst({
 	  "cacheName": "lefatshe-atlas-geometry-v1",
 	  plugins: [new workbox.ExpirationPlugin({
 	    maxEntries: 8,
@@ -98,7 +98,7 @@ define(['./workbox-53feb3a3'], (function (workbox) { 'use strict';
 	}), 'GET');
 	workbox.registerRoute(({
 	  url
-	}) => url.pathname.startsWith("/api/countries/") || url.pathname === "/api/overview-metrics", new workbox.StaleWhileRevalidate({
+	}) => url.pathname.startsWith("/api/countries/"), new workbox.StaleWhileRevalidate({
 	  "cacheName": "lefatshe-atlas-metadata-v1",
 	  plugins: [new workbox.ExpirationPlugin({
 	    maxEntries: 16,
@@ -118,9 +118,9 @@ define(['./workbox-53feb3a3'], (function (workbox) { 'use strict';
 	}), 'GET');
 	workbox.registerRoute(({
 	  url
-	}) => url.pathname.startsWith("/api/country-indicators/") || url.pathname.startsWith("/api/country-dossier/") || url.pathname.startsWith("/api/official-stats/") || url.pathname === "/api/radio/stations", new workbox.NetworkFirst({
+	}) => url.pathname === "/api/overview-metrics" || url.pathname.startsWith("/api/country-indicators/") || url.pathname.startsWith("/api/country-dossier/") || url.pathname.startsWith("/api/official-stats/") || url.pathname === "/api/radio/stations", new workbox.NetworkFirst({
 	  "cacheName": "lefatshe-atlas-country-data-v1",
-	  "networkTimeoutSeconds": 4,
+	  "networkTimeoutSeconds": 8,
 	  plugins: [new workbox.ExpirationPlugin({
 	    maxEntries: 160,
 	    maxAgeSeconds: 259200
@@ -147,8 +147,8 @@ define(['./workbox-53feb3a3'], (function (workbox) { 'use strict';
 	workbox.registerRoute(({
 	  request,
 	  url
-	}) => url.origin === self.location.origin && !url.pathname.startsWith("/api/") && ["script", "style", "worker", "font", "image"].includes(request.destination), new workbox.NetworkFirst({
-	  "cacheName": "lefatshe-static-assets-v1",
+	}) => url.origin === self.location.origin && !url.pathname.startsWith("/api/") && !url.pathname.startsWith("/node_modules/") && !url.pathname.startsWith("/@") && ["script", "style", "worker", "font", "image"].includes(request.destination), new workbox.NetworkFirst({
+	  "cacheName": "lefatshe-static-assets-v2",
 	  "networkTimeoutSeconds": 12,
 	  plugins: [new workbox.ExpirationPlugin({
 	    maxEntries: 250,

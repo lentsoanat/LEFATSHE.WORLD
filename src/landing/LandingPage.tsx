@@ -612,15 +612,23 @@ export default function LandingPage() {
     const observer = new IntersectionObserver(
       (entries) => {
         for (const entry of entries) {
-          if (entry.isIntersecting) {
+          if (entry.isIntersecting || entry.boundingClientRect.top <= window.innerHeight * 0.98) {
             entry.target.setAttribute('data-visible', 'true');
             observer.unobserve(entry.target);
           }
         }
       },
-      { rootMargin: '0px 0px -8% 0px', threshold: 0.06 }
+      { rootMargin: '0px 0px -3% 0px', threshold: 0.01 }
     );
-    nodes.forEach((el) => observer.observe(el));
+
+    const viewportH = window.innerHeight || 800;
+    nodes.forEach((el) => {
+      if (el.getBoundingClientRect().top <= viewportH * 0.96) {
+        el.setAttribute('data-visible', 'true');
+      } else {
+        observer.observe(el);
+      }
+    });
     return () => observer.disconnect();
   }, []);
 

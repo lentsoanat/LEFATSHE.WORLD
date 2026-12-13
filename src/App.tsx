@@ -1175,10 +1175,11 @@ export default function App() {
     };
   }, []);
 
-  // Global keyboard shortcuts: G (2D/3D projection), T (Cycle Dark / Light / Photorealism), C (Cinematic Fly-Over)
+  // Global keyboard shortcuts: G (2D/3D projection), T (Cycle Dark / Light / Photorealism), C (Cinematic Fly-Over), I (Industries)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.metaKey || e.ctrlKey || e.altKey) return;
+      if (gamesModal.open || kidPlanetLabOpen) return;
       const target = e.target as HTMLElement | null;
       const tag = target?.tagName?.toLowerCase();
       if (tag === 'input' || tag === 'textarea' || tag === 'select' || target?.isContentEditable) {
@@ -1203,7 +1204,7 @@ export default function App() {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [industriesOpen, handleOpenIndustries]);
+  }, [gamesModal.open, kidPlanetLabOpen, industriesOpen, handleOpenIndustries]);
 
   useEffect(() => {
     if (cinematicFlyover) {
@@ -2444,7 +2445,7 @@ export default function App() {
     openCountryWithTarget(targetCountry, 'radio', 'all');
   }, [selectedCountry, radio.activeCountry, rankedCountries, countries, openCountryWithTarget]);
 
-  // Global shortcuts: R for random nation, B for Live Radio, M for Mute, H to toggle Focus Mode, Esc to exit Focus Mode
+  // Global shortcuts: R for random nation, B for Live Radio, M for Mute/Maps, H to toggle Focus Mode, Esc to dismiss open overlays
   useEffect(() => {
     const onShortcutKey = (e: KeyboardEvent) => {
       if (e.metaKey || e.ctrlKey || e.altKey) return;
@@ -2453,48 +2454,71 @@ export default function App() {
       if (tag === 'input' || tag === 'textarea' || tag === 'select' || target?.isContentEditable) {
         return;
       }
-      if (e.key === 'r' || e.key === 'R') {
+      const hasBlockingModal =
+        gamesModal.open ||
+        kidPlanetLabOpen ||
+        compareOpen ||
+        sourcesOpen ||
+        industriesOpen ||
+        researchWindow.open;
+
+      if (!hasBlockingModal && (e.key === 'r' || e.key === 'R')) {
         handleExploreRandom();
-      } else if (e.key === 'd' || e.key === 'D') {
+      } else if (!hasBlockingModal && (e.key === 'd' || e.key === 'D')) {
         if (dailyDeskOpen) {
           setDailyDeskOpen(false);
         } else {
           handleOpenDailyDesk();
         }
-      } else if (e.key === 'w' || e.key === 'W') {
+      } else if (!hasBlockingModal && (e.key === 'w' || e.key === 'W')) {
         handleToggleWeatherPanel();
-      } else if (e.key === 'b' || e.key === 'B') {
+      } else if (!hasBlockingModal && (e.key === 'b' || e.key === 'B')) {
         handleOpenLiveRadio();
-      } else if (e.key === 'm' || e.key === 'M') {
+      } else if (!hasBlockingModal && (e.key === 'm' || e.key === 'M')) {
         if (radio.tunerVisible) {
           radio.toggleMute();
         } else {
           handleToggleMapGallery();
         }
-      } else if (e.key === 'h' || e.key === 'H') {
+      } else if (!hasBlockingModal && (e.key === 'h' || e.key === 'H')) {
         setFocusMode((v) => !v);
-      } else if ((e.key === '+' || e.key === '=') && !drawerOpen && !flowPopup.open && !compareOpen && !sourcesOpen && !dailyDeskOpen) {
-        e.preventDefault();
-        setZoomCommand((c) => ({ seq: c.seq + 1, type: 'in' }));
-      } else if (e.key === '-' && !drawerOpen && !flowPopup.open && !compareOpen && !sourcesOpen && !dailyDeskOpen) {
-        e.preventDefault();
-        setZoomCommand((c) => ({ seq: c.seq + 1, type: 'out' }));
-      } else if (e.key === '0' && !drawerOpen && !flowPopup.open && !compareOpen && !sourcesOpen && !dailyDeskOpen) {
-        e.preventDefault();
-        setZoomCommand((c) => ({ seq: c.seq + 1, type: 'reset' }));
-      } else if (e.key === 'Escape' && mapGalleryOpen) {
-        handleCloseMapGallery();
       } else if (
-        e.key === 'Escape' &&
-        focusMode &&
+        (e.key === '+' || e.key === '=') &&
+        !hasBlockingModal &&
         !drawerOpen &&
         !flowPopup.open &&
-        !compareOpen &&
-        !sourcesOpen &&
-        !dailyDeskOpen &&
-        !researchWindow.open
+        !dailyDeskOpen
       ) {
-        setFocusMode(false);
+        e.preventDefault();
+        setZoomCommand((c) => ({ seq: c.seq + 1, type: 'in' }));
+      } else if (
+        e.key === '-' &&
+        !hasBlockingModal &&
+        !drawerOpen &&
+        !flowPopup.open &&
+        !dailyDeskOpen
+      ) {
+        e.preventDefault();
+        setZoomCommand((c) => ({ seq: c.seq + 1, type: 'out' }));
+      } else if (
+        e.key === '0' &&
+        !hasBlockingModal &&
+        !drawerOpen &&
+        !flowPopup.open &&
+        !dailyDeskOpen
+      ) {
+        e.preventDefault();
+        setZoomCommand((c) => ({ seq: c.seq + 1, type: 'reset' }));
+      } else if (e.key === 'Escape' && !hasBlockingModal && !dailyDeskOpen && !flowPopup.open) {
+        if (mapGalleryOpen) {
+          handleCloseMapGallery();
+        } else if (weatherPanelOpen) {
+          handleCloseWeatherPanel();
+        } else if (studioOpen) {
+          handleCloseStudio();
+        } else if (focusMode && !drawerOpen) {
+          setFocusMode(false);
+        }
       }
     };
     window.addEventListener('keydown', onShortcutKey);
@@ -2506,7 +2530,11 @@ export default function App() {
     handleOpenLiveRadio,
     handleToggleMapGallery,
     handleCloseMapGallery,
+    handleCloseWeatherPanel,
+    handleCloseStudio,
     mapGalleryOpen,
+    weatherPanelOpen,
+    studioOpen,
     radio.tunerVisible,
     radio.toggleMute,
     focusMode,
@@ -2514,6 +2542,9 @@ export default function App() {
     flowPopup.open,
     compareOpen,
     sourcesOpen,
+    industriesOpen,
+    gamesModal.open,
+    kidPlanetLabOpen,
     dailyDeskOpen,
     researchWindow.open,
   ]);
@@ -2914,36 +2945,49 @@ export default function App() {
           )}
         </AnimatePresence>
 
-        {/* Non-blocking Live API Error Banner */}
-        {deepLinkNotice && (
-          <div
-            role="status"
-            className="atlas-toast-bar fixed left-1/2 top-[var(--atlas-hud-top)] z-30 flex max-w-[min(92vw,28rem)] -translate-x-1/2 items-center gap-3 rounded-xl border border-slate-400/40 bg-slate-50/95 px-4 py-2 text-xs text-slate-900 shadow-lg dark:border-white/15 dark:bg-slate-950/90 dark:text-slate-100"
-          >
-            <span>{deepLinkNotice}</span>
-            <button
-              type="button"
-              onClick={() => setDeepLinkNotice(null)}
-              className="font-semibold underline"
-            >
-              Dismiss
-            </button>
-          </div>
-        )}
+        {/* Non-blocking Live API Notices & Error Stack */}
+        {(deepLinkNotice || loadError) && (
+          <div className="pointer-events-none fixed left-1/2 top-[var(--atlas-hud-top)] z-30 flex w-full max-w-[min(92vw,30rem)] -translate-x-1/2 flex-col items-center gap-2">
+            {deepLinkNotice && (
+              <div
+                role="status"
+                className="atlas-toast-bar pointer-events-auto flex items-center gap-3 rounded-xl border border-slate-400/40 bg-slate-50/95 px-4 py-2 text-xs text-slate-900 shadow-lg dark:border-white/15 dark:bg-slate-950/90 dark:text-slate-100"
+              >
+                <span>{deepLinkNotice}</span>
+                <button
+                  type="button"
+                  onClick={() => setDeepLinkNotice(null)}
+                  className="shrink-0 font-semibold underline"
+                >
+                  Dismiss
+                </button>
+              </div>
+            )}
 
-        {loadError && (
-          <div
-            role="alert"
-            className="atlas-toast-bar fixed left-1/2 top-[var(--atlas-hud-top)] z-30 -translate-x-1/2 rounded-xl border border-amber-500/40 bg-amber-50/95 dark:bg-amber-950/90 px-4 py-2 text-xs text-amber-900 dark:text-amber-100 shadow-lg"
-          >
-            <span>{loadError}</span>
-            <button
-              type="button"
-              onClick={() => void handleRefreshLive()}
-              className="ml-3 font-semibold underline hover:text-amber-950 dark:hover:text-white"
-            >
-              Retry
-            </button>
+            {loadError && (
+              <div
+                role="alert"
+                className="atlas-toast-bar pointer-events-auto flex items-center gap-3 rounded-xl border border-amber-500/40 bg-amber-50/95 px-4 py-2 text-xs text-amber-900 shadow-lg dark:bg-amber-950/90 dark:text-amber-100"
+              >
+                <span>{loadError}</span>
+                <div className="flex shrink-0 items-center gap-2.5">
+                  <button
+                    type="button"
+                    onClick={() => void handleRefreshLive()}
+                    className="font-semibold underline hover:text-amber-950 dark:hover:text-white"
+                  >
+                    Retry
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setLoadError(null)}
+                    className="font-medium opacity-80 hover:opacity-100"
+                  >
+                    Dismiss
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
         )}
 

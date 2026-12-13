@@ -328,6 +328,12 @@ export function TopBar({
   }, [query, regionFocus, subregion]);
 
   useEffect(() => {
+    if (!searchOpen || totalDropdownItems === 0) return;
+    const optionEl = document.getElementById(`atlas-search-option-${activeIndex}`);
+    optionEl?.scrollIntoView({ block: 'nearest' });
+  }, [activeIndex, searchOpen, totalDropdownItems]);
+
+  useEffect(() => {
     if (activePopover === 'none') return;
     const handleOutside = (e: MouseEvent) => {
       const target = e.target;

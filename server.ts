@@ -7,6 +7,11 @@ import { Readable } from 'node:stream';
 import type { ReadableStream as NodeWebReadableStream } from 'node:stream/web';
 import { fileURLToPath } from 'node:url';
 import {
+  buildSafePreviewQueryString,
+  escapeHtml,
+  isPrivateOrReservedIp,
+} from './src/utils/serverSafety.ts';
+import {
   loadCountryFullIndicatorsFromUpstream,
   loadWorldBankIndustrySnapshotsFromUpstream,
   loadWorldBankOverviewFromUpstream,
@@ -1068,9 +1073,9 @@ export async function createExpressApp(options?: {
   });
 
   app.get('/api/og', (req, res) => {
-    const country = String(req.query.country || 'Africa').replace(/[<>&"]/g, '').slice(0, 40);
-    const metric = String(req.query.metric || 'GDP').replace(/[<>&"]/g, '').slice(0, 40);
-    const region = String(req.query.region || 'africa').replace(/[<>&"]/g, '').slice(0, 24);
+    const country = escapeHtml(String(req.query.country || 'Africa').trim().slice(0, 40));
+    const metric = escapeHtml(String(req.query.metric || 'GDP').trim().slice(0, 40));
+    const region = escapeHtml(String(req.query.region || 'africa').trim().slice(0, 24));
     const svg = `<?xml version="1.0" encoding="UTF-8"?>
 <svg xmlns="http://www.w3.org/2000/svg" width="1200" height="630" viewBox="0 0 1200 630">
   <rect width="1200" height="630" fill="#070B14"/>
@@ -1142,20 +1147,30 @@ export async function createExpressApp(options?: {
       return;
     }
 
-    const country = String(req.query.country || 'the atlas').replace(/[<>&"]/g, '').slice(0, 60);
-    const metric = String(req.query.metric || 'GDP').replace(/[<>&"]/g, '').slice(0, 40);
-    const querySuffix = req.url?.includes('?') ? req.url.slice(req.url.indexOf('?')) : '';
-    const canonicalUrl = `${origin}/atlas${querySuffix}`.replace(/[<>&"]/g, '');
-    const title = `${country} · ${metric} — LEFATSHE.WORLD`;
-    const description = `Open this ${metric} view of ${country} on the Africa-first public atlas.`;
-    const image = `${origin}/api/og?country=${encodeURIComponent(country)}&metric=${encodeURIComponent(metric)}`;
+    const rawCountry = String(req.query.country || 'the atlas').trim().slice(0, 60);
+    const rawMetric = String(req.query.metric || 'GDP').trim().slice(0, 40);
+    const querySuffix = buildSafePreviewQueryString(
+      req.query as Record<string, unknown>,
+      atlasQueryKeys
+    );
+    const atlasPath = `/atlas${querySuffix}`;
+    const canonicalUrl = `${origin}${atlasPath}`;
+    const title = escapeHtml(`${rawCountry} · ${rawMetric} — LEFATSHE.WORLD`);
+    const description = escapeHtml(
+      `Open this ${rawMetric} view of ${rawCountry} on the Africa-first public atlas.`
+    );
+    const image = escapeHtml(
+      `${origin}/api/og?country=${encodeURIComponent(rawCountry)}&metric=${encodeURIComponent(rawMetric)}`
+    );
+    const safeCanonicalUrl = escapeHtml(canonicalUrl);
+    const safeAtlasPath = escapeHtml(atlasPath);
     res.send(`<!doctype html><html><head>
 <meta charset="utf-8"/>
 <title>${title}</title>
 <meta name="description" content="${description}"/>
-<link rel="canonical" href="${canonicalUrl}"/>
+<link rel="canonical" href="${safeCanonicalUrl}"/>
 <meta property="og:type" content="website"/>
-<meta property="og:url" content="${canonicalUrl}"/>
+<meta property="og:url" content="${safeCanonicalUrl}"/>
 <meta property="og:title" content="${title}"/>
 <meta property="og:description" content="${description}"/>
 <meta property="og:image" content="${image}"/>
@@ -1163,7 +1178,7 @@ export async function createExpressApp(options?: {
 <meta name="twitter:title" content="${title}"/>
 <meta name="twitter:description" content="${description}"/>
 <meta name="twitter:image" content="${image}"/>
-</head><body><p><a href="/atlas${querySuffix.replace(/[<>&"]/g, '')}">Open the atlas</a></p></body></html>`);
+</head><body><p><a href="${safeAtlasPath}">Open the atlas</a></p></body></html>`);
   });
 
   app.get('/api/health', (_req, res) => {
@@ -3776,27 +3791,43 @@ export async function createExpressApp(options?: {
     }
   });
 
-  function isPrivateIpAddress(ip: string): boolean {
-    const clean = ip.replace(/^::ffff:/i, '');
-    if (/^(127\.|10\.|0\.|169\.254\.|192\.168\.)/.test(clean)) return true;
-    if (/^172\.(1[6-9]|2\d|3[0-1])\./.test(clean)) return true;
-    if (/^100\.(6[4-9]|[7-9]\d|1[0-1]\d|12[0-7])\./.test(clean)) return true;
-    if (clean === '::1' || /^fe80:/i.test(clean) || /^fc/i.test(clean) || /^fd/i.test(clean)) {
-      return true;
-    }
-    return false;
-  }
-
   async function validatePublicStreamTarget(targetUrl: string): Promise<URL | null> {
     if (!isSafeRadioStreamUrl(targetUrl)) return null;
     try {
       const parsed = new URL(targetUrl);
       const records = await dnsLookup(parsed.hostname, { all: true });
       if (!records.length) return null;
-      if (records.some((r) => isPrivateIpAddress(r.address))) return null;
+      if (records.some((r) => isPrivateOrReservedIp(r.address))) return null;
       return parsed;
     } catch {
       return null;
+    }
+  }
+
+  async function readResponseTextWithLimit(response: Response, maxBytes: number): Promise<string> {
+    if (!response.body) return '';
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder();
+    let totalBytes = 0;
+    let output = '';
+    try {
+      while (totalBytes < maxBytes) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        if (!value) continue;
+        const remaining = maxBytes - totalBytes;
+        const slice = value.byteLength > remaining ? value.subarray(0, remaining) : value;
+        totalBytes += slice.byteLength;
+        output += decoder.decode(slice, { stream: totalBytes < maxBytes });
+        if (totalBytes >= maxBytes) {
+          await reader.cancel().catch(() => {});
+          break;
+        }
+      }
+      output += decoder.decode();
+      return output;
+    } finally {
+      reader.releaseLock();
     }
   }
 
@@ -4006,7 +4037,7 @@ export async function createExpressApp(options?: {
         return;
       }
 
-      const html = (await upstream.text()).slice(0, 400_000);
+      const html = (await readResponseTextWithLimit(upstream, 512_000)).slice(0, 400_000);
       const decodeEntities = (input: string) =>
         input
           .replace(/&nbsp;/gi, ' ')

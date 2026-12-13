@@ -342,7 +342,9 @@ export function CountryDrawer({
   const [linkCopied, setLinkCopied] = useState(false);
   const [gdpChartMode, setGdpChartMode] = useState<OverviewEconChartMode>('nominal');
   const [econChartDirection, setEconChartDirection] = useState<-1 | 0 | 1>(0);
+  const [tabScrollEdges, setTabScrollEdges] = useState({ left: false, right: true });
   const tabPanelRef = useRef<HTMLDivElement>(null);
+  const tabNavRef = useRef<HTMLElement>(null);
   const drawerRef = useRef<HTMLElement>(null);
 
   const handleSelectEconChartMode = (nextMode: OverviewEconChartMode) => {
@@ -376,11 +378,33 @@ export function CountryDrawer({
     }
   };
 
-  // Reset scroll position cleanly when switching countries so Framer Motion layout projections stay crisp
+  // Reset scroll position cleanly when switching countries or tabs so Framer Motion layout projections stay crisp
   useEffect(() => {
     if (!country || !tabPanelRef.current) return;
     tabPanelRef.current.scrollTop = 0;
-  }, [country?.cca3]);
+  }, [country?.cca3, activeTab]);
+
+  // Keep active tab pill visible in the horizontal strip even when switched programmatically (e.g., Live Radio CTA or deep link)
+  useEffect(() => {
+    if (!country || !tabNavRef.current) return;
+    const nav = tabNavRef.current;
+    const activeBtn = nav.querySelector<HTMLButtonElement>(`[data-testid="drawer-tab-${activeTab}"]`);
+    activeBtn?.scrollIntoView({ behavior: 'smooth', block: 'nearest', inline: 'center' });
+    const syncEdges = () => {
+      const canLeft = nav.scrollLeft > 6;
+      const canRight = nav.scrollLeft + nav.clientWidth < nav.scrollWidth - 6;
+      setTabScrollEdges((prev) =>
+        prev.left === canLeft && prev.right === canRight ? prev : { left: canLeft, right: canRight }
+      );
+    };
+    syncEdges();
+    nav.addEventListener('scroll', syncEdges, { passive: true });
+    window.addEventListener('resize', syncEdges);
+    return () => {
+      nav.removeEventListener('scroll', syncEdges);
+      window.removeEventListener('resize', syncEdges);
+    };
+  }, [country?.cca3, activeTab, expanded]);
 
   const overviewSlots = getTabMetricSlotIds('overview');
   const demographicsSlots = getTabMetricSlotIds('demographics');
@@ -799,15 +823,41 @@ export function CountryDrawer({
       </div>
 
       <LayoutGroup id={`country-drawer-${country.cca3}`}>
-      {/* Tab Navigation Bar with Shared-Layout Active Indicator & Smooth Edge Fade */}
+      {/* Tab Navigation Bar with Shared-Layout Active Indicator & Dynamic Edge Fades */}
       <div className="relative shrink-0 border-b border-slate-900/10 dark:border-white/10">
         <nav
+          ref={tabNavRef}
           role="tablist"
           aria-label="Country intelligence sections"
           onWheel={(e) => {
             if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) {
               e.currentTarget.scrollLeft += e.deltaY;
             }
+          }}
+          onKeyDown={(e) => {
+            if (
+              e.key !== 'ArrowRight' &&
+              e.key !== 'ArrowLeft' &&
+              e.key !== 'Home' &&
+              e.key !== 'End'
+            ) {
+              return;
+            }
+            const currentIdx = TABS.findIndex((t) => t.id === activeTab);
+            if (currentIdx === -1) return;
+            e.preventDefault();
+            const nextIdx =
+              e.key === 'Home'
+                ? 0
+                : e.key === 'End'
+                  ? TABS.length - 1
+                  : (currentIdx + (e.key === 'ArrowRight' ? 1 : -1) + TABS.length) % TABS.length;
+            const nextTab = TABS[nextIdx];
+            onChangeTab(nextTab.id);
+            const nextBtn = tabNavRef.current?.querySelector<HTMLButtonElement>(
+              `[data-testid="drawer-tab-${nextTab.id}"]`
+            );
+            nextBtn?.focus();
           }}
           className="flex items-center gap-0.5 overflow-x-auto px-3.5 pr-8 py-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
         >
@@ -819,6 +869,7 @@ export function CountryDrawer({
                 type="button"
                 role="tab"
                 aria-selected={active}
+                tabIndex={active ? 0 : -1}
                 data-testid={`drawer-tab-${tab.id}`}
                 onClick={(e) => {
                   e.currentTarget.scrollIntoView({
@@ -850,10 +901,18 @@ export function CountryDrawer({
             );
           })}
         </nav>
-        <div
-          aria-hidden="true"
-          className="pointer-events-none absolute inset-y-0 right-0 w-9 bg-gradient-to-l from-white/95 via-white/60 to-transparent dark:from-[#0a1222]/95 dark:via-[#0a1222]/60"
-        />
+        {tabScrollEdges.left && (
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-y-0 left-0 w-7 bg-gradient-to-r from-white/95 via-white/60 to-transparent dark:from-[#0a1222]/95 dark:via-[#0a1222]/60"
+          />
+        )}
+        {tabScrollEdges.right && (
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-y-0 right-0 w-9 bg-gradient-to-l from-white/95 via-white/60 to-transparent dark:from-[#0a1222]/95 dark:via-[#0a1222]/60"
+          />
+        )}
       </div>
 
       {/* Scrollable Tab Content */}

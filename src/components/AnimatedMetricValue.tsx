@@ -12,6 +12,14 @@ export interface UseCountUpOptions {
   animateOnMount?: boolean;
 }
 
+function checkPrefersReducedMotion(): boolean {
+  return (
+    typeof window !== 'undefined' &&
+    typeof window.matchMedia === 'function' &&
+    window.matchMedia('(prefers-reduced-motion: reduce)').matches
+  );
+}
+
 /**
  * Smoothly animates a numeric metric using requestAnimationFrame with ease-out cubic easing.
  * Anchors the clock on the first painted frame so heavy map/globe transitions never swallow
@@ -23,18 +31,15 @@ export function useCountUpValue(
   { durationMs = 650, animateOnMount = false }: UseCountUpOptions = {}
 ): number {
   const [displayValue, setDisplayValue] = useState<number>(() =>
-    animateOnMount ? 0 : value
+    animateOnMount && !checkPrefersReducedMotion() ? 0 : value
   );
-  const currentDisplayRef = useRef<number>(animateOnMount ? 0 : value);
+  const currentDisplayRef = useRef<number>(displayValue);
   const prevScopeRef = useRef<string>(scopeKey);
   const rafIdRef = useRef<number | null>(null);
   const mountedRef = useRef<boolean>(false);
 
   useEffect(() => {
-    const prefersReducedMotion =
-      typeof window !== 'undefined' &&
-      typeof window.matchMedia === 'function' &&
-      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const prefersReducedMotion = checkPrefersReducedMotion();
 
     const isInitialMount = !mountedRef.current;
     mountedRef.current = true;
