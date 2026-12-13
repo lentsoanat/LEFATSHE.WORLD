@@ -663,6 +663,10 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
     let timerId = 0;
     let lastTime = performance.now();
     const tick = (now: number) => {
+      if (typeof document !== 'undefined' && document.hidden) {
+        rafId = requestAnimationFrame(tick);
+        return;
+      }
       const dt = Math.min(maxDtMs, Math.max(4, now - lastTime));
       lastTime = now;
       setRotation3d(([lambda, phi, gamma]) => [
@@ -716,6 +720,10 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
     smoothLastTsRef.current = performance.now();
 
     const tick = (now: number) => {
+      if (typeof document !== 'undefined' && document.hidden) {
+        smoothLoopRafRef.current = requestAnimationFrame(tick);
+        return;
+      }
       const dt = Math.min(48, Math.max(4, now - smoothLastTsRef.current));
       smoothLastTsRef.current = now;
       const zoomAlpha = 1 - Math.exp(-dt * 0.0165);

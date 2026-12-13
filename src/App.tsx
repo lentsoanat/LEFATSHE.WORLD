@@ -119,6 +119,7 @@ import {
   type OfflineAtlasCacheStatus,
 } from './utils/offlineAtlasCache';
 import { describeMetricFreshness, summarizeMetricYears } from './utils/dataVintage';
+import { shouldPreferLiteMap } from './utils/devicePerformance';
 import {
   INITIAL_ATLAS_OVERLAY_STATE,
   computeDesktopHudClearance,
@@ -395,7 +396,7 @@ export default function App() {
     (initialDeepLink.subregion as SubregionFilter) || 'All'
   );
   const [projectionMode, setProjectionMode] = useState<ProjectionMode>(
-    initialDeepLink.projection ?? '3d'
+    initialDeepLink.projection ?? (shouldPreferLiteMap() ? '2d' : '3d')
   );
   const [activeMetric, setActiveMetric] = useState<ChoroplethMetricKey>(
     initialDeepLink.metric ?? 'gdp'
