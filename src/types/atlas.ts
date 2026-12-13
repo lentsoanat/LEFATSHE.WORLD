@@ -115,6 +115,7 @@ export type WorldBankIndicatorCode =
   | 'NE.IMP.GNFS.ZS'
   | 'BX.KLT.DINV.WD.GD.ZS'
   | 'GC.TAX.TOTL.GD.ZS'
+  | 'GC.DOD.TOTL.GD.ZS'
   | 'MS.MIL.XPND.GD.ZS'
   | 'NV.AGR.TOTL.ZS'
   | 'NV.IND.TOTL.ZS'
