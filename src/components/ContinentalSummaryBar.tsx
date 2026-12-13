@@ -423,13 +423,13 @@ export function ContinentalSummaryBar({
                   <button
                     type="button"
                     onClick={onExploreRandom}
-                    title="Fly to a random country in scope (Press R)"
-                    aria-label="Discover random country"
+                    title="Fly to a random country and open its profile (Press R)"
+                    aria-label="Surprise me with a random country"
                     data-testid="explore-random-btn"
                     className="glass-interactive flex h-8 items-center gap-1.5 rounded-xl border border-cyan-600/35 dark:border-cyan-400/35 bg-cyan-600/12 dark:bg-cyan-500/16 px-2.5 text-xs font-medium text-cyan-950 dark:text-cyan-100 hover:bg-cyan-600/20 dark:hover:bg-cyan-500/25 whitespace-nowrap"
                   >
                     <Shuffle className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                    <span className={drawerOpen ? 'hidden 2xl:inline' : 'hidden lg:inline'}>Discover</span>
+                    <span className={drawerOpen ? 'hidden 2xl:inline' : 'hidden lg:inline'}>Surprise Me</span>
                   </button>
 
                   {onToggleRadio && (

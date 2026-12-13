@@ -156,10 +156,22 @@ export function parseUniversalSearchQuery(
   const wantsAgeOrWorkforce = /\b(age|worker|workforce|demographic|wage|salary|gender|education|employer)\b/.test(q);
   const wantsIndustryLeaderboard = /\b(industr|best performer|top performer|sales|export|leader|value chain|beneficiation)\b/.test(q);
   const wantsRadio = /\b(radio|fm|am|broadcast|station|stations|tuner|listen|audio|music)\b/.test(q);
+  const wantsPlaces = /\b(map|maps|google map|street|places|landmark|landmarks|attraction|attractions|airport|airports|visit|park|parks|museum|museums|food|restaurant|restaurants)\b/.test(q);
 
   const suggestions: UniversalSearchSuggestion[] = [];
 
   if (matchedCountry) {
+    if (wantsPlaces) {
+      suggestions.push({
+        id: `places-${matchedCountry.cca3}`,
+        kind: 'places',
+        title: `${matchedCountry.name} · Interactive Google Map & Places`,
+        subtitle: `Explore live streets, landmarks & local spots around ${matchedCountry.capital}`,
+        country: matchedCountry,
+        targetTab: 'places',
+        badgeText: 'Street Map',
+      });
+    }
     if (wantsRadio) {
       suggestions.push({
         id: `radio-${matchedCountry.cca3}`,
@@ -335,6 +347,7 @@ export function parseUniversalSearchQuery(
 
 const VALID_TABS = new Set<DrawerTab>([
   'overview',
+  'places',
   'radio',
   'ai-trends',
   'sectors',

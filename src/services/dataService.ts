@@ -1584,3 +1584,45 @@ export async function fetchFxRates(
   return payload;
 }
 
+export async function fetchCountryPublicPlaces(params: {
+  countryName: string;
+  capital?: string;
+  iso2?: string;
+  topic?: string;
+  customQuery?: string;
+  latitude?: number | null;
+  longitude?: number | null;
+  signal?: AbortSignal;
+}): Promise<import('../types/atlas').CountryPublicPlacesPayload> {
+  const qs = new URLSearchParams();
+  qs.set('country', params.countryName);
+  if (params.capital) qs.set('capital', params.capital);
+  if (params.iso2) qs.set('iso2', params.iso2);
+  qs.set('topic', params.topic ?? 'landmarks');
+  if (params.customQuery) qs.set('q', params.customQuery);
+  if (typeof params.latitude === 'number' && Number.isFinite(params.latitude)) {
+    qs.set('lat', String(params.latitude));
+  }
+  if (typeof params.longitude === 'number' && Number.isFinite(params.longitude)) {
+    qs.set('lng', String(params.longitude));
+  }
+  const cacheKey = `public_places_v1:${qs.toString()}`;
+  const cached = readCache<import('../types/atlas').CountryPublicPlacesPayload>(
+    cacheKey,
+    1000 * 60 * 30
+  );
+  if (cached) return cached.data;
+
+  const res = await fetch(`/api/public-places?${qs.toString()}`, {
+    signal: params.signal,
+  });
+  const data = (await res.json().catch(() => ({}))) as Partial<
+    import('../types/atlas').CountryPublicPlacesPayload
+  > & { error?: string };
+  if (!res.ok) {
+    throw new Error(data.error || `Public places request failed (${res.status})`);
+  }
+  const payload = data as import('../types/atlas').CountryPublicPlacesPayload;
+  writeCache(cacheKey, payload);
+  return payload;
+}

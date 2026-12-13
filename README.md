@@ -21,15 +21,9 @@ npm run dev
 
 Open `http://localhost:3000` for the landing page or `http://localhost:3000/atlas` for the interactive atlas.
 
-### Environment Variables (Optional)
+### Public Open Data (No Paid API Keys Required)
 
-Copy `.env.example` to `.env` if you want optional Gemini search-grounded ocean-turmoil enrichment:
-
-```bash
-GEMINI_API_KEY=your_api_key_here
-```
-
-All core World Bank, WHO, IMF, UNSD, Wikipedia, Open-Meteo, NASA EONET, GDACS, USGS, and RSS features run without an API key.
+LEFATSHE.WORLD runs 100% on free, keyless public data APIs: World Bank, WHO, IMF, UNSD, OpenStreetMap, Nominatim, Wikipedia, Wikivoyage, Wikidata, Open-Meteo, NASA EONET, GDACS, USGS, Radio Browser, Frankfurter (ECB), and public RSS feeds. No paid API keys or billing accounts are required.
 
 ## Scripts
 

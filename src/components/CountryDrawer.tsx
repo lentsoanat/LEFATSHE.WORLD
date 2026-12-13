@@ -95,6 +95,9 @@ const CountryDossierTab = lazyWithRetry(() =>
 const TrendSimulatorTab = lazyWithRetry(() =>
   import('./TrendSimulatorTab').then((m) => ({ default: m.TrendSimulatorTab }))
 );
+const CountryOpenMapTab = lazyWithRetry(() =>
+  import('./CountryOpenMapTab').then((m) => ({ default: m.CountryOpenMapTab }))
+);
 import {
   findOfficialMetric,
   formatSourceCredit,
@@ -208,15 +211,16 @@ interface CountryDrawerProps {
 
 const TABS: Array<{ id: DrawerTab; label: string }> = [
   { id: 'overview', label: 'Overview' },
-  { id: 'dossier', label: 'Knowledge Base' },
+  { id: 'places', label: 'Map & Places' },
   { id: 'radio', label: 'Live Radio' },
-  { id: 'simulator', label: '10–20Y Simulator' },
-  { id: 'ai-trends', label: 'AI & Trends' },
-  { id: 'sectors', label: 'Sectors' },
-  { id: 'human-interest', label: 'Human Interest' },
-  { id: 'demographics', label: 'Demographics' },
-  { id: 'macro', label: 'Economy & Society' },
+  { id: 'macro', label: 'Economy' },
+  { id: 'demographics', label: 'People' },
   { id: 'labor', label: 'Jobs & Work' },
+  { id: 'sectors', label: 'Industries' },
+  { id: 'human-interest', label: 'Life & Culture' },
+  { id: 'ai-trends', label: 'Tech & News' },
+  { id: 'simulator', label: 'Future Forecast' },
+  { id: 'dossier', label: 'Encyclopedia' },
 ];
 
 type OverviewEconChartMode = 'nominal' | 'perCapita' | 'growth' | 'inflation';
@@ -720,14 +724,31 @@ export function CountryDrawer({
         <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5 atlas-scroll">
           <button
             type="button"
+            data-testid="drawer-open-places-btn"
+            onClick={() => onChangeTab('places')}
+            aria-pressed={activeTab === 'places'}
+            aria-label={`Explore ${country.name} on interactive street map`}
+            title={`Explore real streets, landmarks & places in ${country.name} on OpenStreetMap`}
+            className={`glass-interactive flex h-8 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-semibold whitespace-nowrap ${
+              activeTab === 'places'
+                ? 'border-cyan-500/60 bg-cyan-600 text-white shadow-sm'
+                : 'border-cyan-600/35 dark:border-cyan-400/35 bg-cyan-600/12 dark:bg-cyan-500/16 text-cyan-950 dark:text-cyan-100 hover:bg-cyan-600/22 dark:hover:bg-cyan-500/25'
+            }`}
+          >
+            <MapPin className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>Street Map</span>
+          </button>
+
+          <button
+            type="button"
             data-testid="drawer-open-flow-btn"
             onClick={() => onOpenMetricFlow(activeMetric)}
-            aria-label="Open visual metric breakdown flow"
-            title="Open visual metric breakdown flow pop-up (GDP, Population, AI & Labor)"
-            className="glass-interactive flex h-8 items-center gap-1.5 rounded-lg border border-cyan-600/35 dark:border-cyan-400/35 bg-cyan-600/12 dark:bg-cyan-500/15 px-2.5 text-xs font-semibold text-cyan-950 dark:text-cyan-100 hover:bg-cyan-600/20 dark:hover:bg-cyan-500/25 whitespace-nowrap"
+            aria-label="Open visual stats breakdown"
+            title="See a simple visual breakdown of GDP, Population, Internet & Jobs"
+            className="glass-interactive flex h-8 items-center gap-1.5 rounded-lg border border-slate-900/12 dark:border-white/10 bg-white/70 dark:bg-white/[0.05] px-2.5 text-xs font-medium text-slate-700 dark:text-slate-200 hover:border-cyan-500/40 whitespace-nowrap"
           >
-            <GitBranch className="h-3.5 w-3.5" aria-hidden="true" />
-            <span>Metric Flow</span>
+            <GitBranch className="h-3.5 w-3.5 text-cyan-600 dark:text-cyan-400" aria-hidden="true" />
+            <span>Visual Stats</span>
           </button>
 
           <button
@@ -1060,6 +1081,35 @@ export function CountryDrawer({
                 </div>
               );
             })()}
+
+            {/* Direct 1-Click Launch into Free OpenStreetMap & Public Places */}
+            <section
+              aria-label={`Explore ${country.name} on OpenStreetMap`}
+              className="liquid-glass-card flex items-center justify-between gap-3 rounded-xl border border-cyan-600/28 dark:border-cyan-400/28 px-3.5 py-2.5"
+            >
+              <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-cyan-600/15 dark:bg-cyan-500/20 text-cyan-700 dark:text-cyan-300">
+                  <MapPin className="h-4 w-4" aria-hidden="true" />
+                </span>
+                <div className="min-w-0">
+                  <div className="text-xs font-semibold text-slate-950 dark:text-white truncate">
+                    Explore {country.capital !== 'N/A' ? country.capital : country.name} Street Map
+                  </div>
+                  <div className="text-[11px] text-slate-600 dark:text-slate-400 truncate">
+                    Zoom into real streets, landmarks, parks &amp; airports via OpenStreetMap
+                  </div>
+                </div>
+              </div>
+              <button
+                type="button"
+                data-testid="overview-open-street-map-btn"
+                onClick={() => onChangeTab('places')}
+                className="glass-interactive inline-flex items-center gap-1 rounded-lg border border-cyan-600/35 dark:border-cyan-400/35 bg-cyan-600 px-2.5 py-1.5 text-[11px] font-semibold text-white hover:bg-cyan-500 whitespace-nowrap shrink-0 transition-colors"
+              >
+                <span>Open Map</span>
+                <ArrowRight className="h-3 w-3" aria-hidden="true" />
+              </button>
+            </section>
 
             {/* Instant Top 10 Live Radio Quick-Tune Strip */}
             {onPlayRadioStation && (
@@ -2398,6 +2448,11 @@ export function CountryDrawer({
               </>
             )}
           </div>
+        )}
+
+        {/* TAB: INTERACTIVE PUBLIC STREET MAP & PLACES (OpenStreetMap + Wikipedia) */}
+        {activeTab === 'places' && (
+          <CountryOpenMapTab country={country} visualTheme={visualTheme} />
         )}
 
         {/* TAB 6: DOSSIER & 14 LINKED GLOBAL PORTALS + LIVE 2026 BRIEF */}

@@ -50,6 +50,8 @@ interface ThreeEarthCanvasProps {
   oceanTurmoil: OceanTurmoilEvent[];
   worldFeatures: FeatureCollection<Geometry, WorldFeatureProperties> | null;
   active?: boolean;
+  /** Suspends continuous ambient RAF frames while keeping the last rendered frame visible (e.g. behind modals or mobile drawers). */
+  paused?: boolean;
   revealOpacity?: number;
   /** Suppresses aviation & trade flow layers during intro/continent assembly, then smoothly draws them in once continents settle. */
   suppressFlows?: boolean;
@@ -284,6 +286,7 @@ export function ThreeEarthCanvas({
   oceanTurmoil,
   worldFeatures,
   active = true,
+  paused = false,
   revealOpacity = 1,
   suppressFlows = false,
   centerOffset = { x: 0, y: 0 },
@@ -315,6 +318,7 @@ export function ThreeEarthCanvas({
     oceanTurmoil,
     worldFeatures,
     active,
+    paused,
     suppressFlows,
     centerOffset,
   });
@@ -336,6 +340,7 @@ export function ThreeEarthCanvas({
     oceanTurmoil,
     worldFeatures,
     active,
+    paused,
     suppressFlows,
     centerOffset,
   };
@@ -1811,6 +1816,7 @@ export function ThreeEarthCanvas({
             !isSoftwareGl &&
             !prefersReducedMotion &&
             !hidden &&
+            !stateRef.current.paused &&
             (ambientOcean ||
               stateRef.current.showWeatherDisruptions ||
               Boolean(stateRef.current.selectedFeature) ||
@@ -1970,6 +1976,7 @@ export function ThreeEarthCanvas({
     }
   }, [
     active,
+    paused,
     suppressFlows,
     rotation3d,
     zoom3d,

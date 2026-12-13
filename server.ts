@@ -24,6 +24,7 @@ import {
   buildWorkforceProfile,
   fetchEmploymentAnchors,
 } from './src/server/publicIntel.ts';
+import { fetchPublicPlacesForCountry } from './src/server/publicPlaces.ts';
 import {
   countDisruptionsByCategory,
   deduplicateDisruptions,
@@ -4246,6 +4247,54 @@ export async function createExpressApp(options?: {
       rates: { ...FALLBACK_FX_RATES_PER_USD },
       source: 'fallback',
     });
+  });
+
+  // 100% Free, Keyless Public Places & Landmarks (OpenStreetMap Nominatim + Wikipedia GeoSearch)
+  const publicPlacesCache = new Map<
+    string,
+    { data: Awaited<ReturnType<typeof fetchPublicPlacesForCountry>>; ts: number }
+  >();
+  const PUBLIC_PLACES_TTL = 1000 * 60 * 30; // 30 minutes
+
+  app.get('/api/public-places', async (req, res) => {
+    const countryName = sanitizeShortString(req.query.country, 80);
+    const capital = sanitizeShortString(req.query.capital, 80);
+    const iso2 = sanitizeShortString(req.query.iso2, 4);
+    const topic = sanitizeShortString(req.query.topic, 32) || 'landmarks';
+    const customQuery = sanitizeShortString(req.query.q, 120);
+    const latitude = clampNumber(req.query.lat, -90, 90);
+    const longitude = clampNumber(req.query.lng, -180, 180);
+
+    if (!countryName) {
+      res.status(400).json({ error: 'Country name is required.' });
+      return;
+    }
+
+    const cacheKey = `${countryName.toLowerCase()}|${capital.toLowerCase()}|${iso2.toLowerCase()}|${topic.toLowerCase()}|${customQuery.toLowerCase()}|${latitude !== null ? latitude.toFixed(2) : 'na'}|${longitude !== null ? longitude.toFixed(2) : 'na'}`;
+    const cached = publicPlacesCache.get(cacheKey);
+    if (cached && Date.now() - cached.ts < PUBLIC_PLACES_TTL) {
+      res.json(cached.data);
+      return;
+    }
+
+    try {
+      const payload = await fetchPublicPlacesForCountry({
+        countryName,
+        capital,
+        iso2,
+        topic,
+        customQuery,
+        latitude,
+        longitude,
+      });
+      setBoundedCache(publicPlacesCache, cacheKey, { data: payload, ts: Date.now() }, 240);
+      res.json(payload);
+    } catch (err) {
+      const message =
+        err instanceof Error ? err.message : 'Unable to load public OpenStreetMap & Wikipedia places.';
+      console.error('[LEFATSHE.WORLD /api/public-places error]', err);
+      res.status(502).json({ error: message });
+    }
   });
 
   if (withFrontend) {

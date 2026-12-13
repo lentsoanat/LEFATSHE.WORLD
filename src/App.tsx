@@ -102,6 +102,7 @@ import { ContinentalSummaryBar } from './components/ContinentalSummaryBar';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { GlobalRadioTuner } from './components/GlobalRadioTuner';
 import { DailyDeskModal } from './components/DailyDeskModal';
+import { NoviceQuickGuide, QuickHelpDialog } from './components/NoviceQuickGuide';
 import {
   loadPinnedCountries,
   loadRecentCountries,
@@ -224,6 +225,7 @@ import { playStampChime } from './utils/arcadeAudio';
 const THEME_STORAGE_KEY = 'terrapulse_visual_theme_v1';
 const REDUCED_TRANSPARENCY_KEY = 'terrapulse_reduced_transparency_v1';
 const VIEW_VISIBILITY_KEY = 'lefatshe_view_visibility_v2';
+const NOVICE_GUIDE_DISMISSED_KEY = 'lefatshe_novice_guide_dismissed_v1';
 const THEME_CYCLE: VisualTheme[] = ['dark', 'light', 'photoreal'];
 
 const DEFAULT_VIEW_VISIBILITY: ViewVisibilityConfig = {
@@ -626,6 +628,23 @@ export default function App() {
     open: false,
     initialGame: 'sprint',
   });
+  const [quickHelpOpen, setQuickHelpOpen] = useState(false);
+  const [noviceGuideDismissed, setNoviceGuideDismissed] = useState<boolean>(() => {
+    if (initialDeepLink.country || initialDeepLink.panel) return true;
+    try {
+      return localStorage.getItem(NOVICE_GUIDE_DISMISSED_KEY) === '1';
+    } catch {
+      return false;
+    }
+  });
+  const handleDismissNoviceGuide = useCallback(() => {
+    setNoviceGuideDismissed(true);
+    try {
+      localStorage.setItem(NOVICE_GUIDE_DISMISSED_KEY, '1');
+    } catch {
+      // Ignore storage write errors
+    }
+  }, []);
 
   // Draggable, minimizable, fullscreenable YouTube area news & local channels mini player
   const [youtubeOpen, setYoutubeOpen] = useState(initialDeepLink.panel === 'tv');
@@ -755,9 +774,16 @@ export default function App() {
     setIndustriesOpen(false);
     setSourcesOpen(false);
     setKidPlanetLabOpen(false);
+    setQuickHelpOpen(false);
     setGamesModal((prev) => (prev.open ? { ...prev, open: false } : prev));
     setFlowPopup((prev) => (prev.open ? { ...prev, open: false } : prev));
   }, []);
+
+  const handleOpenQuickHelp = useCallback(() => {
+    setOverlayState((prev) => dismissTransientOverlays(prev, isMobile));
+    closeAllModals();
+    setQuickHelpOpen(true);
+  }, [isMobile, closeAllModals]);
 
   const handleOpenDailyDesk = useCallback(() => {
     setOverlayState((prev) => dismissTransientOverlays(prev, isMobile));
@@ -1658,6 +1684,7 @@ export default function App() {
       const upper = country.cca3.toUpperCase();
       const presentation = resolveCountrySelectionPresentation();
       setSelectedIso3(country.cca3);
+      handleDismissNoviceGuide();
       setRecentIso3s((prev) => recordRecentCountry(prev, upper));
       setActiveDrawerTab(targetTab);
       if (targetSector) {
@@ -1720,6 +1747,7 @@ export default function App() {
       ensureCountryTrends,
       ensureCountryHumanInterest,
       radio.loadStationsForCountry,
+      handleDismissNoviceGuide,
     ]
   );
 
@@ -1797,6 +1825,31 @@ export default function App() {
       );
     },
     [openCountryWithTarget, handleOpenIndustries]
+  );
+
+  const featuredStarterCountries = useMemo<CountryMetadata[]>(() => {
+    const preferredIso3 = ['ZAF', 'KEN', 'JPN', 'BRA'];
+    const picked: CountryMetadata[] = [];
+    for (const iso of preferredIso3) {
+      const match = countriesByIso3[iso];
+      if (match) picked.push(match);
+    }
+    if (picked.length >= 4) return picked;
+    for (const c of countries) {
+      if (!picked.some((p) => p.cca3 === c.cca3)) {
+        picked.push(c);
+        if (picked.length >= 4) break;
+      }
+    }
+    return picked;
+  }, [countriesByIso3, countries]);
+
+  const handlePickStarterCountry = useCallback(
+    (country: CountryMetadata, openStreetMap = false) => {
+      handleDismissNoviceGuide();
+      openCountryWithTarget(country, openStreetMap ? 'places' : 'overview', 'all');
+    },
+    [handleDismissNoviceGuide, openCountryWithTarget]
   );
 
   const introTargetCountry = useMemo(() => {
@@ -2460,7 +2513,8 @@ export default function App() {
         compareOpen ||
         sourcesOpen ||
         industriesOpen ||
-        researchWindow.open;
+        researchWindow.open ||
+        quickHelpOpen;
 
       if (!hasBlockingModal && (e.key === 'r' || e.key === 'R')) {
         handleExploreRandom();
@@ -2509,6 +2563,11 @@ export default function App() {
       ) {
         e.preventDefault();
         setZoomCommand((c) => ({ seq: c.seq + 1, type: 'reset' }));
+      } else if (e.key === '?' && !hasBlockingModal) {
+        e.preventDefault();
+        handleOpenQuickHelp();
+      } else if (e.key === 'Escape' && quickHelpOpen) {
+        setQuickHelpOpen(false);
       } else if (e.key === 'Escape' && !hasBlockingModal && !dailyDeskOpen && !flowPopup.open) {
         if (mapGalleryOpen) {
           handleCloseMapGallery();
@@ -2526,6 +2585,7 @@ export default function App() {
   }, [
     handleExploreRandom,
     handleOpenDailyDesk,
+    handleOpenQuickHelp,
     handleToggleWeatherPanel,
     handleOpenLiveRadio,
     handleToggleMapGallery,
@@ -2547,6 +2607,7 @@ export default function App() {
     kidPlanetLabOpen,
     dailyDeskOpen,
     researchWindow.open,
+    quickHelpOpen,
   ]);
 
   const handleStepRankedCountry = useCallback(
@@ -2833,6 +2894,7 @@ export default function App() {
     setCompareOpen(false);
     setIndustriesOpen(false);
     setSourcesOpen(false);
+    setQuickHelpOpen(false);
     setFocusMode(false);
     setRegionFocus('global');
     setSubregion('All');
@@ -2916,10 +2978,38 @@ export default function App() {
               recentIso3s={recentIso3s}
               dailyDeskOpen={dailyDeskOpen}
               onOpenDailyDesk={handleOpenDailyDesk}
+              onOpenQuickHelp={handleOpenQuickHelp}
               onReplayIntro={handleReplayIntro}
             />
           )}
         </AnimatePresence>
+
+        {/* Unobtrusive first-visit quick starter strip (auto-dismisses once user clicks a country) */}
+        <NoviceQuickGuide
+          visible={
+            !hudSuppressed &&
+            !kidMode &&
+            !drawerOpen &&
+            !noviceGuideDismissed &&
+            !quickHelpOpen &&
+            !dailyDeskOpen &&
+            !compareOpen &&
+            !industriesOpen &&
+            !sourcesOpen &&
+            !gamesModal.open &&
+            !kidPlanetLabOpen &&
+            !weatherPanelOpen &&
+            !studioOpen &&
+            !mapGalleryOpen &&
+            !deepLinkNotice &&
+            !loadError &&
+            overlayState.topPopover === 'none'
+          }
+          featuredCountries={featuredStarterCountries}
+          onPickCountry={handlePickStarterCountry}
+          onOpenHelp={handleOpenQuickHelp}
+          onDismiss={handleDismissNoviceGuide}
+        />
 
         {/* Non-Intrusive Offline Status Banner (visible only when offline) */}
         <OfflineIndicator isOnline={isOnline} cacheStatus={offlineCacheStatus} />
@@ -3065,7 +3155,9 @@ export default function App() {
               industriesOpen ||
               sourcesOpen ||
               gamesModal.open ||
-              kidPlanetLabOpen
+              kidPlanetLabOpen ||
+              quickHelpOpen ||
+              (isMobile && drawerOpen)
             }
             onSolarIntroHandoff={() => setHudRevealReady(true)}
             onSolarIntroComplete={() => {
@@ -3633,6 +3725,7 @@ export default function App() {
           sourcesOpen ||
           flowPopup.open ||
           researchWindow.open ||
+          quickHelpOpen ||
           (youtubeOpen && youtubeMode === 'fullscreen')
         }
         onClose={() => {
@@ -3863,6 +3956,14 @@ export default function App() {
             const target = countriesByIso3[iso3];
             if (target) openCountryWithTarget(target, 'radio', 'all');
           }}
+        />
+
+        {/* On-demand novice-friendly "How to Use the Atlas" guide */}
+        <QuickHelpDialog
+          open={quickHelpOpen}
+          featuredCountries={featuredStarterCountries}
+          onPickCountry={handlePickStarterCountry}
+          onClose={() => setQuickHelpOpen(false)}
         />
       </div>
     </MotionConfig>

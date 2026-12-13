@@ -1248,7 +1248,7 @@ export function MapControlsHud({
                       data-testid="map-types-toggle"
                       onClick={onToggleMapGallery}
                       aria-expanded={mapGalleryOpen}
-                      title="Browse all 27 map styles (Press M)"
+                      title="Pick a map style (Political, Terrain, Climate, Roads & more)"
                       className={`glass-interactive flex h-9 items-center gap-2 rounded-2xl liquid-glass px-3.5 text-xs font-medium whitespace-nowrap transition-colors ${
                         mapGalleryOpen
                           ? 'border-sky-500/60 bg-sky-500/15 text-sky-950 dark:text-sky-100'
@@ -1256,10 +1256,10 @@ export function MapControlsHud({
                       }`}
                     >
                       <Compass className="h-3.5 w-3.5 text-sky-500 shrink-0" aria-hidden="true" />
-                      <span className="font-semibold">Maps</span>
+                      <span className="font-semibold">Map Style</span>
                       <span aria-hidden="true" className="text-slate-400 dark:text-slate-500">·</span>
                       <span className="text-slate-600 dark:text-slate-300">
-                        {MAP_TYPE_BY_ID[activeMapType]?.shortName ?? 'Data Shading'}
+                        {MAP_TYPE_BY_ID[activeMapType]?.shortName ?? 'Color Data'}
                       </span>
                       <span
                         aria-hidden="true"
@@ -1277,11 +1277,11 @@ export function MapControlsHud({
                     data-testid="map-studio-toggle"
                     onClick={onToggleStudio}
                     aria-expanded={false}
-                    title="Open Map Studio (Data metrics, trade flows, weather & saved views)"
+                    title="Change what colors show (GDP, Population, Internet) & toggle flight routes or weather"
                     className="glass-interactive flex h-9 items-center gap-2 rounded-2xl liquid-glass px-3.5 text-xs font-medium text-slate-800 dark:text-slate-100 hover:border-cyan-500/40 whitespace-nowrap"
                   >
                     <Layers className="h-3.5 w-3.5 text-cyan-600 dark:text-cyan-400 shrink-0" aria-hidden="true" />
-                    <span className="font-semibold">Layers</span>
+                    <span className="font-semibold">Map Data</span>
                     <span aria-hidden="true" className="text-slate-400 dark:text-slate-500">·</span>
                     <span className="text-slate-600 dark:text-slate-300">{activeMeta.shortLabel}</span>
                     {activeFlowsCount > 0 && (
@@ -1378,7 +1378,7 @@ export function MapControlsHud({
                 data-testid="projection-2d-btn"
                 onClick={() => onChangeProjection('2d')}
                 aria-pressed={projectionMode === '2d'}
-                title="Flatten into 2D Atlas (Press G)"
+                title="Switch to Flat 2D Map (Press G)"
                 className={`relative z-10 flex min-h-[38px] sm:min-h-0 items-center gap-1.5 rounded-xl px-2.5 py-1.5 text-xs font-semibold whitespace-nowrap transition-colors duration-150 ${
                   projectionMode === '2d'
                     ? 'text-cyan-950 dark:text-cyan-50'
@@ -1394,14 +1394,14 @@ export function MapControlsHud({
                   />
                 )}
                 <MapIcon className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>2D</span>
+                <span>2D Map</span>
               </button>
               <button
                 type="button"
                 data-testid="projection-3d-btn"
                 onClick={() => onChangeProjection('3d')}
                 aria-pressed={projectionMode === '3d'}
-                title="Fold into 3D Globe (Press G)"
+                title="Switch to Interactive 3D Globe (Press G)"
                 className={`relative z-10 flex min-h-[38px] sm:min-h-0 items-center gap-1.5 rounded-xl px-2.5 py-1.5 text-xs font-semibold whitespace-nowrap transition-colors duration-150 ${
                   projectionMode === '3d'
                     ? 'text-cyan-950 dark:text-cyan-50'
@@ -1417,7 +1417,7 @@ export function MapControlsHud({
                   />
                 )}
                 <Globe2 className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>3D</span>
+                <span>3D Globe</span>
               </button>
             </div>
 

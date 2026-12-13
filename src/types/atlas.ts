@@ -86,6 +86,7 @@ export type TimeHorizon = '24h' | '7d' | '30d' | '1y' | '5y';
 
 export type DrawerTab =
   | 'overview'
+  | 'places'
   | 'radio'
   | 'ai-trends'
   | 'sectors'
@@ -578,7 +579,7 @@ export interface CountryHumanInterestData {
 
 export interface UniversalSearchSuggestion {
   id: string;
-  kind: 'country' | 'sector' | 'ai' | 'trends' | 'human-interest' | 'simulator' | 'industry-explorer' | 'radio';
+  kind: 'country' | 'places' | 'sector' | 'ai' | 'trends' | 'human-interest' | 'simulator' | 'industry-explorer' | 'radio';
   title: string;
   subtitle: string;
   country: CountryMetadata;
@@ -1037,6 +1038,32 @@ export type RadioPlaybackStatus =
   | 'playing'
   | 'paused'
   | 'error';
+
+export interface PublicPlaceItem {
+  id: string;
+  name: string;
+  category: string;
+  address: string;
+  summary: string | null;
+  lat: number;
+  lng: number;
+  source: 'openstreetmap' | 'wikipedia' | 'combined';
+  osmUrl: string;
+  wikipediaUrl: string | null;
+}
+
+export interface CountryPublicPlacesPayload {
+  countryName: string;
+  capital: string;
+  iso2: string;
+  topic: string;
+  query: string;
+  center: { lat: number; lng: number } | null;
+  places: PublicPlaceItem[];
+  sourcesUsed: string[];
+  generatedAt: string;
+}
+
 
 
 

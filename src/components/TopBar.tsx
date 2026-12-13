@@ -13,6 +13,7 @@ import {
   GitCompareArrows,
   Globe2,
   HardDriveDownload,
+  HelpCircle,
   History,
   Info,
   LayoutGrid,
@@ -117,6 +118,7 @@ interface TopBarProps {
   dailyDeskOpen?: boolean;
   onOpenDailyDesk?: () => void;
   onReplayIntro?: () => void;
+  onOpenQuickHelp?: () => void;
 }
 
 const THEME_OPTIONS: Array<{
@@ -183,6 +185,7 @@ export function TopBar({
   dailyDeskOpen = false,
   onOpenDailyDesk,
   onReplayIntro,
+  onOpenQuickHelp,
 }: TopBarProps) {
   const [query, setQuery] = useState('');
   const [activeIndex, setActiveIndex] = useState(0);
@@ -919,7 +922,9 @@ export function TopBar({
             }}
             onKeyDown={handleSearchKeyDown}
             placeholder={
-              kidMode ? 'Search any country or capital city…' : 'Search country, radio, sector, or AI…'
+              kidMode
+                ? 'Search any country or capital city…'
+                : 'Search a country, city, or topic (e.g. Kenya landmarks, Tokyo)…'
             }
             className="w-full rounded-xl border border-slate-900/10 dark:border-white/10 bg-white/75 dark:bg-slate-950/55 py-1.5 pl-8 pr-8 text-xs text-slate-900 dark:text-slate-100 placeholder:text-slate-500 focus:border-cyan-500/60 focus:bg-white dark:focus:bg-slate-950/85 focus:outline-none transition-colors"
           />
@@ -1744,6 +1749,19 @@ export function TopBar({
               )}
             </AnimatePresence>
           </div>
+
+          {onOpenQuickHelp && (
+            <button
+              type="button"
+              onClick={onOpenQuickHelp}
+              data-testid="open-quick-help-btn"
+              aria-label="How to use the Atlas"
+              title="Quick Guide — how to use the Atlas"
+              className="glass-interactive flex h-9 w-9 sm:h-8 sm:w-8 items-center justify-center rounded-xl border border-slate-900/10 dark:border-white/10 bg-slate-900/[0.04] dark:bg-white/[0.05] text-slate-600 dark:text-slate-300 hover:border-cyan-500/45 hover:text-cyan-700 dark:hover:text-cyan-300 shrink-0 transition-colors"
+            >
+              <HelpCircle className="h-4 w-4" aria-hidden="true" />
+            </button>
+          )}
         </div>
       </div>
 
@@ -1776,7 +1794,9 @@ export function TopBar({
                 onChange={(e) => setQuery(e.target.value)}
                 onKeyDown={handleSearchKeyDown}
                 placeholder={
-                  kidMode ? 'Search any country or capital city…' : 'Search country, radio, sector, or AI…'
+                  kidMode
+                    ? 'Search any country or capital city…'
+                    : 'Search a country, city, or landmarks…'
                 }
                 className="w-full rounded-xl border border-slate-900/10 dark:border-white/10 bg-white/85 dark:bg-slate-950/70 py-2.5 pl-9 pr-9 text-base text-slate-900 dark:text-slate-100 placeholder:text-slate-500 focus:border-cyan-500/60 focus:outline-none"
               />

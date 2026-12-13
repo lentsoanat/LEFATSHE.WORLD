@@ -3291,6 +3291,7 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
               oceanTurmoil={oceanTurmoil}
               worldFeatures={features}
               active={isThreeActive}
+              paused={pauseAmbientMotion}
               suppressFlows={solarIntroActive || assemblyActive}
               captureRef={threeCaptureRef}
               onReady={() => setThreeReady(true)}
