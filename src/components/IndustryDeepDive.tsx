@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { Suspense, lazy, useEffect, useMemo, useState } from 'react';
 import {
   Bar,
   CartesianGrid,
@@ -79,7 +79,11 @@ import {
   snapshotFromIndicators,
 } from '../utils/industryIntelligence';
 import { BriefingMarkdown } from './BriefingMarkdown';
-import { LaborDynamicsChart } from './LaborDynamicsChart';
+import { WhenVisible } from './WhenVisible';
+
+const LaborDynamicsChart = lazy(() =>
+  import('./LaborDynamicsChart').then((module) => ({ default: module.LaborDynamicsChart }))
+);
 import { SectorWorkforceExplorer } from './SectorWorkforceExplorer';
 
 interface IndustryDeepDiveProps {
@@ -1533,15 +1537,19 @@ export function IndustryDeepDive({
       </section>
 
       {/* 1A. INTERACTIVE D3 LABOR DYNAMICS STACKED BAR CHART (FORMAL / INFORMAL / AI-EXPOSED) */}
-      <LaborDynamicsChart
-        country={country}
-        overview={overview}
-        indicators={indicators}
-        workforceProfiles={workforceProfiles}
-        visualTheme={visualTheme}
-        selectedSector={selectedSector}
-        onSelectSector={onSelectSector}
-      />
+      <WhenVisible minHeight={280}>
+        <Suspense fallback={<div className="h-48 animate-pulse rounded-2xl bg-slate-900/[0.05] dark:bg-white/[0.04]" />}>
+          <LaborDynamicsChart
+            country={country}
+            overview={overview}
+            indicators={indicators}
+            workforceProfiles={workforceProfiles}
+            visualTheme={visualTheme}
+            selectedSector={selectedSector}
+            onSelectSector={onSelectSector}
+          />
+        </Suspense>
+      </WhenVisible>
 
       {/* 1B. DEEP SECTOR WORKFORCE, AGE PYRAMID, DEMOGRAPHICS & PUBLIC INTELLIGENCE */}
       <SectorWorkforceExplorer

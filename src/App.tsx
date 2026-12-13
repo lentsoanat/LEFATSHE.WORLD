@@ -1165,8 +1165,6 @@ export default function App() {
     let cancelled = false;
     const start = () => {
       if (cancelled) return;
-      void loadWeatherDisruptions(false);
-      void loadOceanTurmoil(false);
       void loadBaseData('all', false);
     };
     const frame = window.requestAnimationFrame(start);
@@ -1174,7 +1172,37 @@ export default function App() {
       cancelled = true;
       window.cancelAnimationFrame(frame);
     };
-  }, [loadBaseData, loadWeatherDisruptions, loadOceanTurmoil]);
+  }, [loadBaseData]);
+
+  useEffect(() => {
+    if (!showWeatherDisruptions && !weatherPanelOpen) return;
+    if (solarIntroActive && !hudRevealReady) return;
+    let cancelled = false;
+    const run = () => {
+      if (cancelled) return;
+      void loadWeatherDisruptions(false);
+      void loadOceanTurmoil(false);
+    };
+    const idleId =
+      typeof window.requestIdleCallback === 'function'
+        ? window.requestIdleCallback(run, { timeout: 1600 })
+        : 0;
+    const timer = idleId ? 0 : window.setTimeout(run, 500);
+    return () => {
+      cancelled = true;
+      if (idleId && typeof window.cancelIdleCallback === 'function') {
+        window.cancelIdleCallback(idleId);
+      }
+      if (timer) window.clearTimeout(timer);
+    };
+  }, [
+    showWeatherDisruptions,
+    weatherPanelOpen,
+    solarIntroActive,
+    hudRevealReady,
+    loadWeatherDisruptions,
+    loadOceanTurmoil,
+  ]);
 
   // Gently pre-warm CountryDrawer during idle time so first country selection opens immediately
   // and the module is cached for offline sessions without racing initial map paint.
