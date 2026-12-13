@@ -8,13 +8,13 @@ const DEG_TO_RAD = Math.PI / 180;
  * Total duration (ms) for the organic planetary genesis & tactile continent plug-in
  * onto the continuously rotating Earth.
  */
-export const PLANET_ASSEMBLY_DURATION_MS = 3400;
+export const PLANET_ASSEMBLY_DURATION_MS = 3000;
 /**
  * Initial progress pre-roll when launched directly from SolarSystemIntroCanvas so the
  * leading continental wave is already visible inside the viewport edges flying smoothly
  * inward the exact moment the zoom & elastic bounce finish settling.
  */
-export const SOLAR_HANDOFF_ASSEMBLY_PREROLL = 0.105;
+export const SOLAR_HANDOFF_ASSEMBLY_PREROLL = 0.125;
 
 /**
  * Computes Earth's live D3 orthographic longitude rotation (`rotation3d[0]`) during
@@ -119,8 +119,8 @@ export function easeMagneticSnap(u: number): number {
   if (t >= 1) return 1;
   // Blend brisk inbound orbital momentum with C² cushioned magnetic landing into Earth's crust
   const s = smootherStep(t);
-  const gravityDecel = 1 - Math.pow(1 - t, 2.35);
-  return clamp01(0.24 * s + 0.76 * gravityDecel);
+  const gravityDecel = 1 - Math.pow(1 - t, 2.45);
+  return clamp01(0.20 * s + 0.80 * gravityDecel);
 }
 
 /**

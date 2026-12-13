@@ -1151,27 +1151,58 @@ export function ThreeEarthCanvas({
       particleHex: number,
       particlesPerCorridor: number,
       baseSpeed: number,
-      arcElevation = 0
+      arcElevation = 0,
+      options?: {
+        aviationStyle?: boolean;
+        cometSegments?: number;
+      }
     ) => {
+      const aviationStyle = Boolean(options?.aviationStyle);
+      const cometSegments = Math.max(1, options?.cometSegments ?? 1);
       const group = new THREE.Group();
       group.visible = false;
       const lineGeos: THREE.BufferGeometry[] = [];
       const lineMat = new THREE.LineBasicMaterial({
         color: lineHex,
         transparent: true,
-        opacity: 0.5,
+        opacity: aviationStyle ? 0.34 : 0.5,
         depthWrite: false,
       });
 
       const tracks: ParticleTrack3D[] = [];
       let totalParticles = 0;
+      const hubPositions: number[] = [];
 
-      for (const c of corridors) {
-        const dense = interpolateGreatCircleWaypoints(c.waypoints, 8);
+      for (let cIdx = 0; cIdx < corridors.length; cIdx++) {
+        const c = corridors[cIdx];
+        const dense = interpolateGreatCircleWaypoints(c.waypoints, aviationStyle ? 18 : 8);
         const totalPts = Math.max(1, dense.length - 1);
+
+        // Scale aviation arc altitude organically by great-circle distance so long-haul routes arch cleanly
+        let effectiveArcElev = arcElevation;
+        if (aviationStyle && c.waypoints.length >= 2) {
+          const pA = geoToSphereCartesian(c.waypoints[0][0], c.waypoints[0][1], 1);
+          const pB = geoToSphereCartesian(
+            c.waypoints[c.waypoints.length - 1][0],
+            c.waypoints[c.waypoints.length - 1][1],
+            1
+          );
+          const chord = Math.hypot(pA.x - pB.x, pA.y - pB.y, pA.z - pB.z);
+          effectiveArcElev = 0.022 + Math.min(0.082, chord * 0.044);
+
+          // Collect crisp airport hub endpoint positions right above the sphere surface
+          const hubA = geoToSphereCartesian(c.waypoints[0][0], c.waypoints[0][1], radius + 0.004);
+          const hubB = geoToSphereCartesian(
+            c.waypoints[c.waypoints.length - 1][0],
+            c.waypoints[c.waypoints.length - 1][1],
+            radius + 0.004
+          );
+          hubPositions.push(hubA.x, hubA.y, hubA.z, hubB.x, hubB.y, hubB.z);
+        }
+
         const vectors = dense.map(([lon, lat], idx) => {
           const frac = idx / totalPts;
-          const elev = arcElevation > 0 ? Math.sin(frac * Math.PI) * arcElevation : 0;
+          const elev = effectiveArcElev > 0 ? Math.sin(frac * Math.PI) * effectiveArcElev : 0;
           const pt = geoToSphereCartesian(lon, lat, radius + elev);
           return new THREE.Vector3(pt.x, pt.y, pt.z);
         });
@@ -1181,49 +1212,73 @@ export function ThreeEarthCanvas({
         lineGeos.push(lg);
         group.add(new THREE.Line(lg, lineMat));
 
+        const speedVariance = aviationStyle ? 0.88 + ((cIdx * 7) % 5) * 0.065 : 1;
         tracks.push({
           vectors,
-          speed: baseSpeed,
+          speed: baseSpeed * speedVariance,
           startIndex: totalParticles,
           count: particlesPerCorridor,
         });
-        totalParticles += particlesPerCorridor;
+        totalParticles += particlesPerCorridor * cometSegments;
       }
 
       const positions = new Float32Array(totalParticles * 3);
       const ptsGeo = new THREE.BufferGeometry();
       ptsGeo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
       const ptsMat = new THREE.PointsMaterial({
-        size: isSoftwareGl ? 7.5 : 8.5,
+        size: aviationStyle ? (isSoftwareGl ? 6.8 : 8.2) : isSoftwareGl ? 7.5 : 8.5,
         map: starSprite,
         color: particleHex,
         transparent: true,
-        opacity: 0.95,
+        opacity: aviationStyle ? 0.94 : 0.95,
         depthWrite: false,
         blending: THREE.AdditiveBlending,
       });
       const pointsMesh = new THREE.Points(ptsGeo, ptsMat);
       group.add(pointsMesh);
+
+      let hubGeo: THREE.BufferGeometry | null = null;
+      let hubMat: THREE.PointsMaterial | null = null;
+      if (hubPositions.length > 0) {
+        hubGeo = new THREE.BufferGeometry();
+        hubGeo.setAttribute('position', new THREE.Float32BufferAttribute(hubPositions, 3));
+        hubMat = new THREE.PointsMaterial({
+          size: isSoftwareGl ? 5.5 : 6.8,
+          map: starSprite,
+          color: 0xbae6fd,
+          transparent: true,
+          opacity: 0.78,
+          depthWrite: false,
+          blending: THREE.AdditiveBlending,
+        });
+        group.add(new THREE.Points(hubGeo, hubMat));
+      }
+
       globeBody.add(group);
 
       const updateParticles = (elapsedSec: number) => {
         const attr = ptsGeo.getAttribute('position') as THREE.BufferAttribute;
-        for (const track of tracks) {
+        for (let tIdx = 0; tIdx < tracks.length; tIdx++) {
+          const track = tracks[tIdx];
           const n = track.vectors.length - 1;
+          const phaseOffset = ((tIdx * 0.193) % 1 + 1) % 1;
           for (let i = 0; i < track.count; i++) {
-            const t = ((i / track.count) + elapsedSec * track.speed) % 1;
-            const scaled = t * n;
-            const segIdx = Math.min(n - 1, Math.floor(scaled));
-            const frac = scaled - segIdx;
-            const a = track.vectors[segIdx];
-            const b = track.vectors[segIdx + 1];
-            const idx = track.startIndex + i;
-            attr.setXYZ(
-              idx,
-              a.x + (b.x - a.x) * frac,
-              a.y + (b.y - a.y) * frac,
-              a.z + (b.z - a.z) * frac
-            );
+            const headT = (i / track.count + phaseOffset + elapsedSec * track.speed) % 1;
+            for (let s = 0; s < cometSegments; s++) {
+              const t = Math.max(0, headT - s * 0.016);
+              const scaled = t * n;
+              const segIdx = Math.min(n - 1, Math.floor(scaled));
+              const frac = scaled - segIdx;
+              const a = track.vectors[segIdx];
+              const b = track.vectors[segIdx + 1];
+              const idx = track.startIndex + i * cometSegments + s;
+              attr.setXYZ(
+                idx,
+                a.x + (b.x - a.x) * frac,
+                a.y + (b.y - a.y) * frac,
+                a.z + (b.z - a.z) * frac
+              );
+            }
           }
         }
         attr.needsUpdate = true;
@@ -1231,14 +1286,54 @@ export function ThreeEarthCanvas({
 
       updateParticles(1.8);
 
+      const syncTheme = (theme: VisualTheme) => {
+        if (!aviationStyle) return;
+        if (theme === 'light') {
+          lineMat.color.setHex(0x0284c7);
+          lineMat.opacity = 0.36;
+          ptsMat.color.setHex(0x0369a1);
+          ptsMat.blending = THREE.NormalBlending;
+          ptsMat.opacity = 0.88;
+          if (hubMat) {
+            hubMat.color.setHex(0x0284c7);
+            hubMat.blending = THREE.NormalBlending;
+            hubMat.opacity = 0.72;
+          }
+        } else if (theme === 'photoreal') {
+          lineMat.color.setHex(0x7dd3fc);
+          lineMat.opacity = 0.34;
+          ptsMat.color.setHex(0xe0f2fe);
+          ptsMat.blending = THREE.AdditiveBlending;
+          ptsMat.opacity = 0.96;
+          if (hubMat) {
+            hubMat.color.setHex(0xbae6fd);
+            hubMat.blending = THREE.AdditiveBlending;
+            hubMat.opacity = 0.82;
+          }
+        } else {
+          lineMat.color.setHex(0x38bdf8);
+          lineMat.opacity = 0.32;
+          ptsMat.color.setHex(0xbae6fd);
+          ptsMat.blending = THREE.AdditiveBlending;
+          ptsMat.opacity = 0.94;
+          if (hubMat) {
+            hubMat.color.setHex(0x7dd3fc);
+            hubMat.blending = THREE.AdditiveBlending;
+            hubMat.opacity = 0.78;
+          }
+        }
+      };
+
       const dispose = () => {
         lineGeos.forEach((g) => g.dispose());
         lineMat.dispose();
         ptsGeo.dispose();
         ptsMat.dispose();
+        hubGeo?.dispose();
+        hubMat?.dispose();
       };
 
-      return { group, updateParticles, dispose };
+      return { group, updateParticles, syncTheme, dispose };
     };
 
     const shippingLayer3D = buildFlowLayer(
@@ -1252,12 +1347,13 @@ export function ThreeEarthCanvas({
 
     const airLayer3D = buildFlowLayer(
       GLOBAL_AIR_ROUTES,
-      1.032,
-      0xf43f5e,
-      0xfb7185,
-      isSoftwareGl ? 9 : 18,
-      0.145,
-      0.052
+      1.018,
+      0x38bdf8,
+      0xbae6fd,
+      isSoftwareGl ? 2 : 3,
+      0.135,
+      0.052,
+      { aviationStyle: true, cometSegments: isSoftwareGl ? 2 : 4 }
     );
 
     const railLayer3D = buildFlowLayer(
@@ -1282,6 +1378,7 @@ export function ThreeEarthCanvas({
     const applyTheme = (theme: VisualTheme, showClouds: boolean) => {
       atmoMesh.visible = showClouds;
       innerLimbMesh.visible = showClouds;
+      airLayer3D.syncTheme(theme);
       if (theme === 'photoreal') {
         earthMat.map = blueMarbleTex ?? darkTex;
         earthMat.bumpScale = 0.030;

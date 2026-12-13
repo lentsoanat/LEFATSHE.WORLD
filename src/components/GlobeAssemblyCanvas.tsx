@@ -17,8 +17,29 @@ import {
   type GlobeThudImpact,
 } from '../utils/planetAssembly';
 import { ATLAS_NATURAL_SPIN_DEG_PER_SEC } from '../utils/solarSystemIntro';
+import { featureCountryCcn3 } from '../utils/atlasFeatureIds';
 import { detectWebGLCapability } from '../utils/webglSupport';
 import type { MorphFeatureStyle } from './ProjectionMorphCanvas';
+
+interface AssemblyTargetCountry {
+  iso3: string;
+  ccn3?: string | null;
+  name: string;
+  lonLat: [number, number];
+}
+
+function matchesAssemblyTargetCountry(
+  feature: Feature<Geometry, WorldFeatureProperties>,
+  target: AssemblyTargetCountry
+): boolean {
+  if (target.ccn3) {
+    const featCcn3 = featureCountryCcn3(feature);
+    if (featCcn3 && featCcn3 === target.ccn3) return true;
+  }
+  const featName = (feature.properties?.name || '').trim().toLowerCase();
+  const targetName = target.name.trim().toLowerCase();
+  return Boolean(featName && targetName && featName === targetName);
+}
 
 interface GlobeAssemblyCanvasProps {
   width: number;
@@ -36,6 +57,7 @@ interface GlobeAssemblyCanvasProps {
   expectThreeUnderlay?: boolean;
   fromSolarIntro?: boolean;
   naturalSpinEnabled?: boolean;
+  targetCountry?: AssemblyTargetCountry | null;
   onThreeReveal?: (alpha: number) => void;
   onEvolutionFrame?: (threeAlpha: number, svgHandoffAlpha: number) => void;
   onRotationFrame?: (rotation3d: [number, number, number]) => void;
@@ -88,6 +110,7 @@ export function GlobeAssemblyCanvas({
   expectThreeUnderlay = false,
   fromSolarIntro = false,
   naturalSpinEnabled = true,
+  targetCountry = null,
   onThreeReveal,
   onEvolutionFrame,
   onRotationFrame,
@@ -117,6 +140,8 @@ export function GlobeAssemblyCanvas({
   themeRef.current = visualTheme;
   const naturalSpinRef = useRef(naturalSpinEnabled);
   naturalSpinRef.current = naturalSpinEnabled;
+  const targetCountryRef = useRef(targetCountry);
+  targetCountryRef.current = targetCountry;
   const elapsedMsRef = useRef(
     fromSolarIntro ? PLANET_ASSEMBLY_DURATION_MS * SOLAR_HANDOFF_ASSEMBLY_PREROLL : 0
   );
@@ -147,13 +172,17 @@ export function GlobeAssemblyCanvas({
     const cy = height * 0.5 * (projectionMode === '3d' ? 1.01 : 1.02) + cam.globeCenterOffset.y;
     const radius = Math.min(width, height) * 0.4 * Math.max(0.4, cam.zoom3d);
 
-    // Mid-assembly focal center (accounts for ~16 deg natural eastward rotation during assembly)
+    // Mid-assembly focal center (accounts for natural eastward rotation during assembly,
+    // or radiates directly outward from the searched destination country when targeted!)
     const midLambda =
       projectionMode === '3d' && naturalSpinRef.current
         ? computeRotatingAssemblyLambda(cam.rotation3d[0], (PLANET_ASSEMBLY_DURATION_MS / 1000) * 0.42)
         : cam.rotation3d[0];
-    const focalLonLat: [number, number] =
-      projectionMode === '3d' ? [-midLambda, -cam.rotation3d[1]] : cam.center2d;
+    const focalLonLat: [number, number] = targetCountryRef.current
+      ? targetCountryRef.current.lonLat
+      : projectionMode === '3d'
+        ? [-midLambda, -cam.rotation3d[1]]
+        : cam.center2d;
 
     const rawFeatures = baseFeatures.map((s) => s.feature);
     const plan = buildPlanetAssemblyPlan(rawFeatures, focalLonLat);
@@ -232,6 +261,18 @@ export function GlobeAssemblyCanvas({
         const startT = startBase + Math.pow(frac, 0.92) * startSpan;
         visiblePieces[i].startT = startT;
         visiblePieces[i].endT = Math.min(0.80, startT + 0.28);
+      }
+    }
+
+    // When flying straight to a searched country, seat that destination nation early so surrounding
+    // regions radiate crisply outward from the user's chosen country.
+    const initialTarget = targetCountryRef.current;
+    if (initialTarget) {
+      for (let i = 0; i < pieces.length; i++) {
+        if (matchesAssemblyTargetCountry(pieces[i].feature, initialTarget)) {
+          pieces[i].startT = Math.min(pieces[i].startT, fromSolarIntro ? 0.01 : 0.03);
+          pieces[i].endT = Math.min(pieces[i].endT, 0.30);
+        }
       }
     }
 
@@ -364,9 +405,9 @@ export function GlobeAssemblyCanvas({
 
       // Exponentially damp the 3D Earth reveal alpha so transition never jumps
       const targetThree = hasThree ? stage.threeRevealAlpha : 0;
-      const dampFactor = 1 - Math.exp(-8.5 * Math.max(0.004, dtSec));
+      const dampFactor = 1 - Math.exp(-10.5 * Math.max(0.004, dtSec));
       dampedThreeAlphaRef.current += (targetThree - dampedThreeAlphaRef.current) * dampFactor;
-      if (progress >= 0.995) {
+      if (progress >= 0.992) {
         dampedThreeAlphaRef.current = hasThree ? 1 : 0;
       }
       const effectiveThreeReveal = Math.max(0, Math.min(1, dampedThreeAlphaRef.current));
@@ -405,13 +446,17 @@ export function GlobeAssemblyCanvas({
       // 2) Into ThreeEarthCanvas (z-[2]): hold our glossy ocean opaque until ThreeEarthCanvas
       //    is nearly 1.0 underneath, then dissolve smoothly into the live glossy 3D Earth.
       const solarBridgeAlpha = fromSolarIntro
-        ? smootherStep(clamp01((progress - SOLAR_HANDOFF_ASSEMBLY_PREROLL) / 0.11))
+        ? smootherStep(clamp01((progress - SOLAR_HANDOFF_ASSEMBLY_PREROLL) / 0.095))
         : 1;
       const threeReadyGate = hasThree
         ? smootherStep(clamp01((effectiveThreeReveal - 0.80) / 0.20))
         : 0;
       const oceanAlpha = solarBridgeAlpha * (1 - (1 - stage.oceanSphereAlpha) * threeReadyGate);
-      const effectiveSphereScale = fromSolarIntro ? 1 : stage.sphereScale;
+      const arrivalDiveScale =
+        projectionMode === '3d' && targetCountryRef.current
+          ? 1 + 0.045 * smootherStep(clamp01((progress - 0.74) / 0.26))
+          : 1;
+      const effectiveSphereScale = (fromSolarIntro ? 1 : stage.sphereScale) * arrivalDiveScale;
       const curRadius = projectionMode === '3d' ? radius * effectiveSphereScale : radius;
 
       if (projectionMode === '3d') {
@@ -592,6 +637,7 @@ export function GlobeAssemblyCanvas({
         isPhotoreal && hasThree
           ? 1 - effectiveThreeReveal * 0.25
           : 1 - effectiveThreeReveal * 0.08;
+      let targetLabelAnchor: { x: number; y: number; name: string; alpha: number } | null = null;
 
       for (let i = 0; i < pieces.length; i++) {
         const piece = pieces[i];
@@ -717,6 +763,44 @@ export function GlobeAssemblyCanvas({
           }
           ctx.lineWidth = 0.65;
         }
+
+        // Highlight the searched destination country with a crisp arrival outline once seated
+        const activeTarget = targetCountryRef.current;
+        if (activeTarget && matchesAssemblyTargetCountry(piece.feature, activeTarget)) {
+          const beaconAlpha =
+            smootherStep(clamp01((progress - 0.16) / 0.22)) * (1 - stage.svgHandoffAlpha * 0.65);
+          if (beaconAlpha > 0.02) {
+            ctx.save();
+            ctx.globalAlpha = 0.94 * beaconAlpha;
+            ctx.strokeStyle = isLight ? '#0284C7' : '#38BDF8';
+            ctx.lineWidth = 2.05;
+            if (projectionMode === '3d') {
+              ctx.beginPath();
+              livePath3d(piece.feature);
+              ctx.stroke();
+            } else if (piece.staticPath2d) {
+              ctx.stroke(piece.staticPath2d);
+            }
+            const [tx, ty] = centroidScreen;
+            const ringPulse = 10 + Math.sin(elapsedSec * 5.2) * 2.4;
+            ctx.strokeStyle = isLight ? 'rgba(2, 132, 199, 0.72)' : 'rgba(56, 189, 248, 0.84)';
+            ctx.lineWidth = 1.35;
+            ctx.beginPath();
+            ctx.arc(tx, ty, ringPulse, 0, Math.PI * 2);
+            ctx.stroke();
+            ctx.fillStyle = isLight ? '#0369A1' : '#7DD3FC';
+            ctx.beginPath();
+            ctx.arc(tx, ty, 3.1, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.restore();
+            targetLabelAnchor = {
+              x: tx,
+              y: ty,
+              name: activeTarget.name,
+              alpha: beaconAlpha,
+            };
+          }
+        }
       }
 
       // 2b. Soft Ocean Drop-Shadows cast onto the rotating sphere directly beneath descending landmasses!
@@ -840,21 +924,36 @@ export function GlobeAssemblyCanvas({
 
         // Luminous orbital tether guiding the landmass straight into its moving socket on Earth
         const dist = Math.hypot(frame.offsetX, frame.offsetY);
-        if (dist > 5) {
+        if (dist > 4) {
           ctx.save();
           const grad = ctx.createLinearGradient(fx, fy, px, py);
           const trailColor = isLight ? '2, 132, 199' : '125, 211, 252';
-          const trailAlpha = 0.24 * frame.alpha * Math.min(1, dist / 42);
+          const trailAlpha = 0.28 * frame.alpha * Math.min(1, dist / 38);
           grad.addColorStop(0, `rgba(${trailColor}, 0)`);
+          grad.addColorStop(0.55, `rgba(${trailColor}, ${(trailAlpha * 0.52).toFixed(3)})`);
           grad.addColorStop(1, `rgba(${trailColor}, ${trailAlpha.toFixed(3)})`);
           ctx.strokeStyle = grad;
-          ctx.lineWidth = 1.05;
+          ctx.lineWidth = 1.15;
           const midX = (fx + px) * 0.5 - frame.offsetY * 0.10;
           const midY = (fy + py) * 0.5 + frame.offsetX * 0.10;
           ctx.beginPath();
           ctx.moveTo(fx, fy);
           ctx.quadraticCurveTo(midX, midY, px, py);
           ctx.stroke();
+
+          // Subtle socket-target pin glimmer right on Earth's surface before contact
+          if (frame.localProgress > 0.45 && dist < 180) {
+            const targetAlpha =
+              smootherStep(clamp01((frame.localProgress - 0.45) / 0.35)) *
+              (1 - smootherStep(clamp01((frame.localProgress - 0.88) / 0.12))) *
+              0.36;
+            if (targetAlpha > 0.01) {
+              ctx.fillStyle = `rgba(${trailColor}, ${targetAlpha.toFixed(3)})`;
+              ctx.beginPath();
+              ctx.arc(px, py, 2.2, 0, Math.PI * 2);
+              ctx.fill();
+            }
+          }
           ctx.restore();
         }
 
@@ -907,6 +1006,36 @@ export function GlobeAssemblyCanvas({
         ctx.restore();
       }
 
+      // 5. Unclipped editorial leader label for the searched destination country
+      if (targetLabelAnchor && targetLabelAnchor.alpha > 0.04) {
+        const { x: tx, y: ty, name, alpha: lblAlpha } = targetLabelAnchor;
+        const labelText = name.toUpperCase();
+        const goLeft = tx > width * 0.72;
+        const goDown = ty < height * 0.18;
+        const elbowX = tx + (goLeft ? -22 : 22);
+        const elbowY = ty + (goDown ? 20 : -20);
+        const textX = elbowX + (goLeft ? -8 : 8);
+
+        ctx.save();
+        ctx.globalAlpha = lblAlpha;
+        ctx.strokeStyle = isLight ? 'rgba(2, 132, 199, 0.78)' : 'rgba(125, 211, 252, 0.85)';
+        ctx.lineWidth = 1.1;
+        ctx.beginPath();
+        ctx.moveTo(tx, ty);
+        ctx.lineTo(elbowX, elbowY);
+        ctx.lineTo(elbowX + (goLeft ? -5 : 5), elbowY);
+        ctx.stroke();
+
+        ctx.font = '600 10.5px ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace';
+        ctx.textAlign = goLeft ? 'right' : 'left';
+        ctx.textBaseline = 'middle';
+        ctx.shadowColor = isLight ? 'rgba(255, 255, 255, 0.92)' : 'rgba(2, 6, 23, 0.92)';
+        ctx.shadowBlur = 8;
+        ctx.fillStyle = isLight ? '#0C4A6E' : '#E0F2FE';
+        ctx.fillText(labelText, textX, elbowY);
+        ctx.restore();
+      }
+
       ctx.restore(); // End planetary thud recoil transform
     };
 
@@ -919,6 +1048,7 @@ export function GlobeAssemblyCanvas({
     };
 
     let smoothDtMs = 16.67;
+    let frameIndex = 0;
     let threeWaitMs = 0;
     let completedOnce = false;
 
@@ -932,11 +1062,12 @@ export function GlobeAssemblyCanvas({
 
     const tick = (now: number) => {
       if (cancelled || completedOnce) return;
-      const maxDt = isSoftwareGl ? 180 : 48;
+      const maxDt = isSoftwareGl ? 180 : frameIndex < 3 ? 16.67 : 44;
       const rawDtMs = Math.min(maxDt, Math.max(4, now - lastTs));
       lastTs = now;
-      smoothDtMs = isSoftwareGl ? rawDtMs : smoothDtMs + (rawDtMs - smoothDtMs) * 0.30;
-      const dtMs = isSoftwareGl ? rawDtMs : Math.min(38, Math.max(4, smoothDtMs));
+      frameIndex += 1;
+      smoothDtMs = isSoftwareGl ? rawDtMs : smoothDtMs + (rawDtMs - smoothDtMs) * 0.26;
+      const dtMs = isSoftwareGl ? rawDtMs : Math.min(34, Math.max(4, smoothDtMs));
 
       const preProgress = Math.max(0, Math.min(1, elapsedMsRef.current / PLANET_ASSEMBLY_DURATION_MS));
       const waitingForThree =

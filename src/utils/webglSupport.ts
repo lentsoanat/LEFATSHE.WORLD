@@ -153,6 +153,27 @@ export function acquireWebGL2Context(
     if (!gl || gl.isContextLost?.()) {
       return null;
     }
+    if (typeof gl.getParameter === 'function' && typeof gl.getExtension === 'function') {
+      try {
+        const debugExt = gl.getExtension('WEBGL_debug_renderer_info') as
+          | { UNMASKED_RENDERER_WEBGL?: number }
+          | null;
+        const param =
+          debugExt && typeof debugExt.UNMASKED_RENDERER_WEBGL === 'number'
+            ? debugExt.UNMASKED_RENDERER_WEBGL
+            : gl.RENDERER;
+        const renderer = String(gl.getParameter(param) ?? '');
+        if (classifyWebGLRenderer(renderer).disabled) {
+          const loseExt = gl.getExtension('WEBGL_lose_context') as
+            | { loseContext?: () => void }
+            | null;
+          loseExt?.loseContext?.();
+          return null;
+        }
+      } catch {
+        // Proceed with acquired context if debug query is restricted
+      }
+    }
     return gl as unknown as WebGL2RenderingContext;
   } catch {
     return null;

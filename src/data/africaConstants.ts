@@ -93,19 +93,91 @@ export const AFRICA_SUBREGION_LIST: AfricaSubregion[] = [
  * indicators so they are effortless to hover and click at continental zoom.
  */
 export const SMALL_AFRICAN_NATION_PINS: SmallNationPin[] = [
-  { iso3: 'CPV', name: 'Cabo Verde', coordinates: [-23.605, 15.111] },
-  { iso3: 'STP', name: 'São Tomé & Príncipe', coordinates: [6.613, 0.186] },
-  { iso3: 'SYC', name: 'Seychelles', coordinates: [55.492, -4.679] },
-  { iso3: 'COM', name: 'Comoros', coordinates: [43.333, -11.645] },
-  { iso3: 'MUS', name: 'Mauritius', coordinates: [57.552, -20.348] },
-  { iso3: 'GMB', name: 'The Gambia', coordinates: [-15.31, 13.443] },
-  { iso3: 'DJI', name: 'Djibouti', coordinates: [42.59, 11.825] },
-  { iso3: 'SWZ', name: 'Eswatini', coordinates: [31.466, -26.522] },
-  { iso3: 'LSO', name: 'Lesotho', coordinates: [28.233, -29.61] },
-  { iso3: 'RWA', name: 'Rwanda', coordinates: [29.874, -1.94] },
-  { iso3: 'BDI', name: 'Burundi', coordinates: [29.919, -3.373] },
-  { iso3: 'GNQ', name: 'Equatorial Guinea', coordinates: [10.268, 1.651] },
+  { iso3: 'CPV', name: 'Cabo Verde', coordinates: [-23.605, 15.111], region: 'africa', isIsland: true },
+  { iso3: 'STP', name: 'São Tomé & Príncipe', coordinates: [6.613, 0.186], region: 'africa', isIsland: true },
+  { iso3: 'SYC', name: 'Seychelles', coordinates: [55.492, -4.679], region: 'africa', isIsland: true },
+  { iso3: 'COM', name: 'Comoros', coordinates: [43.333, -11.645], region: 'africa', isIsland: true },
+  { iso3: 'MUS', name: 'Mauritius', coordinates: [57.552, -20.348], region: 'africa', isIsland: true },
+  { iso3: 'GMB', name: 'The Gambia', coordinates: [-15.31, 13.443], region: 'africa', isIsland: false },
+  { iso3: 'DJI', name: 'Djibouti', coordinates: [42.59, 11.825], region: 'africa', isIsland: false },
+  { iso3: 'SWZ', name: 'Eswatini', coordinates: [31.466, -26.522], region: 'africa', isIsland: false },
+  { iso3: 'LSO', name: 'Lesotho', coordinates: [28.233, -29.61], region: 'africa', isIsland: false },
+  { iso3: 'RWA', name: 'Rwanda', coordinates: [29.874, -1.94], region: 'africa', isIsland: false },
+  { iso3: 'BDI', name: 'Burundi', coordinates: [29.919, -3.373], region: 'africa', isIsland: false },
+  { iso3: 'GNQ', name: 'Equatorial Guinea', coordinates: [10.268, 1.651], region: 'africa', isIsland: false },
 ];
+
+/**
+ * Additional global island & micro-state nations rendered with smooth interactive
+ * ocean beacons so small archipelagos are effortless to inspect in Global and regional views.
+ */
+export const EXTRA_GLOBAL_ISLAND_PINS: SmallNationPin[] = [
+  // Indian Ocean & Asia-Pacific
+  { iso3: 'MDV', name: 'Maldives', coordinates: [73.220, 3.203], region: 'asia', isIsland: true },
+  { iso3: 'SGP', name: 'Singapore', coordinates: [103.820, 1.352], region: 'asia', isIsland: true },
+  { iso3: 'BHR', name: 'Bahrain', coordinates: [50.558, 26.067], region: 'asia', isIsland: true },
+  { iso3: 'BRN', name: 'Brunei', coordinates: [114.728, 4.535], region: 'asia', isIsland: true },
+  // Mediterranean & Europe
+  { iso3: 'MLT', name: 'Malta', coordinates: [14.375, 35.938], region: 'europe', isIsland: true },
+  { iso3: 'CYP', name: 'Cyprus', coordinates: [33.429, 35.126], region: 'europe', isIsland: true },
+  // Caribbean & North America
+  { iso3: 'BHS', name: 'Bahamas', coordinates: [-77.396, 25.034], region: 'north-america', isIsland: true },
+  { iso3: 'JAM', name: 'Jamaica', coordinates: [-77.298, 18.110], region: 'north-america', isIsland: true },
+  { iso3: 'BRB', name: 'Barbados', coordinates: [-59.543, 13.194], region: 'north-america', isIsland: true },
+  { iso3: 'TTO', name: 'Trinidad & Tobago', coordinates: [-61.223, 10.692], region: 'north-america', isIsland: true },
+  { iso3: 'LCA', name: 'Saint Lucia', coordinates: [-60.979, 13.909], region: 'north-america', isIsland: true },
+  { iso3: 'GRD', name: 'Grenada', coordinates: [-61.679, 12.117], region: 'north-america', isIsland: true },
+  { iso3: 'ATG', name: 'Antigua & Barbuda', coordinates: [-61.796, 17.061], region: 'north-america', isIsland: true },
+  // Pacific / Oceania
+  { iso3: 'FJI', name: 'Fiji', coordinates: [178.065, -17.713], region: 'oceania', isIsland: true },
+  { iso3: 'WSM', name: 'Samoa', coordinates: [-172.105, -13.759], region: 'oceania', isIsland: true },
+  { iso3: 'TON', name: 'Tonga', coordinates: [-175.198, -21.179], region: 'oceania', isIsland: true },
+  { iso3: 'VUT', name: 'Vanuatu', coordinates: [166.959, -15.377], region: 'oceania', isIsland: true },
+  { iso3: 'PLW', name: 'Palau', coordinates: [134.583, 7.515], region: 'oceania', isIsland: true },
+  { iso3: 'FSM', name: 'Micronesia', coordinates: [158.161, 6.887], region: 'oceania', isIsland: true },
+  { iso3: 'KIR', name: 'Kiribati', coordinates: [-157.363, 1.872], region: 'oceania', isIsland: true },
+];
+
+export const GLOBAL_ISLAND_NATION_PINS: SmallNationPin[] = [
+  ...SMALL_AFRICAN_NATION_PINS,
+  ...EXTRA_GLOBAL_ISLAND_PINS,
+];
+
+/**
+ * Returns the small & island nation markers matching the active continent focus.
+ */
+export function getSmallNationPinsForRegion(regionFocus: string): SmallNationPin[] {
+  if (regionFocus === 'global') return GLOBAL_ISLAND_NATION_PINS;
+  if (regionFocus === 'africa') return SMALL_AFRICAN_NATION_PINS;
+  return GLOBAL_ISLAND_NATION_PINS.filter((pin) => pin.region === regionFocus);
+}
+
+/**
+ * Computes C²-smooth 3D globe horizon attenuation (opacity + scale) for island markers
+ * so pins glide and softly dissolve near the Earth's limb instead of abruptly popping on/off.
+ */
+export function computeIslandHorizonAttenuation(angularDistRad: number): {
+  visible: boolean;
+  opacity: number;
+  scale: number;
+} {
+  const LIMB_MAX = Math.PI * 0.5 - 0.03; // ~88.3°
+  const FADE_START = 1.12; // ~64.2°
+  if (!Number.isFinite(angularDistRad) || angularDistRad >= LIMB_MAX) {
+    return { visible: false, opacity: 0, scale: 0.62 };
+  }
+  if (angularDistRad <= FADE_START) {
+    return { visible: true, opacity: 1, scale: 1 };
+  }
+  const u = Math.min(1, Math.max(0, (angularDistRad - FADE_START) / (LIMB_MAX - FADE_START)));
+  // Quintic smootherstep for silky limb fade
+  const s = u * u * u * (u * (u * 6 - 15) + 10);
+  return {
+    visible: true,
+    opacity: Number((1 - s).toFixed(4)),
+    scale: Number((1 - s * 0.34).toFixed(4)),
+  };
+}
 
 export type ChoroplethCategory = 'Economy' | 'Demographics' | 'Digital & Energy' | 'Labor';
 

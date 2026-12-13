@@ -152,14 +152,16 @@ export default defineConfig(() => {
               },
             },
             {
-              // Same-origin static assets & Vite dev modules so offline reload works seamlessly
+              // Same-origin production static assets (never cache Vite dev pre-bundled deps to prevent mismatched ?v= React instances)
               urlPattern: ({ request, url }) =>
                 url.origin === self.location.origin &&
                 !url.pathname.startsWith('/api/') &&
+                !url.pathname.startsWith('/node_modules/') &&
+                !url.pathname.startsWith('/@') &&
                 ['script', 'style', 'worker', 'font', 'image'].includes(request.destination),
               handler: 'NetworkFirst',
               options: {
-                cacheName: 'lefatshe-static-assets-v1',
+                cacheName: 'lefatshe-static-assets-v2',
                 networkTimeoutSeconds: 12,
                 expiration: {
                   maxEntries: 250,
@@ -226,13 +228,28 @@ export default defineConfig(() => {
       },
     ],
     resolve: {
-      dedupe: ['react', 'react-dom'],
+      dedupe: ['react', 'react-dom', 'react/jsx-runtime', 'react/jsx-dev-runtime'],
       alias: {
         '@': path.resolve(import.meta.dirname, '.'),
       },
     },
     optimizeDeps: {
-      include: ['react', 'react-dom', 'react-dom/client', 'motion/react', 'lucide-react'],
+      include: [
+        'react',
+        'react/jsx-runtime',
+        'react/jsx-dev-runtime',
+        'react-dom',
+        'react-dom/client',
+        'motion/react',
+        'lucide-react',
+        'd3',
+        'd3-geo',
+        'hls.js',
+        'recharts',
+        'three',
+        'three/addons/controls/OrbitControls.js',
+        'topojson-client',
+      ],
     },
     build: {
       rolldownOptions: {

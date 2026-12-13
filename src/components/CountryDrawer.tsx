@@ -219,6 +219,18 @@ const TABS: Array<{ id: DrawerTab; label: string }> = [
   { id: 'labor', label: 'Jobs & Work' },
 ];
 
+type OverviewEconChartMode = 'nominal' | 'perCapita' | 'growth' | 'inflation';
+
+const OVERVIEW_ECON_CHART_MODES: ReadonlyArray<{
+  id: OverviewEconChartMode;
+  shortLabel: string;
+}> = [
+  { id: 'nominal', shortLabel: 'GDP' },
+  { id: 'perCapita', shortLabel: 'Per Capita' },
+  { id: 'growth', shortLabel: 'Growth' },
+  { id: 'inflation', shortLabel: 'Inflation' },
+];
+
 function DrawerSkeleton() {
   return (
     <div className="space-y-4 animate-pulse" aria-busy="true" aria-label="Loading country indicators">
@@ -328,9 +340,21 @@ export function CountryDrawer({
   const [expanded, setExpanded] = useState(false);
   const [heroImgFailed, setHeroImgFailed] = useState(false);
   const [linkCopied, setLinkCopied] = useState(false);
-  const [gdpChartMode, setGdpChartMode] = useState<'nominal' | 'perCapita'>('nominal');
+  const [gdpChartMode, setGdpChartMode] = useState<OverviewEconChartMode>('nominal');
+  const [econChartDirection, setEconChartDirection] = useState<-1 | 0 | 1>(0);
   const tabPanelRef = useRef<HTMLDivElement>(null);
   const drawerRef = useRef<HTMLElement>(null);
+
+  const handleSelectEconChartMode = (nextMode: OverviewEconChartMode) => {
+    const prevIdx = OVERVIEW_ECON_CHART_MODES.findIndex((m) => m.id === gdpChartMode);
+    const nextIdx = OVERVIEW_ECON_CHART_MODES.findIndex((m) => m.id === nextMode);
+    if (prevIdx !== -1 && nextIdx !== -1 && prevIdx !== nextIdx) {
+      setEconChartDirection(nextIdx > prevIdx ? 1 : -1);
+    } else {
+      setEconChartDirection(0);
+    }
+    setGdpChartMode(nextMode);
+  };
 
   const isLight = visualTheme === 'light';
 
@@ -403,6 +427,26 @@ export function CountryDrawer({
         year: p.year,
         label: String(p.year),
         gdpPerCapita: Math.round(p.value),
+      })),
+    [indicators]
+  );
+
+  const gdpGrowthHistory = useMemo(
+    () =>
+      (indicators?.['NY.GDP.MKTP.KD.ZG']?.history ?? []).map((p) => ({
+        year: p.year,
+        label: String(p.year),
+        gdpGrowth: Number(p.value.toFixed(2)),
+      })),
+    [indicators]
+  );
+
+  const inflationHistory = useMemo(
+    () =>
+      (indicators?.['FP.CPI.TOTL.ZG']?.history ?? []).map((p) => ({
+        year: p.year,
+        label: String(p.year),
+        inflation: Number(p.value.toFixed(2)),
       })),
     [indicators]
   );
@@ -1563,11 +1607,27 @@ export function CountryDrawer({
                     title={
                       gdpChartMode === 'nominal'
                         ? 'Nominal GDP Trajectory'
-                        : 'GDP per Capita Trajectory'
+                        : gdpChartMode === 'perCapita'
+                          ? 'GDP per Capita Trajectory'
+                          : gdpChartMode === 'growth'
+                            ? 'Real GDP Growth (% YoY)'
+                            : 'Consumer Inflation (CPI %)'
                     }
-                    sourceLabel="World Bank / OECD"
+                    sourceLabel={
+                      gdpChartMode === 'inflation'
+                        ? 'IMF (IFS) / World Bank'
+                        : 'World Bank / OECD'
+                    }
                     chartType="area"
-                    annualRows={gdpChartMode === 'nominal' ? gdpHistory : gdpPerCapitaHistory}
+                    annualRows={
+                      gdpChartMode === 'nominal'
+                        ? gdpHistory
+                        : gdpChartMode === 'perCapita'
+                          ? gdpPerCapitaHistory
+                          : gdpChartMode === 'growth'
+                            ? gdpGrowthHistory
+                            : inflationHistory
+                    }
                     series={
                       gdpChartMode === 'nominal'
                         ? [
@@ -1578,63 +1638,108 @@ export function CountryDrawer({
                               gradientId: 'gdpSparkFill',
                             },
                           ]
-                        : [
-                            {
-                              dataKey: 'gdpPerCapita',
-                              name: 'GDP per Capita',
-                              color: '#0EA5E9',
-                              gradientId: 'gdpPcSparkFill',
-                            },
-                          ]
+                        : gdpChartMode === 'perCapita'
+                          ? [
+                              {
+                                dataKey: 'gdpPerCapita',
+                                name: 'GDP per Capita',
+                                color: '#0EA5E9',
+                                gradientId: 'gdpPcSparkFill',
+                              },
+                            ]
+                          : gdpChartMode === 'growth'
+                            ? [
+                                {
+                                  dataKey: 'gdpGrowth',
+                                  name: 'Real GDP Growth',
+                                  color: '#10B981',
+                                  gradientId: 'gdpGrowthSparkFill',
+                                },
+                              ]
+                            : [
+                                {
+                                  dataKey: 'inflation',
+                                  name: 'Inflation (CPI)',
+                                  color: '#F59E0B',
+                                  gradientId: 'inflationSparkFill',
+                                },
+                              ]
                     }
-                    primaryDeltaKey={gdpChartMode === 'nominal' ? 'gdpBillions' : 'gdpPerCapita'}
-                    deltaMode="percent"
+                    primaryDeltaKey={
+                      gdpChartMode === 'nominal'
+                        ? 'gdpBillions'
+                        : gdpChartMode === 'perCapita'
+                          ? 'gdpPerCapita'
+                          : gdpChartMode === 'growth'
+                            ? 'gdpGrowth'
+                            : 'inflation'
+                    }
+                    deltaMode={
+                      gdpChartMode === 'growth' || gdpChartMode === 'inflation' ? 'pp' : 'percent'
+                    }
                     defaultPreset="10y"
                     heightClass="h-52"
                     isLight={isLight}
+                    showZeroLine={gdpChartMode === 'growth' || gdpChartMode === 'inflation'}
+                    transitionDirection={econChartDirection}
                     yAxisTickFormatter={(v) =>
                       gdpChartMode === 'nominal'
                         ? `$${v}B`
-                        : `$${v >= 1000 ? `${(v / 1000).toFixed(0)}k` : v}`
+                        : gdpChartMode === 'perCapita'
+                          ? `$${v >= 1000 ? `${(v / 1000).toFixed(0)}k` : v}`
+                          : `${v}%`
                     }
                     tooltipFormatter={(v) =>
                       gdpChartMode === 'nominal'
                         ? [`$${v.toLocaleString()}B`, 'Nominal GDP']
-                        : [`$${Math.round(v).toLocaleString()}`, 'GDP per Capita']
+                        : gdpChartMode === 'perCapita'
+                          ? [`$${Math.round(v).toLocaleString()}`, 'GDP per Capita']
+                          : gdpChartMode === 'growth'
+                            ? [`${v > 0 ? '+' : ''}${v.toFixed(1)}%`, 'Real GDP Growth']
+                            : [`${v.toFixed(1)}%`, 'Inflation (CPI)']
                     }
-                    emptyMessage={`${DATA_NA_LABEL} — Multi-year GDP records were not reported by World Bank / OECD.`}
+                    emptyMessage={
+                      gdpChartMode === 'inflation'
+                        ? `${DATA_NA_LABEL} — Multi-year consumer inflation records were not reported by IMF / World Bank.`
+                        : gdpChartMode === 'growth'
+                          ? `${DATA_NA_LABEL} — Multi-year real GDP growth records were not reported by World Bank / OECD.`
+                          : `${DATA_NA_LABEL} — Multi-year GDP records were not reported by World Bank / OECD.`
+                    }
                     testIdPrefix="gdp-chart"
                     resetKey={`${country.cca3}-${gdpChartMode}`}
                     headerRightSlot={
                       <div
                         role="group"
-                        aria-label="GDP chart series toggle"
-                        className="inline-flex rounded-lg border border-slate-900/10 dark:border-white/10 bg-slate-900/[0.04] dark:bg-white/[0.04] p-0.5 text-[10px]"
+                        aria-label="Economic indicator chart switcher"
+                        className="inline-flex items-center rounded-lg border border-slate-900/10 dark:border-white/10 bg-slate-900/[0.04] dark:bg-white/[0.04] p-0.5 text-[10px]"
                       >
-                        <button
-                          type="button"
-                          onClick={() => setGdpChartMode('nominal')}
-                          aria-pressed={gdpChartMode === 'nominal'}
-                          className={`rounded-md px-2 py-0.5 font-semibold transition-colors ${
-                            gdpChartMode === 'nominal'
-                              ? 'bg-cyan-600/20 dark:bg-cyan-500/25 text-cyan-950 dark:text-cyan-50'
-                              : 'text-slate-600 dark:text-slate-400 hover:text-slate-950 dark:hover:text-white'
-                          }`}
-                        >
-                          Total GDP
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setGdpChartMode('perCapita')}
-                          aria-pressed={gdpChartMode === 'perCapita'}
-                          className={`rounded-md px-2 py-0.5 font-semibold transition-colors ${
-                            gdpChartMode === 'perCapita'
-                              ? 'bg-cyan-600/20 dark:bg-cyan-500/25 text-cyan-950 dark:text-cyan-50'
-                              : 'text-slate-600 dark:text-slate-400 hover:text-slate-950 dark:hover:text-white'
-                          }`}
-                        >
-                          Per Capita
-                        </button>
+                        {OVERVIEW_ECON_CHART_MODES.map((opt) => {
+                          const active = gdpChartMode === opt.id;
+                          return (
+                            <button
+                              key={opt.id}
+                              type="button"
+                              data-testid={`gdp-chart-mode-${opt.id}`}
+                              onClick={() => handleSelectEconChartMode(opt.id)}
+                              aria-pressed={active}
+                              className={`relative rounded-md px-2 py-0.5 font-semibold transition-colors whitespace-nowrap ${
+                                active
+                                  ? 'text-cyan-950 dark:text-cyan-50'
+                                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-950 dark:hover:text-white'
+                              }`}
+                            >
+                              {active && (
+                                <motion.span
+                                  layoutId={`econ-chart-mode-pill-${country.cca3}`}
+                                  transition={IOS_SNAPPY_SPRING}
+                                  aria-hidden="true"
+                                  className="absolute inset-0 rounded-md bg-cyan-600/20 dark:bg-cyan-500/25 ring-1 ring-cyan-500/35"
+                                />
+                              )}
+                              <span className="relative z-10">{opt.shortLabel}</span>
+                            </button>
+                          );
+                        })}
                       </div>
                     }
                   />

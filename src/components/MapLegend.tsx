@@ -23,6 +23,7 @@ import {
 import { OCEAN_TURMOIL_META } from '../utils/oceanTurmoil';
 import { WEATHER_CATEGORY_META } from '../utils/weatherDisruptions';
 import { leftPanelVariants } from '../utils/motionPresets';
+import { AnimatedMetricValue } from './AnimatedMetricValue';
 import { MobileBottomSheet } from './MobileBottomSheet';
 
 interface MapLegendProps {
@@ -263,13 +264,32 @@ export function MapLegend({
                   <div className="mt-1.5 flex items-center justify-between font-mono text-[10.5px] font-medium text-slate-700 dark:text-slate-300 tabular-nums">
                     {hasRealRange ? (
                       <>
-                        <span>{formatMetricValue(activeMetric, minStop)}</span>
-                        <span className="text-slate-500 dark:text-slate-400">
-                          {formatMetricValue(activeMetric, midStop)}
-                        </span>
-                        <span className="text-cyan-800 dark:text-cyan-300">
-                          {formatMetricValue(activeMetric, maxStop)}
-                        </span>
+                        <AnimatedMetricValue
+                          value={minStop}
+                          scopeKey={`${activeMetric}:min`}
+                          format={(v) => formatMetricValue(activeMetric, v)}
+                          durationMs={520}
+                          animateOnMount
+                          testId="legend-scale-min"
+                        />
+                        <AnimatedMetricValue
+                          value={midStop}
+                          scopeKey={`${activeMetric}:mid`}
+                          format={(v) => formatMetricValue(activeMetric, v)}
+                          durationMs={560}
+                          animateOnMount
+                          testId="legend-scale-mid"
+                          className="text-slate-500 dark:text-slate-400"
+                        />
+                        <AnimatedMetricValue
+                          value={maxStop}
+                          scopeKey={`${activeMetric}:max`}
+                          format={(v) => formatMetricValue(activeMetric, v)}
+                          durationMs={620}
+                          animateOnMount
+                          testId="legend-scale-max"
+                          className="text-cyan-800 dark:text-cyan-300"
+                        />
                       </>
                     ) : (
                       <>

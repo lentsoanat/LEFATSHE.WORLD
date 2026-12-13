@@ -22,9 +22,11 @@ import type { Feature, FeatureCollection, Geometry } from 'geojson';
 import {
   AFRICA_STROKE,
   CHOROPLETH_METRICS,
+  GLOBAL_ISLAND_NATION_PINS,
   MUTED_WORLD_FILL,
   MUTED_WORLD_STROKE,
-  SMALL_AFRICAN_NATION_PINS,
+  computeIslandHorizonAttenuation,
+  getSmallNationPinsForRegion,
 } from '../data/africaConstants';
 import {
   CONTINENT_BY_ID,
@@ -56,6 +58,7 @@ import {
   getMetricNumericValue,
   resolveMapTypeCountryFill,
 } from '../utils/mapTypeEngine';
+import { AnimatedMetricValue } from './AnimatedMetricValue';
 import { MapTypeOverlayLayer } from './MapTypeOverlayLayer';
 import type { WorldFeatureProperties } from '../services/dataService';
 import {
@@ -108,6 +111,7 @@ import {
 import { FastForward, Orbit, Plane, Route, Square } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
 import { captureAtlasViewportScreenshot } from '../utils/viewportCapture';
+import { PLANET_ASSEMBLY_DURATION_MS } from '../utils/planetAssembly';
 import { CountryFlag } from './CountryFlag';
 import { LivingOceanCanvas } from './LivingOceanCanvas';
 import { ParticleFlowsCanvas } from './ParticleFlowsCanvas';
@@ -205,9 +209,16 @@ interface AtlasMapProps {
   solarIntroActive?: boolean;
   skipInitialAssembly?: boolean;
   pauseAmbientMotion?: boolean;
+  introTargetCountry?: {
+    iso3: string;
+    ccn3?: string | null;
+    name: string;
+    lonLat: [number, number] | null;
+  } | null;
   onSolarIntroHandoff?: () => void;
   onSolarIntroComplete?: () => void;
   onSolarIntroSkip?: () => void;
+  onIntroArrivalComplete?: () => void;
 }
 
 interface HoverState {
@@ -312,9 +323,11 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
     solarIntroActive = false,
     skipInitialAssembly = false,
     pauseAmbientMotion = false,
+    introTargetCountry = null,
     onSolarIntroHandoff,
     onSolarIntroComplete,
     onSolarIntroSkip,
+    onIntroArrivalComplete,
   },
   ref
 ) {
@@ -1203,9 +1216,11 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
         setMorphState(null);
         morphProgressRef.current = projectionModeRef.current === '3d' ? 1 : 0;
       }
-      resetCamera(true);
+      if (!solarIntroActive && !assemblyActiveRef.current && !introTargetCountry) {
+        resetCamera(true);
+      }
     }
-  }, [regionFocus, resetCamera, applyCameraNow]);
+  }, [regionFocus, resetCamera, applyCameraNow, solarIntroActive, introTargetCountry]);
 
   // Respond to external zoom buttons with smooth spring easing
   useEffect(() => {
@@ -1302,7 +1317,7 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
     if (!selectedIso3) return null;
     const country = countriesByIso3[selectedIso3];
     if (!country) return null;
-    const smallPin = SMALL_AFRICAN_NATION_PINS.find((p) => p.iso3 === selectedIso3);
+    const smallPin = GLOBAL_ISLAND_NATION_PINS.find((p) => p.iso3 === selectedIso3);
     return smallPin?.coordinates ?? centroidByCcn3[country.ccn3] ?? null;
   }, [selectedIso3, countriesByIso3, centroidByCcn3]);
   const selectedCoordsRef = useRef<[number, number] | null>(selectedCoords);
@@ -1921,57 +1936,80 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
       .filter((item): item is NonNullable<typeof item> => item !== null);
   }, [features, pathGen]);
 
-  // Project small/island African nation pins (shown in Africa or Global view)
+  // Project global & regional small/island nation pins with C² smooth 3D horizon attenuation
   const renderedPins = useMemo(() => {
-    if (regionFocus !== 'africa' && regionFocus !== 'global') return [];
+    const regionPins = getSmallNationPinsForRegion(regionFocus);
+    if (regionPins.length === 0) return [];
     const viewCenterLonLat: [number, number] = [-rotation3d[0], -rotation3d[1]];
-    return SMALL_AFRICAN_NATION_PINS.map((pin) => {
-      if (projectionMode === '3d') {
-        const dist = geoDistance(pin.coordinates, viewCenterLonLat);
-        if (dist > Math.PI / 2 - 0.04) return null;
-      }
-      const pt = projection(pin.coordinates);
-      if (!pt || !Number.isFinite(pt[0]) || !Number.isFinite(pt[1])) return null;
-      const country = countriesByIso3[pin.iso3];
-      return {
-        pin,
-        country,
-        x: pt[0],
-        y: pt[1],
-      };
-    }).filter((item): item is NonNullable<typeof item> => item !== null);
+    return regionPins
+      .map((pin) => {
+        let horizonOpacity = 1;
+        let horizonScale = 1;
+        if (projectionMode === '3d') {
+          const dist = geoDistance(pin.coordinates, viewCenterLonLat);
+          const atten = computeIslandHorizonAttenuation(dist);
+          if (atten.opacity <= 0.015) return null;
+          horizonOpacity = atten.opacity;
+          horizonScale = atten.scale;
+        }
+        const pt = projection(pin.coordinates);
+        if (!pt || !Number.isFinite(pt[0]) || !Number.isFinite(pt[1])) return null;
+        const country = countriesByIso3[pin.iso3];
+        return {
+          pin,
+          country,
+          x: pt[0],
+          y: pt[1],
+          horizonOpacity,
+          horizonScale,
+        };
+      })
+      .filter((item): item is NonNullable<typeof item> => item !== null);
   }, [projection, projectionMode, rotation3d, countriesByIso3, regionFocus]);
 
-  // Interactive 2D hit-test paths for active trade & travel corridors
+  // Interactive 3D & 2D hit-test paths for active aviation & trade corridors
   const interactiveCorridorPaths = useMemo(() => {
-    if (projectionMode !== '2d') return [];
     const active = getActiveCorridors(particleLayers);
     if (active.length === 0) return [];
+    const viewCenterLonLat: [number, number] = [-rotation3d[0], -rotation3d[1]];
     return active
       .map((corridor) => {
-        const pts: Array<[number, number]> = [];
-        for (const coord of corridor.waypoints) {
+        const sampled = interpolateGreatCircleWaypoints(
+          corridor.waypoints,
+          corridor.kind === 'air' ? 28 : 16
+        );
+        let d = '';
+        let prevPt: [number, number] | null = null;
+        let visiblePoints = 0;
+
+        for (const coord of sampled) {
+          if (projectionMode === '3d') {
+            const dist = geoDistance(coord, viewCenterLonLat);
+            if (dist > Math.PI / 2 - 0.04) {
+              prevPt = null;
+              continue;
+            }
+          }
           const p = projection(coord);
-          if (p && Number.isFinite(p[0]) && Number.isFinite(p[1])) {
-            pts.push([p[0], p[1]]);
+          if (!p || !Number.isFinite(p[0]) || !Number.isFinite(p[1])) {
+            prevPt = null;
+            continue;
           }
-        }
-        if (pts.length < 2) return null;
-        let d = `M ${pts[0][0].toFixed(1)} ${pts[0][1].toFixed(1)}`;
-        for (let i = 1; i < pts.length; i++) {
-          const prev = pts[i - 1];
-          const curr = pts[i];
-          // Avoid antimeridian line jumps
-          if (Math.abs(curr[0] - prev[0]) > size.width * 0.48) {
-            d += ` M ${curr[0].toFixed(1)} ${curr[1].toFixed(1)}`;
+          visiblePoints += 1;
+          const jumpLimit = projectionMode === '3d' ? size.width * 0.32 : size.width * 0.48;
+          if (!prevPt || Math.abs(p[0] - prevPt[0]) > jumpLimit || Math.abs(p[1] - prevPt[1]) > jumpLimit) {
+            d += `${d ? ' ' : ''}M ${p[0].toFixed(1)} ${p[1].toFixed(1)}`;
           } else {
-            d += ` L ${curr[0].toFixed(1)} ${curr[1].toFixed(1)}`;
+            d += ` L ${p[0].toFixed(1)} ${p[1].toFixed(1)}`;
           }
+          prevPt = [p[0], p[1]];
         }
+
+        if (visiblePoints < 2 || !d) return null;
         return { corridor, d };
       })
       .filter((item): item is NonNullable<typeof item> => item !== null);
-  }, [projectionMode, particleLayers, projection, size.width]);
+  }, [projectionMode, particleLayers, projection, rotation3d, size.width]);
 
   // Pointer drag / rotate + multi-touch 2-finger pinch-to-zoom, release momentum & double-tap zoom
   const handlePointerDown = (e: React.PointerEvent<SVGSVGElement>) => {
@@ -2581,15 +2619,64 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
     setAssemblyActive(true);
   }, [solarIntroActive, skipInitialAssembly, simplifiedMorphFeatures.length, selectedIso3]);
 
+  const resolvedIntroTarget = useMemo(() => {
+    if (!introTargetCountry) return null;
+    const targetIso = introTargetCountry.iso3.toUpperCase();
+    const targetCcn3 =
+      introTargetCountry.ccn3 ?? countriesByIso3[targetIso]?.ccn3 ?? null;
+    if (
+      introTargetCountry.lonLat &&
+      Number.isFinite(introTargetCountry.lonLat[0]) &&
+      Number.isFinite(introTargetCountry.lonLat[1])
+    ) {
+      return {
+        iso3: targetIso,
+        ccn3: targetCcn3,
+        name: introTargetCountry.name,
+        lonLat: introTargetCountry.lonLat,
+      };
+    }
+    const targetNameLower = introTargetCountry.name.trim().toLowerCase();
+    const feat = simplifiedMorphFeatures.find((f) => {
+      if (targetCcn3 && featureCountryCcn3(f) === targetCcn3) return true;
+      const featName = (f.properties?.name || '').trim().toLowerCase();
+      return Boolean(featName && targetNameLower && featName === targetNameLower);
+    });
+    if (feat) {
+      const c = geoCentroid(feat.geometry);
+      if (c && Number.isFinite(c[0]) && Number.isFinite(c[1])) {
+        return {
+          iso3: targetIso,
+          ccn3: targetCcn3 ?? featureCountryCcn3(feat) ?? null,
+          name: introTargetCountry.name,
+          lonLat: [c[0], c[1]] as [number, number],
+        };
+      }
+    }
+    return null;
+  }, [introTargetCountry, countriesByIso3, simplifiedMorphFeatures]);
+
+  const introAssemblyStartRotation3d = useMemo<[number, number, number] | null>(() => {
+    if (!resolvedIntroTarget) return null;
+    const sweepDeg = (PLANET_ASSEMBLY_DURATION_MS / 1000) * ATLAS_NATURAL_SPIN_DEG_PER_SEC;
+    const startLambda = -resolvedIntroTarget.lonLat[0] - sweepDeg;
+    const startPhi = Math.max(-60, Math.min(60, -resolvedIntroTarget.lonLat[1]));
+    return [startLambda, startPhi, 0];
+  }, [resolvedIntroTarget]);
+
   const handleSolarBeginHandoff = useCallback(() => {
     solarHandoffStartedRef.current = true;
     assemblyPlayedRef.current = true;
     assemblyThreeOpacityRef.current = 0;
     assemblySvgOpacityRef.current = 0;
+    if (introAssemblyStartRotation3d) {
+      rotation3dRef.current = introAssemblyStartRotation3d;
+      setRotation3d(introAssemblyStartRotation3d);
+    }
     setAssemblyFromSolar(true);
     setAssemblyActive(true);
     onSolarIntroHandoff?.();
-  }, [onSolarIntroHandoff]);
+  }, [introAssemblyStartRotation3d, onSolarIntroHandoff]);
 
   const handleSolarComplete = useCallback(() => {
     solarHandoffStartedRef.current = false;
@@ -2656,7 +2743,8 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
     setAssemblyActive(false);
     // Safety guard: ensure SolarSystemIntroCanvas can never linger underneath once assembly finishes
     onSolarIntroComplete?.();
-  }, [onSolarIntroComplete, webglFallback]);
+    onIntroArrivalComplete?.();
+  }, [onSolarIntroComplete, onIntroArrivalComplete, webglFallback]);
 
   // Precomputed styles for the 60fps Canvas2D folding/flattening morph & magnetic entrance
   const morphStyledFeatures = useMemo<MorphFeatureStyle[]>(() => {
@@ -2799,9 +2887,10 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
 
   const morphPins = useMemo<MorphPinItem[]>(() => {
     if (!morphState || !viewVisibility.smallNationPins) return [];
-    if (regionFocus !== 'africa' && regionFocus !== 'global') return [];
+    const regionPins = getSmallNationPinsForRegion(regionFocus);
+    if (regionPins.length === 0) return [];
     const hasSelection = Boolean(selectedIso3);
-    return SMALL_AFRICAN_NATION_PINS.map((pin) => {
+    return regionPins.map((pin) => {
       const country = countriesByIso3[pin.iso3];
       if (!country) return null;
       const isSubregionMatch =
@@ -3244,6 +3333,7 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
           zoom3d={zoom3d}
           globeCenterOffset={globeCenterOffset}
           featuresReady={simplifiedMorphFeatures.length > 0}
+          destinationLabel={introTargetCountry?.name ?? null}
           onBeginHandoff={handleSolarBeginHandoff}
           onComplete={handleSolarComplete}
           onSkip={handleSolarSkip}
@@ -3256,7 +3346,7 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
           width={size.width}
           height={size.height}
           projectionMode={projectionMode}
-          rotation3d={rotation3d}
+          rotation3d={introAssemblyStartRotation3d ?? rotation3d}
           zoom3d={zoom3d}
           globeCenterOffset={globeCenterOffset}
           center2d={isContinentId(regionFocus) ? CONTINENT_BY_ID[regionFocus].center2d : DEFAULT_GLOBAL_CENTER}
@@ -3271,7 +3361,8 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
           useThreeUnderlay={!webglFallback && threeMountedOnce && threeReady}
           expectThreeUnderlay={!webglFallback && projectionMode === '3d'}
           fromSolarIntro={assemblyFromSolar}
-          naturalSpinEnabled={globeAutoSpin}
+          naturalSpinEnabled={globeAutoSpin || Boolean(resolvedIntroTarget)}
+          targetCountry={resolvedIntroTarget}
           onEvolutionFrame={handleAssemblyEvolutionFrame}
           onRotationFrame={handleAssemblyRotationFrame}
           onComplete={handleAssemblyComplete}
@@ -3650,10 +3741,10 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
             )}
           </g>
 
-          {/* Clickable Glassmorphic Pin/Halo Indicators for Small & Island African Nations */}
+          {/* Smooth GPU-Accelerated Ocean Beacon Pins for Global & Regional Island / Small Nations */}
           {viewVisibility.smallNationPins && (
           <g>
-            {renderedPins.map(({ pin, country, x, y }) => {
+            {renderedPins.map(({ pin, country, x, y, horizonOpacity, horizonScale }) => {
               if (!country) return null;
               const isSubregionMatch =
                 regionFocus === 'global' ||
@@ -3664,24 +3755,33 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
               const isSelected = selectedIso3 === country.cca3;
               const isCompared = compareIso3s.includes(country.cca3);
               const isHovered = hovered?.country.cca3 === country.cca3;
-              const pinOpacity = computeSmallPinFocusOpacity({
+              const focusOpacity = computeSmallPinFocusOpacity({
                 hasSelection: Boolean(selectedIso3),
                 isSelected,
                 isCompared,
                 isHovered,
                 isSubregionMatch,
               });
+              const combinedOpacity = Math.max(0, Math.min(1, focusOpacity * horizonOpacity));
+              const interactiveScale = isSelected ? 1.24 : isHovered ? 1.18 : 1;
+              const innerScale = horizonScale * interactiveScale;
+              const showLabel =
+                isHovered ||
+                isSelected ||
+                (projectionMode === '2d' && zoom2d >= 1.42) ||
+                (projectionMode === '3d' && zoom3d >= 1.55 && horizonOpacity > 0.78);
+              const isIsland = pin.isIsland !== false;
 
               return (
                 <g
                   key={pin.iso3}
-                  transform={`translate(${x}, ${y}) scale(${inversePinScale})`}
+                  transform={`translate(${x.toFixed(2)}, ${y.toFixed(2)}) scale(${inversePinScale.toFixed(4)})`}
                   role="button"
                   tabIndex={0}
-                  aria-label={`Inspect ${country.name} (island or small nation)`}
+                  aria-label={`Inspect ${country.name} (${isIsland ? 'island nation' : 'small nation'})`}
                   data-testid={`small-nation-pin-${pin.iso3}`}
-                  className="atlas-pin-node cursor-pointer focus:outline-none transition-opacity duration-250 ease-out"
-                  style={{ opacity: pinOpacity }}
+                  className="atlas-pin-node cursor-pointer focus:outline-none"
+                  style={{ opacity: combinedOpacity }}
                   onPointerMove={(e) => {
                     updateCountryHover(country, e.clientX, e.clientY, e.pointerType);
                   }}
@@ -3703,109 +3803,197 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
                     }
                   }}
                 >
-                  <circle r={13} fill="transparent" />
-                  <circle
-                    r={isSelected || isHovered ? 9.5 : 7.5}
-                    fill={isLight ? 'rgba(255, 255, 255, 0.85)' : 'rgba(15, 23, 42, 0.68)'}
-                    stroke={
-                      isSelected
-                        ? isLight
-                          ? '#0F172A'
-                          : '#F8FAFC'
-                        : isHovered
+                  {/* Generous invisible hit-target for effortless hovering & tapping */}
+                  <circle r={16} fill="transparent" />
+
+                  {/* Inner animated beacon group — scales smoothly independent of globe coordinate motion */}
+                  <g
+                    className="island-pin-inner"
+                    style={{ transform: `scale(${innerScale.toFixed(4)})` }}
+                  >
+                    {/* Soft expanding ripple on hover or active selection */}
+                    {(isHovered || isSelected) && (
+                      <circle
+                        r={10.5}
+                        fill="none"
+                        stroke={
+                          isSelected
+                            ? isLight
+                              ? '#0284C7'
+                              : '#38BDF8'
+                            : isLight
+                              ? 'rgba(2, 132, 199, 0.55)'
+                              : 'rgba(56, 189, 248, 0.65)'
+                        }
+                        strokeWidth={1.25}
+                        className="island-pin-ripple"
+                      />
+                    )}
+
+                    {/* Outer ocean halo ring for island nations */}
+                    {isIsland && (
+                      <circle
+                        r={isSelected || isHovered ? 10.2 : 8.4}
+                        fill="none"
+                        stroke={
+                          isSelected
+                            ? isLight
+                              ? 'rgba(2, 132, 199, 0.52)'
+                              : 'rgba(125, 211, 252, 0.65)'
+                            : isHovered
+                              ? isLight
+                                ? 'rgba(2, 132, 199, 0.42)'
+                                : 'rgba(56, 189, 248, 0.55)'
+                              : isLight
+                                ? 'rgba(14, 165, 233, 0.24)'
+                                : 'rgba(125, 211, 252, 0.26)'
+                        }
+                        strokeWidth={isSelected ? 1.2 : 0.85}
+                        className="island-pin-ring"
+                      />
+                    )}
+
+                    {/* Frosted glass disc */}
+                    <circle
+                      r={isSelected || isHovered ? 7.6 : 6.4}
+                      fill={isLight ? 'rgba(255, 255, 255, 0.90)' : 'rgba(15, 23, 42, 0.76)'}
+                      stroke={
+                        isSelected
                           ? isLight
-                            ? '#0284C7'
-                            : '#38BDF8'
-                          : isLight
-                            ? 'rgba(15,23,42,0.28)'
-                            : 'rgba(255,255,255,0.42)'
-                    }
-                    strokeWidth={isSelected ? 1.6 : 1}
-                  />
-                  <circle
-                    r={3.8}
-                    fill={color}
-                    stroke={isLight ? '#FFFFFF' : 'rgba(255,255,255,0.92)'}
-                    strokeWidth={0.9}
-                  />
-                  {(isHovered || isSelected || (projectionMode === '2d' && zoom2d >= 1.45)) && (
-                    <text
-                      x={12}
-                      y={3.5}
-                      fill={isLight ? '#0F172A' : isSelected ? '#FFFFFF' : '#E2E8F0'}
-                      fontSize={10}
-                      fontWeight={600}
-                      fontFamily="Plus Jakarta Sans, sans-serif"
-                      style={{
-                        paintOrder: 'stroke',
-                        stroke: isLight ? 'rgba(255, 255, 255, 0.92)' : 'rgba(9, 13, 22, 0.92)',
-                        strokeWidth: '3px',
-                        strokeLinejoin: 'round',
-                      }}
-                    >
-                      {pin.name}
-                    </text>
-                  )}
+                            ? '#0F172A'
+                            : '#F8FAFC'
+                          : isHovered
+                            ? isLight
+                              ? '#0284C7'
+                              : '#38BDF8'
+                            : isLight
+                              ? 'rgba(15,23,42,0.26)'
+                              : 'rgba(255,255,255,0.44)'
+                      }
+                      strokeWidth={isSelected ? 1.55 : 0.95}
+                      className="island-pin-ring"
+                    />
+
+                    {/* Metric-colored core jewel */}
+                    <circle
+                      r={3.5}
+                      fill={color}
+                      stroke={isLight ? '#FFFFFF' : 'rgba(255,255,255,0.94)'}
+                      strokeWidth={0.9}
+                    />
+                  </g>
+
+                  {/* Smooth reveal country label */}
+                  <text
+                    x={12.5}
+                    y={3.5}
+                    fill={isLight ? '#0F172A' : isSelected ? '#FFFFFF' : '#E2E8F0'}
+                    fontSize={10}
+                    fontWeight={600}
+                    fontFamily="Plus Jakarta Sans, sans-serif"
+                    className="island-pin-label"
+                    style={{
+                      opacity: showLabel ? 1 : 0,
+                      transform: showLabel ? 'translateX(0px)' : 'translateX(-4px)',
+                      paintOrder: 'stroke',
+                      stroke: isLight ? 'rgba(255, 255, 255, 0.94)' : 'rgba(9, 13, 22, 0.92)',
+                      strokeWidth: '3px',
+                      strokeLinejoin: 'round',
+                    }}
+                  >
+                    {pin.name}
+                  </text>
                 </g>
               );
             })}
           </g>
           )}
-          {/* Interactive 2D Clickable & Hoverable Trade & Travel Corridor Hit-Targets */}
-          {projectionMode === '2d' && interactiveCorridorPaths.length > 0 && onSelectCorridor && (
+
+          {/* Interactive 3D & 2D Clickable & Hoverable Aviation & Trade Corridor Hit-Targets */}
+          {interactiveCorridorPaths.length > 0 && onSelectCorridor && (
             <g>
-              {interactiveCorridorPaths.map(({ corridor, d }) => (
-                <path
-                  key={`corridor-hit-${corridor.id}`}
-                  d={d}
-                  fill="none"
-                  stroke="transparent"
-                  strokeWidth={16 / Math.sqrt(zoom2d)}
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                  className="cursor-pointer focus:outline-none"
-                  role="button"
-                  tabIndex={0}
-                  aria-label={`Inspect trade corridor ${corridor.name} ($${corridor.annualTradeValueUsdBillions}B/yr)`}
-                  onPointerEnter={(e) => {
-                    if (e.pointerType === 'touch' || dragRef.current.active) return;
-                    const rect = containerRef.current?.getBoundingClientRect();
-                    if (!rect) return;
-                    setHoveredCorridor({
-                      corridor,
-                      x: e.clientX - rect.left,
-                      y: e.clientY - rect.top,
-                    });
-                  }}
-                  onPointerMove={(e) => {
-                    if (e.pointerType === 'touch' || dragRef.current.active) return;
-                    const rect = containerRef.current?.getBoundingClientRect();
-                    if (!rect) return;
-                    setHoveredCorridor({
-                      corridor,
-                      x: e.clientX - rect.left,
-                      y: e.clientY - rect.top,
-                    });
-                  }}
-                  onPointerLeave={() => {
-                    setHoveredCorridor((prev) =>
-                      prev?.corridor.id === corridor.id ? null : prev
-                    );
-                  }}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    if (dragRef.current.moved) return;
-                    e.currentTarget.blur();
-                    onSelectCorridor(corridor.id === selectedCorridorId ? null : corridor.id);
-                  }}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter' || e.key === ' ') {
-                      e.preventDefault();
-                      onSelectCorridor(corridor.id === selectedCorridorId ? null : corridor.id);
-                    }
-                  }}
-                />
-              ))}
+              {interactiveCorridorPaths.map(({ corridor, d }) => {
+                const isActiveHighlight =
+                  hoveredCorridor?.corridor.id === corridor.id ||
+                  selectedCorridorId === corridor.id;
+                const highlightStroke =
+                  corridor.kind === 'air'
+                    ? isLight
+                      ? '#0284C7'
+                      : '#7DD3FC'
+                    : corridor.colorHex;
+                const hitWidth =
+                  projectionMode === '3d' ? 14 : 16 / Math.sqrt(zoom2d);
+                return (
+                  <g key={`corridor-hit-group-${corridor.id}`}>
+                    {isActiveHighlight && (
+                      <path
+                        d={d}
+                        fill="none"
+                        stroke={highlightStroke}
+                        strokeWidth={projectionMode === '3d' ? 2.4 : 2.6 / Math.sqrt(zoom2d)}
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                        opacity={0.92}
+                        className="pointer-events-none"
+                      />
+                    )}
+                    <path
+                      d={d}
+                      fill="none"
+                      stroke="transparent"
+                      strokeWidth={hitWidth}
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      className="cursor-pointer focus:outline-none"
+                      role="button"
+                      tabIndex={0}
+                      aria-label={
+                        corridor.kind === 'air' && corridor.iataPair
+                          ? `Inspect flight route ${corridor.iataPair} ${corridor.name}`
+                          : `Inspect trade corridor ${corridor.name} ($${corridor.annualTradeValueUsdBillions}B/yr)`
+                      }
+                      onPointerEnter={(e) => {
+                        if (e.pointerType === 'touch' || dragRef.current.active) return;
+                        const rect = containerRef.current?.getBoundingClientRect();
+                        if (!rect) return;
+                        setHoveredCorridor({
+                          corridor,
+                          x: e.clientX - rect.left,
+                          y: e.clientY - rect.top,
+                        });
+                      }}
+                      onPointerMove={(e) => {
+                        if (e.pointerType === 'touch' || dragRef.current.active) return;
+                        const rect = containerRef.current?.getBoundingClientRect();
+                        if (!rect) return;
+                        setHoveredCorridor({
+                          corridor,
+                          x: e.clientX - rect.left,
+                          y: e.clientY - rect.top,
+                        });
+                      }}
+                      onPointerLeave={() => {
+                        setHoveredCorridor((prev) =>
+                          prev?.corridor.id === corridor.id ? null : prev
+                        );
+                      }}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        if (dragRef.current.moved) return;
+                        e.currentTarget.blur();
+                        onSelectCorridor(corridor.id === selectedCorridorId ? null : corridor.id);
+                      }}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          e.preventDefault();
+                          onSelectCorridor(corridor.id === selectedCorridorId ? null : corridor.id);
+                        }
+                      }}
+                    />
+                  </g>
+                );
+              })}
             </g>
           )}
 
@@ -4331,7 +4519,17 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
               </div>
               <div className="mt-0.5 flex items-baseline justify-between gap-2">
                 <span className="font-mono text-base font-semibold text-slate-950 dark:text-slate-50 tabular-nums">
-                  {formatMetricValue(activeMetric, hoveredMetricPoint?.value)}
+                  {typeof hoveredMetricPoint?.value === 'number' &&
+                  Number.isFinite(hoveredMetricPoint.value) ? (
+                    <AnimatedMetricValue
+                      value={hoveredMetricPoint.value}
+                      scopeKey={`${activeMetric}`}
+                      format={(v) => formatMetricValue(activeMetric, v)}
+                      durationMs={380}
+                    />
+                  ) : (
+                    formatMetricValue(activeMetric, hoveredMetricPoint?.value)
+                  )}
                 </span>
                 {overviewByIso3[hovered.country.cca3]?.gdpGrowth?.value !== undefined && (
                   <span
@@ -4404,32 +4602,53 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
                 <span
                   aria-hidden="true"
                   className="h-2 w-2 rounded-full"
-                  style={{ backgroundColor: hoveredCorridor.corridor.colorHex }}
+                  style={{
+                    backgroundColor:
+                      hoveredCorridor.corridor.kind === 'air'
+                        ? '#38BDF8'
+                        : hoveredCorridor.corridor.colorHex,
+                  }}
                 />
                 {hoveredCorridor.corridor.kind === 'air'
-                  ? 'Air Cargo & Aviation'
+                  ? hoveredCorridor.corridor.iataPair ?? 'Commercial Aviation'
                   : hoveredCorridor.corridor.kind === 'shipping'
                     ? 'Maritime Corridor'
                     : hoveredCorridor.corridor.kind === 'rail'
                       ? 'Rail & Land Freight'
                       : 'Subsea Fiber Cable'}
               </span>
-              <span className="font-mono font-semibold text-cyan-700 dark:text-cyan-300 tabular-nums">
+              <span className="font-mono font-semibold text-sky-700 dark:text-sky-300 tabular-nums">
                 {hoveredCorridor.corridor.annualTradeValueLabel}
               </span>
             </div>
             <div className="mt-1 font-display text-sm font-semibold leading-snug text-slate-950 dark:text-white">
               {hoveredCorridor.corridor.name}
             </div>
+            {hoveredCorridor.corridor.kind === 'air' &&
+            (hoveredCorridor.corridor.distanceKm || hoveredCorridor.corridor.typicalFlightTime) ? (
+              <div className="mt-1 flex items-center gap-2 font-mono text-[10.5px] text-slate-600 dark:text-slate-300 tabular-nums">
+                {hoveredCorridor.corridor.distanceKm && (
+                  <span>{hoveredCorridor.corridor.distanceKm.toLocaleString()} km</span>
+                )}
+                {hoveredCorridor.corridor.typicalFlightTime && (
+                  <>
+                    <span className="opacity-40">·</span>
+                    <span>{hoveredCorridor.corridor.typicalFlightTime}</span>
+                  </>
+                )}
+              </div>
+            ) : null}
             <div className="mt-1 truncate text-[11px] text-slate-600 dark:text-slate-400">
-              {hoveredCorridor.corridor.keyHubs.slice(0, 3).join(' · ')}
+              {hoveredCorridor.corridor.kind === 'air' && hoveredCorridor.corridor.airlines?.length
+                ? hoveredCorridor.corridor.airlines.slice(0, 3).join(' · ')
+                : hoveredCorridor.corridor.keyHubs.slice(0, 3).join(' · ')}
             </div>
             <div className="mt-2 flex items-center justify-between border-t border-slate-900/10 dark:border-white/10 pt-1.5 text-[11px] text-slate-600 dark:text-slate-400">
               <span className="inline-flex items-center gap-1 truncate">
-                <Route className="h-3 w-3 text-cyan-600 dark:text-cyan-400" aria-hidden="true" />
+                <Route className="h-3 w-3 text-sky-600 dark:text-sky-400" aria-hidden="true" />
                 {hoveredCorridor.corridor.annualVolumeLabel}
               </span>
-              <span className="shrink-0 font-medium text-cyan-700 dark:text-cyan-300">
+              <span className="shrink-0 font-medium text-sky-700 dark:text-sky-300">
                 Click to inspect
               </span>
             </div>

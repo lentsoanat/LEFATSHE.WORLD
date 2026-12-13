@@ -28,6 +28,7 @@ import {
   type FlowStreamItem,
 } from '../utils/metricFlowBreakdown';
 import { modalBackdropVariants, modalZoomVariants } from '../utils/motionPresets';
+import { AnimatedFormattedMetric } from './AnimatedMetricValue';
 import { PanelErrorBoundary } from './PanelErrorBoundary';
 import { CountryFlag } from './CountryFlag';
 
@@ -493,7 +494,13 @@ export function MetricFlowPopup({
                         fontWeight={700}
                         fontFamily="JetBrains Mono, ui-monospace, monospace"
                       >
-                        {n.item.formattedValue}
+                        <AnimatedFormattedMetric
+                          value={n.item.formattedValue}
+                          scopeKey={`${country.cca3}:${metric}:${n.item.id}`}
+                          as="tspan"
+                          durationMs={560}
+                          animateOnMount
+                        />
                       </text>
                     </g>
                   );
@@ -609,7 +616,13 @@ export function MetricFlowPopup({
                         fontWeight={700}
                         fontFamily="JetBrains Mono, ui-monospace, monospace"
                       >
-                        {n.item.formattedValue}
+                        <AnimatedFormattedMetric
+                          value={n.item.formattedValue}
+                          scopeKey={`${country.cca3}:${metric}:${n.item.id}`}
+                          as="tspan"
+                          durationMs={560}
+                          animateOnMount
+                        />
                       </text>
                     </g>
                   );
@@ -657,7 +670,14 @@ export function MetricFlowPopup({
                     fontWeight={800}
                     fontFamily="JetBrains Mono, ui-monospace, monospace"
                   >
-                    {flow.centerValue}
+                    <AnimatedFormattedMetric
+                      value={flow.centerValue}
+                      scopeKey={`${country.cca3}:${metric}:center`}
+                      as="tspan"
+                      durationMs={640}
+                      animateOnMount
+                      testId="metric-flow-center-value"
+                    />
                   </text>
                   <text
                     x={SVG_W * 0.5}
@@ -683,8 +703,14 @@ export function MetricFlowPopup({
             </div>
           ) : (
             <div className="rounded-xl border border-slate-900/10 dark:border-white/10 bg-slate-50 dark:bg-white/[0.03] p-6 text-center">
-              <div className="font-mono text-2xl font-bold text-slate-950 dark:text-white">
-                {flow.centerValue}
+              <div className="font-mono text-2xl font-bold text-slate-950 dark:text-white tabular-nums">
+                <AnimatedFormattedMetric
+                  value={flow.centerValue}
+                  scopeKey={`${country.cca3}:${metric}:center`}
+                  durationMs={640}
+                  animateOnMount
+                  testId="metric-flow-center-value"
+                />
               </div>
               <p className="mt-1.5 text-xs text-slate-600 dark:text-slate-400">
                 Detailed component breakdown series are currently unavailable from World Bank for{' '}
@@ -720,7 +746,12 @@ export function MetricFlowPopup({
               >
                 <div className="text-[10.5px] text-slate-500 dark:text-slate-400">{d.label}</div>
                 <div className="mt-1 font-mono text-sm font-bold text-slate-950 dark:text-white tabular-nums truncate">
-                  {d.value}
+                  <AnimatedFormattedMetric
+                    value={d.value}
+                    scopeKey={`${country.cca3}:${metric}:${d.label}`}
+                    durationMs={520}
+                    animateOnMount
+                  />
                 </div>
                 <div className="mt-0.5 text-[10px] text-slate-500">{d.source}</div>
               </div>

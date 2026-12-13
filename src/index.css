@@ -230,32 +230,34 @@
 /* Refractive Liquid Glass Card for Landing Sections & Interactive Feature Surfaces */
 .liquid-glass-card {
   background: linear-gradient(
-    145deg,
-    rgba(255, 255, 255, 0.8) 0%,
-    rgba(244, 250, 255, 0.7) 55%,
-    rgba(235, 246, 255, 0.76) 100%
+    148deg,
+    rgba(255, 255, 255, 0.86) 0%,
+    rgba(246, 251, 255, 0.78) 55%,
+    rgba(238, 247, 255, 0.82) 100%
   );
-  backdrop-filter: blur(10px) saturate(150%);
-  -webkit-backdrop-filter: blur(10px) saturate(150%);
-  border: 1px solid rgba(255, 255, 255, 0.78);
+  backdrop-filter: blur(14px) saturate(160%);
+  -webkit-backdrop-filter: blur(14px) saturate(160%);
+  border: 1px solid rgba(255, 255, 255, 0.84);
   box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.96),
+    inset 0 1px 0 rgba(255, 255, 255, 0.98),
     inset 0 -1px 0 rgba(15, 23, 42, 0.05),
-    0 16px 38px -16px rgba(15, 23, 42, 0.16);
+    0 20px 44px -18px rgba(15, 23, 42, 0.16),
+    0 2px 10px -2px rgba(15, 23, 42, 0.06);
 }
 
 .dark .liquid-glass-card {
   background: linear-gradient(
-    145deg,
-    rgba(20, 34, 60, 0.62) 0%,
-    rgba(11, 20, 38, 0.7) 55%,
-    rgba(8, 15, 30, 0.78) 100%
+    148deg,
+    rgba(19, 33, 58, 0.72) 0%,
+    rgba(10, 19, 37, 0.78) 54%,
+    rgba(7, 14, 28, 0.86) 100%
   );
-  border: 1px solid rgba(186, 230, 253, 0.18);
+  border: 1px solid rgba(186, 230, 253, 0.2);
   box-shadow:
-    inset 0 1px 0 rgba(224, 242, 254, 0.22),
-    inset 0 -1px 0 rgba(0, 0, 0, 0.36),
-    0 20px 44px -16px rgba(0, 0, 0, 0.72);
+    inset 0 1px 0 rgba(224, 242, 254, 0.24),
+    inset 0 -1px 0 rgba(0, 0, 0, 0.42),
+    0 24px 52px -16px rgba(0, 0, 0, 0.78),
+    0 0 0 0.5px rgba(56, 189, 248, 0.08);
 }
 
 /* Eliminate nested backdrop-filter passes inside drawers/modals for zero frame stalls */
@@ -670,38 +672,43 @@
   }
 }
 
-.cta-topo-drift-a {
+/* Smooth, zero-jitter island & small-nation pin transitions (outer group tracks map coords, inner scales smoothly) */
+.island-pin-inner {
+  transition: transform 240ms cubic-bezier(0.22, 1, 0.36, 1), opacity 200ms ease-out;
+  transform-box: fill-box;
+  transform-origin: center;
   will-change: transform;
-  animation: cta-topo-drift-a 19s ease-in-out infinite alternate;
 }
 
-.cta-topo-drift-b {
-  will-change: transform;
-  animation: cta-topo-drift-b 25s ease-in-out infinite alternate;
+.island-pin-ring {
+  transition: stroke 180ms ease-out, fill 180ms ease-out, stroke-width 180ms ease-out, opacity 220ms ease-out;
 }
 
-@keyframes cta-topo-drift-a {
+.island-pin-label {
+  transition: opacity 200ms cubic-bezier(0.22, 1, 0.36, 1), transform 220ms cubic-bezier(0.22, 1, 0.36, 1);
+  pointer-events: none;
+}
+
+@keyframes island-pin-ripple {
   0% {
-    transform: translate3d(-10px, -4px, 0) scale(1.02);
+    transform: scale(0.92);
+    opacity: 0.62;
   }
-  50% {
-    transform: translate3d(4px, 5px, 0) scale(1.045);
+  70% {
+    transform: scale(1.75);
+    opacity: 0;
   }
   100% {
-    transform: translate3d(12px, -3px, 0) scale(1.03);
+    transform: scale(1.75);
+    opacity: 0;
   }
 }
 
-@keyframes cta-topo-drift-b {
-  0% {
-    transform: translate3d(9px, 4px, 0) scale(1.03);
-  }
-  50% {
-    transform: translate3d(-5px, -5px, 0) scale(1.05);
-  }
-  100% {
-    transform: translate3d(-11px, 3px, 0) scale(1.02);
-  }
+.island-pin-ripple {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: island-pin-ripple 2.4s cubic-bezier(0.16, 1, 0.3, 1) infinite;
+  will-change: transform, opacity;
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -710,6 +717,11 @@
   }
   .glass-interactive:active:not(:disabled) {
     transform: none;
+  }
+  .island-pin-inner,
+  .island-pin-ring,
+  .island-pin-label {
+    transition: none;
   }
   .drawer-enter,
   .modal-enter,
@@ -721,8 +733,7 @@
   .flag-wind-fabric,
   .flag-wind-banner-fabric,
   .flag-wind-sheen,
-  .cta-topo-drift-a,
-  .cta-topo-drift-b {
+  .island-pin-ripple {
     animation: none;
   }
 }

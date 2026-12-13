@@ -704,21 +704,21 @@ export function MapControlsHud({
                             onClick={() => onToggleParticleLayer('airRoutes')}
                             className={`glass-interactive flex items-center justify-between gap-2 rounded-xl px-2.5 py-2 text-xs ${
                               particleLayers.airRoutes
-                                ? 'bg-rose-500/14 text-rose-950 dark:text-rose-100 border border-rose-500/40 font-medium'
+                                ? 'bg-sky-500/14 text-sky-950 dark:text-sky-100 border border-sky-500/40 font-medium'
                                 : 'bg-slate-900/[0.035] dark:bg-white/[0.03] text-slate-700 dark:text-slate-300 border border-transparent hover:bg-slate-900/[0.07] dark:hover:bg-white/[0.06]'
                             }`}
                           >
                             <span className="flex items-center gap-2 min-w-0">
                               <Plane
                                 className={`h-3.5 w-3.5 shrink-0 ${
-                                  particleLayers.airRoutes ? 'text-rose-500' : 'text-slate-500'
+                                  particleLayers.airRoutes ? 'text-sky-500' : 'text-slate-500'
                                 }`}
                                 aria-hidden="true"
                               />
                               <span className="min-w-0 text-left">
-                                <span className="block truncate leading-tight">Air Cargo &amp; Aviation</span>
+                                <span className="block truncate leading-tight">Aviation &amp; Air Cargo</span>
                                 <span className="block truncate text-[10px] font-normal text-slate-500 dark:text-slate-400">
-                                  Intercontinental flight hubs
+                                  19 real-world flight corridors
                                 </span>
                               </span>
                             </span>
@@ -726,7 +726,7 @@ export function MapControlsHud({
                               aria-hidden="true"
                               className={`relative inline-flex h-4 w-7 shrink-0 items-center rounded-full transition-colors ${
                                 particleLayers.airRoutes
-                                  ? 'bg-rose-500'
+                                  ? 'bg-sky-500'
                                   : 'bg-slate-300 dark:bg-slate-700'
                               }`}
                             >

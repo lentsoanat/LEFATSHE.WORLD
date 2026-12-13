@@ -19,6 +19,7 @@ import {
 } from '../utils/solarSystemIntro';
 import { acquireWebGL2Context, detectWebGLCapability } from '../utils/webglSupport';
 import { detectThermalPerformanceProfile, scaleSegments } from '../utils/devicePerformance';
+import { LANDING_AVIATION_ROUTES } from '../data/globalFlows';
 
 export interface SolarSystemIntroCanvasProps {
   width: number;
@@ -27,6 +28,7 @@ export interface SolarSystemIntroCanvasProps {
   zoom3d: number;
   globeCenterOffset?: { x: number; y: number };
   featuresReady: boolean;
+  destinationLabel?: string | null;
   onPhaseChange?: (phase: SolarIntroPhase) => void;
   onBeginHandoff: () => void;
   onComplete: () => void;
@@ -114,6 +116,34 @@ function createPlanetTexture(
         if (cx - rx < 0) drawSpot(cx + w);
         if (cx + rx > w) drawSpot(cx - w);
       }
+
+      // Fine equatorial gyre current filaments & sunlit bathymetric wave streams
+      ctx.save();
+      for (let i = 0; i < 34; i++) {
+        const gyY = h * (0.18 + rand() * 0.64);
+        const gyX = rand() * w;
+        const gyLen = 58 + rand() * 140;
+        const gyAmp = 3.5 + rand() * 7.5;
+        const gyAlpha = (palette.isLight ? 0.085 : 0.075) + rand() * 0.06;
+        ctx.strokeStyle = `rgba(${palette.earthCurrentBrightRgb}, ${gyAlpha.toFixed(3)})`;
+        ctx.lineWidth = 1.1 + rand() * 1.4;
+        const drawStream = (ox: number) => {
+          ctx.beginPath();
+          ctx.moveTo(ox, gyY);
+          ctx.bezierCurveTo(
+            ox + gyLen * 0.33,
+            gyY - gyAmp,
+            ox + gyLen * 0.66,
+            gyY + gyAmp,
+            ox + gyLen,
+            gyY
+          );
+          ctx.stroke();
+        };
+        drawStream(gyX);
+        if (gyX + gyLen > w) drawStream(gyX - w);
+      }
+      ctx.restore();
 
       // Subtle polar glacial sea sheen
       const northCap = ctx.createLinearGradient(0, 0, 0, h * 0.11);
@@ -212,9 +242,36 @@ function createPlanetTexture(
         ctx.arc(x, y, r, 0, Math.PI * 2);
         ctx.fill();
       }
-      ctx.fillStyle = 'rgba(248, 250, 252, 0.84)';
-      ctx.fillRect(0, 0, w, 8);
-      ctx.fillRect(0, h - 7, w, 7);
+      // Valles Marineris equatorial canyon scar & darker basaltic Syrtis Major basin
+      ctx.save();
+      ctx.strokeStyle = 'rgba(72, 18, 8, 0.56)';
+      ctx.lineWidth = 3.2;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(w * 0.24, h * 0.53);
+      ctx.bezierCurveTo(w * 0.34, h * 0.50, w * 0.44, h * 0.56, w * 0.54, h * 0.54);
+      ctx.stroke();
+      ctx.strokeStyle = 'rgba(248, 176, 128, 0.24)';
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.moveTo(w * 0.24, h * 0.515);
+      ctx.bezierCurveTo(w * 0.34, h * 0.485, w * 0.44, h * 0.545, w * 0.54, h * 0.525);
+      ctx.stroke();
+      ctx.restore();
+
+      const northIce = ctx.createLinearGradient(0, 0, 0, 12);
+      northIce.addColorStop(0, 'rgba(248, 250, 252, 0.92)');
+      northIce.addColorStop(0.65, 'rgba(248, 250, 252, 0.55)');
+      northIce.addColorStop(1, 'rgba(248, 250, 252, 0)');
+      ctx.fillStyle = northIce;
+      ctx.fillRect(0, 0, w, 12);
+
+      const southIce = ctx.createLinearGradient(0, h, 0, h - 10);
+      southIce.addColorStop(0, 'rgba(248, 250, 252, 0.88)');
+      southIce.addColorStop(0.65, 'rgba(248, 250, 252, 0.48)');
+      southIce.addColorStop(1, 'rgba(248, 250, 252, 0)');
+      ctx.fillStyle = southIce;
+      ctx.fillRect(0, h - 10, w, 10);
     } else if (planet.id === 'venus') {
       const grad = ctx.createLinearGradient(0, 0, 0, h);
       grad.addColorStop(0, '#B97E3C');
@@ -404,6 +461,31 @@ function createMoonTexture(maxAnisotropy: number, textureScale = 1): THREE.Canva
       ctx.beginPath();
       ctx.arc(x, y, r, 0, Math.PI * 2);
       ctx.fill();
+    }
+
+    // Iconic bright Tycho & Copernicus radial lunar ejecta rays
+    const rayCraters = [
+      { x: w * 0.36, y: h * 0.72, len: 42, rays: 9 },
+      { x: w * 0.68, y: h * 0.44, len: 34, rays: 7 },
+    ];
+    for (const rc of rayCraters) {
+      ctx.save();
+      ctx.translate(rc.x, rc.y);
+      for (let k = 0; k < rc.rays; k++) {
+        const ang = (k / rc.rays) * Math.PI * 2 + (k % 2) * 0.22;
+        const rLen = rc.len * (0.65 + (k % 3) * 0.18);
+        const rg = ctx.createLinearGradient(0, 0, Math.cos(ang) * rLen, Math.sin(ang) * rLen);
+        rg.addColorStop(0, 'rgba(241, 245, 249, 0.34)');
+        rg.addColorStop(0.45, 'rgba(226, 232, 240, 0.12)');
+        rg.addColorStop(1, 'rgba(226, 232, 240, 0)');
+        ctx.strokeStyle = rg;
+        ctx.lineWidth = 1.15;
+        ctx.beginPath();
+        ctx.moveTo(0, 0);
+        ctx.lineTo(Math.cos(ang) * rLen, Math.sin(ang) * rLen);
+        ctx.stroke();
+      }
+      ctx.restore();
     }
   }
   const tex = new THREE.CanvasTexture(canvas);
@@ -620,6 +702,34 @@ function createPrimordialMistTexture(
       draw(cx);
       if (cx - rx < 0) draw(cx + w);
       if (cx + rx > w) draw(cx - w);
+    }
+
+    // Subtle swirling oceanic cyclone vortices for meteorological realism
+    const cycloneCount = Math.round(7 * (0.6 + 0.4 * s));
+    for (let c = 0; c < cycloneCount; c++) {
+      const cx = rand() * w;
+      const cy = h * (0.22 + rand() * 0.56);
+      const maxR = (14 + rand() * 18) * s;
+      const dir = cy < h * 0.5 ? 1 : -1;
+      ctx.save();
+      ctx.translate(cx, cy);
+      for (let arm = 0; arm < 2; arm++) {
+        ctx.beginPath();
+        for (let step = 0; step <= 18; step++) {
+          const u = step / 18;
+          const ang = arm * Math.PI + dir * u * Math.PI * 2.1;
+          const r = u * maxR;
+          const px = Math.cos(ang) * r * 1.25;
+          const py = Math.sin(ang) * r * 0.72;
+          if (step === 0) ctx.moveTo(px, py);
+          else ctx.lineTo(px, py);
+        }
+        ctx.strokeStyle = `rgba(${rgb}, ${(isLight ? 0.18 : 0.15).toFixed(3)})`;
+        ctx.lineWidth = (2.1 - arm * 0.35) * s;
+        ctx.lineCap = 'round';
+        ctx.stroke();
+      }
+      ctx.restore();
     }
   }
   const tex = new THREE.CanvasTexture(canvas);
@@ -851,6 +961,7 @@ export function SolarSystemIntroCanvas({
   zoom3d,
   globeCenterOffset = { x: 0, y: 0 },
   featuresReady,
+  destinationLabel = null,
   onPhaseChange,
   onBeginHandoff,
   onComplete,
@@ -878,6 +989,7 @@ export function SolarSystemIntroCanvas({
     zoom3d,
     globeCenterOffset,
     featuresReady,
+    destinationLabel,
     onPhaseChange,
     onBeginHandoff,
     onComplete,
@@ -890,6 +1002,7 @@ export function SolarSystemIntroCanvas({
     zoom3d,
     globeCenterOffset,
     featuresReady,
+    destinationLabel,
     onPhaseChange,
     onBeginHandoff,
     onComplete,
@@ -1138,13 +1251,20 @@ export function SolarSystemIntroCanvas({
     const asteroidCount = Math.max(80, Math.round(ASTEROID_COUNT * thermal.particleScale));
     const warpCount = Math.max(64, Math.round(WARP_STREAK_COUNT * thermal.particleScale));
 
-    const renderer = new THREE.WebGLRenderer({
-      canvas,
-      context: glContext,
-      antialias: thermal.antialias,
-      alpha: true,
-      powerPreference: thermal.powerPreference,
-    });
+    let renderer: THREE.WebGLRenderer;
+    try {
+      renderer = new THREE.WebGLRenderer({
+        canvas,
+        context: glContext,
+        antialias: thermal.antialias,
+        alpha: true,
+        powerPreference: thermal.powerPreference,
+      });
+    } catch {
+      propsRef.current.onBeginHandoff();
+      propsRef.current.onComplete();
+      return;
+    }
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = palette.isLight ? 1.08 : 1.15;
@@ -1810,6 +1930,47 @@ export function SolarSystemIntroCanvas({
     const sunFlareSprite = new THREE.Sprite(sunFlareMat);
     sunFlareSprite.scale.set(SUN_RADIUS * 14.5, SUN_RADIUS * 1.55, 1);
     sunGroup.add(sunFlareSprite);
+
+    // Subtle warm-cyan ecliptic zodiacal dust glow plane framing the inner solar system
+    const zodiacalGeo = track(new THREE.RingGeometry(SUN_RADIUS * 1.35, 52, 64));
+    const zodiacalMat = track(
+      new THREE.ShaderMaterial({
+        uniforms: {
+          uOpacity: { value: palette.isLight ? 0.14 : 0.24 },
+          uInnerCol: { value: new THREE.Color(palette.isLight ? '#F59E0B' : '#FDE68A') },
+          uOuterCol: { value: new THREE.Color(palette.isLight ? '#38BDF8' : '#0EA5E9') },
+        },
+        vertexShader: `
+          varying vec3 vLocalPos;
+          void main() {
+            vLocalPos = position;
+            gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+          }
+        `,
+        fragmentShader: `
+          uniform float uOpacity;
+          uniform vec3 uInnerCol;
+          uniform vec3 uOuterCol;
+          varying vec3 vLocalPos;
+          void main() {
+            float r = length(vLocalPos.xy);
+            float u = clamp((r - 8.64) / (52.0 - 8.64), 0.0, 1.0);
+            float radialFalloff = pow(1.0 - u, 2.5) * smoothstep(0.0, 0.08, u);
+            vec3 col = mix(uInnerCol, uOuterCol, smoothstep(0.08, 0.72, u));
+            float alpha = radialFalloff * uOpacity;
+            if (alpha < 0.004) discard;
+            gl_FragColor = vec4(col, alpha);
+          }
+        `,
+        transparent: true,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+        blending: palette.sunUseAdditive ? THREE.AdditiveBlending : THREE.NormalBlending,
+      })
+    );
+    const zodiacalMesh = new THREE.Mesh(zodiacalGeo, zodiacalMat);
+    zodiacalMesh.rotation.x = Math.PI * 0.5;
+    sunGroup.add(zodiacalMesh);
     scene.add(sunGroup);
 
     // ---- 3. Instanced Asteroid Belt between Mars & Jupiter (340 rocks in 1 draw call) ----
@@ -1989,6 +2150,17 @@ export function SolarSystemIntroCanvas({
     let earthLockRingOuterMesh: THREE.Mesh | null = null;
     let earthLockRingOuterMat: THREE.MeshBasicMaterial | null = null;
     let earthOceanMat: THREE.MeshPhysicalMaterial | null = null;
+    interface EarthPreviewArc {
+      points: THREE.Vector3[];
+      lineMat: THREE.LineBasicMaterial;
+      phase: number;
+      speed: number;
+    }
+    let earthFlightGroup: THREE.Group | null = null;
+    let earthFlightArcs: EarthPreviewArc[] = [];
+    let earthFlightPulseGeo: THREE.BufferGeometry | null = null;
+    let earthFlightPulseMat: THREE.PointsMaterial | null = null;
+    let earthFlightPulsePositions: Float32Array | null = null;
 
     for (const spec of SOLAR_SYSTEM_PLANETS) {
       const orbitGeo = track(createOrbitLoopGeometry(spec, 160));
@@ -2236,9 +2408,18 @@ export function SolarSystemIntroCanvas({
 
         // Delicate inclined secondary orbital ring for a modern dual-gimbal approach accent
         const earthLockRingOuterGeo = track(new THREE.TorusGeometry(spec.radius * 1.72, 0.0085, 8, 96));
+        const hasDestination = Boolean(propsRef.current.destinationLabel);
         earthLockRingOuterMat = track(
           new THREE.MeshBasicMaterial({
-            color: new THREE.Color(palette.isLight ? '#0EA5E9' : '#7DD3FC'),
+            color: new THREE.Color(
+              hasDestination
+                ? palette.isLight
+                  ? '#D97706'
+                  : '#FDE68A'
+                : palette.isLight
+                  ? '#0EA5E9'
+                  : '#7DD3FC'
+            ),
             transparent: true,
             opacity: 0,
             depthWrite: false,
@@ -2250,6 +2431,82 @@ export function SolarSystemIntroCanvas({
         earthLockRingOuterMesh.rotation.y = 0.42;
         earthLockRingOuterMesh.visible = false;
         group.add(earthLockRingOuterMesh);
+
+        // Luminous orbital aviation preview arcs bridging space arrival into the live Atlas flight network
+        earthFlightGroup = new THREE.Group();
+        earthFlightGroup.visible = false;
+        const previewRoutes = LANDING_AVIATION_ROUTES.slice(0, 5);
+        const latLonToEarthVec = (lonDeg: number, latDeg: number, r: number): THREE.Vector3 => {
+          const phi = (90 - latDeg) * (Math.PI / 180);
+          const theta = (lonDeg + 180) * (Math.PI / 180);
+          return new THREE.Vector3(
+            -r * Math.sin(phi) * Math.cos(theta),
+            r * Math.cos(phi),
+            r * Math.sin(phi) * Math.sin(theta)
+          );
+        };
+        const ARC_STEPS = 32;
+        const arcColor = new THREE.Color(palette.isLight ? '#0284C7' : '#7DD3FC');
+        earthFlightArcs = previewRoutes.map((route, idx) => {
+          const [startLon, startLat] = route.waypoints[0];
+          const [endLon, endLat] = route.waypoints[route.waypoints.length - 1];
+          const startVec = latLonToEarthVec(startLon, startLat, 1).normalize();
+          const endVec = latLonToEarthVec(endLon, endLat, 1).normalize();
+          const chord = startVec.distanceTo(endVec);
+          const peakLift = spec.radius * (0.045 + Math.min(0.11, chord * 0.06));
+          const pts: THREE.Vector3[] = [];
+          const posArr = new Float32Array((ARC_STEPS + 1) * 3);
+          for (let s = 0; s <= ARC_STEPS; s++) {
+            const u = s / ARC_STEPS;
+            const interp = startVec.clone().lerp(endVec, u).normalize();
+            const r = spec.radius * 1.016 + Math.sin(Math.PI * u) * peakLift;
+            interp.multiplyScalar(r);
+            pts.push(interp);
+            posArr[s * 3] = interp.x;
+            posArr[s * 3 + 1] = interp.y;
+            posArr[s * 3 + 2] = interp.z;
+          }
+          const lineGeo = track(new THREE.BufferGeometry());
+          lineGeo.setAttribute('position', new THREE.BufferAttribute(posArr, 3));
+          const lineMat = track(
+            new THREE.LineBasicMaterial({
+              color: arcColor,
+              transparent: true,
+              opacity: 0,
+              depthWrite: false,
+              blending: palette.isLight ? THREE.NormalBlending : THREE.AdditiveBlending,
+            })
+          );
+          const arcLine = new THREE.Line(lineGeo, lineMat);
+          earthFlightGroup!.add(arcLine);
+          return {
+            points: pts,
+            lineMat,
+            phase: idx * 0.21,
+            speed: 0.24 + (idx % 3) * 0.055,
+          };
+        });
+        earthFlightPulsePositions = new Float32Array(earthFlightArcs.length * 3);
+        earthFlightPulseGeo = track(new THREE.BufferGeometry());
+        earthFlightPulseGeo.setAttribute(
+          'position',
+          new THREE.BufferAttribute(earthFlightPulsePositions, 3)
+        );
+        earthFlightPulseMat = track(
+          new THREE.PointsMaterial({
+            color: new THREE.Color(palette.isLight ? '#0EA5E9' : '#E0F2FE'),
+            size: spec.radius * 0.068,
+            transparent: true,
+            opacity: 0,
+            depthWrite: false,
+            sizeAttenuation: true,
+            blending: palette.isLight ? THREE.NormalBlending : THREE.AdditiveBlending,
+          })
+        );
+        const flightPulses = new THREE.Points(earthFlightPulseGeo, earthFlightPulseMat);
+        flightPulses.frustumCulled = false;
+        earthFlightGroup.add(flightPulses);
+        spinMesh.add(earthFlightGroup);
       } else {
         const mat = track(
           new THREE.MeshStandardMaterial({
@@ -2546,7 +2803,11 @@ export function SolarSystemIntroCanvas({
     const _projVec = new THREE.Vector3();
     const FEATURED_CALLOUT_IDS = ['sun', 'earth', 'mars', 'jupiter', 'saturn'] as const;
 
-    function formatFlightTelemetry(progress: number, warpIntensity: number): string {
+    function formatFlightTelemetry(
+      progress: number,
+      warpIntensity: number,
+      destName: string | null
+    ): string {
       // Smooth logarithmic approach from ~184 million km down to low Earth orbit (~12,742 km)
       const clamped = Math.max(0, Math.min(1, progress / 0.82));
       const eased = smootherStep(clamped);
@@ -2561,10 +2822,16 @@ export function SolarSystemIntroCanvas({
         progress < 0.25
           ? 'Solar System'
           : warpIntensity > 0.28
-            ? 'High-Speed Approach'
+            ? destName && progress >= 0.44
+              ? `Heading to ${destName}`
+              : 'High-Speed Approach'
             : progress < 0.64
-              ? 'Approaching Orbit'
-              : 'Entering Earth Orbit';
+              ? destName
+                ? `Heading to ${destName}`
+                : 'Approaching Orbit'
+              : destName
+                ? `Approach Vector · ${destName}`
+                : 'Entering Earth Orbit';
       return `${distStr} · ${stageLabel}`;
     }
 
@@ -2589,11 +2856,11 @@ export function SolarSystemIntroCanvas({
 
       const elapsedSec = (progress * SOLAR_INTRO_DURATION_MS) / 1000 + extraSec;
 
-      // Internal opaque-to-transparent veil dissolves cleanly over the first 320ms so
+      // Internal opaque-to-transparent veil dissolves briskly over the first 200ms so
       // nothing underneath the intro canvas can ever bleed through on Frame 0.
       const veilEl = entryVeilRef.current;
       if (veilEl) {
-        const veilAlpha = 1 - smootherStep(Math.min(1, elapsedSec / 0.32));
+        const veilAlpha = 1 - smootherStep(Math.min(1, elapsedSec / 0.20));
         if (veilAlpha <= 0.004) {
           veilEl.style.opacity = '0';
           veilEl.style.display = 'none';
@@ -2632,6 +2899,7 @@ export function SolarSystemIntroCanvas({
         let eyebrow = '';
         let title = '';
         let capAlpha = 0;
+        const destName = p.destinationLabel?.trim() || null;
         if (progress < 0.28) {
           capKey = 'solar';
           eyebrow = 'SOLAR SYSTEM';
@@ -2641,16 +2909,16 @@ export function SolarSystemIntroCanvas({
             introIn *
             (1 - smootherStep(Math.max(0, (progress - 0.22) / 0.06)));
         } else if (progress >= 0.28 && progress < 0.65) {
-          capKey = 'flight';
+          capKey = destName ? `flight-${destName}` : 'flight';
           eyebrow = 'APPROACHING';
-          title = 'Heading Home · Earth';
+          title = destName ? `Heading to ${destName}` : 'Heading Home · Earth';
           capAlpha =
             smootherStep(Math.min(1, (progress - 0.28) / 0.06)) *
             (1 - smootherStep(Math.max(0, (progress - 0.58) / 0.07)));
         } else if (progress >= 0.64 && progress < 0.80) {
-          capKey = 'earth';
-          eyebrow = 'PLANET EARTH';
-          title = 'Building the World Map';
+          capKey = destName ? `earth-${destName}` : 'earth';
+          eyebrow = destName ? `DESTINATION · ${destName.toUpperCase()}` : 'PLANET EARTH';
+          title = destName ? `Arriving in ${destName}` : 'Building the World Map';
           capAlpha =
             smootherStep(Math.min(1, (progress - 0.64) / 0.05)) *
             (1 - smootherStep(Math.max(0, (progress - 0.75) / 0.05)));
@@ -2665,7 +2933,7 @@ export function SolarSystemIntroCanvas({
         capWrap.style.transform = `translate3d(0, ${((1 - capAlpha) * 6).toFixed(1)}px, 0)`;
         if (captionTelemetryRef.current && (frameIndex < 2 || elapsedSec - lastTelemetryUpdateSec >= 0.065)) {
           lastTelemetryUpdateSec = elapsedSec;
-          const nextTelemetry = formatFlightTelemetry(progress, state.warpIntensity);
+          const nextTelemetry = formatFlightTelemetry(progress, state.warpIntensity, destName);
           if (nextTelemetry !== lastTelemetryText) {
             lastTelemetryText = nextTelemetry;
             captionTelemetryRef.current.textContent = nextTelemetry;
@@ -2746,6 +3014,7 @@ export function SolarSystemIntroCanvas({
         palette.sunFlareOpacity *
         (0.86 + 0.14 * Math.sin(elapsedSec * 2.1)) *
         sunFade;
+      zodiacalMat.uniforms.uOpacity.value = (palette.isLight ? 0.14 : 0.24) * sunFade;
 
       // Slowly revolve Asteroid Belt and melt it smoothly away as we sweep past Mars toward Earth
       beltGroup.rotation.y = elapsedSec * 0.045;
@@ -2804,11 +3073,42 @@ export function SolarSystemIntroCanvas({
             earthLockRingMesh.scale.setScalar(lockScale);
             earthLockRingMesh.rotation.z = elapsedSec * 0.42;
             if (earthLockRingOuterMesh && earthLockRingOuterMat) {
-              const outerOp = lockOp * 0.56;
+              const outerOp = lockOp * 0.62;
               earthLockRingOuterMesh.visible = outerOp > 0.005;
               earthLockRingOuterMat.opacity = outerOp;
               earthLockRingOuterMesh.scale.setScalar(1.42 - lockIn * 0.36);
               earthLockRingOuterMesh.rotation.z = -elapsedSec * 0.28;
+            }
+          }
+          // Luminous orbital aviation preview arcs shimmer in during final approach, foreshadowing the Atlas flight layer
+          if (
+            earthFlightGroup &&
+            earthFlightPulseGeo &&
+            earthFlightPulseMat &&
+            earthFlightPulsePositions
+          ) {
+            const arcIn = smootherStep(Math.max(0, Math.min(1, (progress - 0.48) / 0.18)));
+            const arcOut = 1 - smootherStep(Math.max(0, Math.min(1, (progress - 0.76) / 0.14)));
+            const arcAlpha = arcIn * arcOut;
+            earthFlightGroup.visible = arcAlpha > 0.008;
+            if (earthFlightGroup.visible) {
+              const lineOp = arcAlpha * (palette.isLight ? 0.44 : 0.62);
+              earthFlightPulseMat.opacity = arcAlpha * (palette.isLight ? 0.82 : 0.96);
+              for (let a = 0; a < earthFlightArcs.length; a++) {
+                const arc = earthFlightArcs[a];
+                arc.lineMat.opacity = lineOp;
+                const u = (arc.phase + elapsedSec * arc.speed) % 1;
+                const fIdx = u * (arc.points.length - 1);
+                const i0 = Math.floor(fIdx);
+                const i1 = Math.min(arc.points.length - 1, i0 + 1);
+                const frac = fIdx - i0;
+                const p0 = arc.points[i0];
+                const p1 = arc.points[i1];
+                earthFlightPulsePositions[a * 3] = p0.x + (p1.x - p0.x) * frac;
+                earthFlightPulsePositions[a * 3 + 1] = p0.y + (p1.y - p0.y) * frac;
+                earthFlightPulsePositions[a * 3 + 2] = p0.z + (p1.z - p0.z) * frac;
+              }
+              earthFlightPulseGeo.attributes.position.needsUpdate = true;
             }
           }
         } else {
@@ -2867,15 +3167,15 @@ export function SolarSystemIntroCanvas({
       }
 
       // Smooth banked camera flight position, gaze target, subtle interactive pointer parallax, roll lean & FOV
-      const ptrDamp = Math.min(1, dtSec * 5.2);
+      const ptrDamp = 1 - Math.exp(-5.4 * Math.max(0.004, dtSec));
       smoothPtrX += (pointerTargetRef.current.x - smoothPtrX) * ptrDamp;
       smoothPtrY += (pointerTargetRef.current.y - smoothPtrY) * ptrDamp;
       // Gently decay parallax to exact 0 well before Earth handoff so pixel alignment stays exact
       const parallaxWeight =
-        (1 - smootherStep(Math.max(0, Math.min(1, (progress - 0.40) / 0.28)))) *
+        (1 - smootherStep(Math.max(0, Math.min(1, (progress - 0.38) / 0.28)))) *
         (1 - state.themeBackdropBlend);
-      const pOffX = smoothPtrX * 4.2 * parallaxWeight;
-      const pOffY = -smoothPtrY * 2.6 * parallaxWeight;
+      const pOffX = smoothPtrX * 4.4 * parallaxWeight;
+      const pOffY = -smoothPtrY * 2.8 * parallaxWeight;
 
       camera.position.set(
         state.cameraPos.x + pOffX,
@@ -2959,8 +3259,8 @@ export function SolarSystemIntroCanvas({
           palette.warpOpacityMax,
           Math.pow(state.warpIntensity, 0.78) * palette.warpOpacityMax
         );
-        const travelSpeed = (48 + state.warpIntensity * 225) * Math.max(0.004, dtSec);
-        const streakLen = 2.8 + state.warpIntensity * 19.5;
+        const travelSpeed = (58 + state.warpIntensity * 265) * Math.max(0.004, dtSec);
+        const streakLen = 3.2 + state.warpIntensity * 22.0;
 
         for (let i = 0; i < warpCount; i++) {
           const seed = warpSeeds[i];
@@ -3083,13 +3383,13 @@ export function SolarSystemIntroCanvas({
       if (disposed || finishedRef.current || isPageHidden) return;
       const now = performance.now();
       const inHandoff = elapsedMs / SOLAR_INTRO_DURATION_MS >= HANDOFF_START_T;
-      const maxDtMs = isSoftwareGl ? (inHandoff ? 280 : 220) : frameIndex < 4 ? 20 : 46;
+      const maxDtMs = isSoftwareGl ? (inHandoff ? 280 : 220) : frameIndex < 5 ? 16.67 : 40;
       const rawDtMs = Math.min(maxDtMs, Math.max(4, now - lastNow));
       lastNow = now;
       frameIndex += 1;
       // Exponentially smooth frame delta on GPUs so isolated GC or timer blips never cause camera jumps
-      smoothDtMs = isSoftwareGl ? rawDtMs : smoothDtMs + (rawDtMs - smoothDtMs) * 0.22;
-      const dtMs = isSoftwareGl ? rawDtMs : Math.min(36, Math.max(4, smoothDtMs));
+      smoothDtMs = isSoftwareGl ? rawDtMs : smoothDtMs + (rawDtMs - smoothDtMs) * 0.20;
+      const dtMs = isSoftwareGl ? rawDtMs : Math.min(32, Math.max(4, smoothDtMs));
 
       const candidateProgress = Math.min(1, (elapsedMs + dtMs) / SOLAR_INTRO_DURATION_MS);
 
@@ -3203,7 +3503,13 @@ export function SolarSystemIntroCanvas({
         {(
           [
             { id: 'sun', label: 'SUN', accent: false },
-            { id: 'earth', label: 'EARTH · DESTINATION', accent: true },
+            {
+              id: 'earth',
+              label: destinationLabel
+                ? `EARTH · ${destinationLabel.toUpperCase()}`
+                : 'EARTH · DESTINATION',
+              accent: true,
+            },
             { id: 'mars', label: 'MARS', accent: false },
             { id: 'jupiter', label: 'JUPITER', accent: false },
             { id: 'saturn', label: 'SATURN', accent: false },

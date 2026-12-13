@@ -143,7 +143,7 @@ export interface SolarSystemFrameState {
 }
 
 /** Total duration of the Solar System -> Smooth Banked Fly-In -> Naturally Rotating Earth sequence (ms). */
-export const SOLAR_INTRO_DURATION_MS = 5800;
+export const SOLAR_INTRO_DURATION_MS = 4600;
 
 /** Normalized phase boundary constants. */
 export const PHASE_ORBIT_END = 0.24;
@@ -156,7 +156,7 @@ export const HANDOFF_FADE_START_T = 0.87;
 /** Base camera vertical FOV in degrees when at rest/locked. */
 export const BASE_CAMERA_FOV_DEG = 42;
 /** Peak camera vertical FOV in degrees during smooth flight acceleration toward Earth. */
-export const PEAK_WARP_FOV_DEG = 61;
+export const PEAK_WARP_FOV_DEG = 63;
 
 /** Moon orbital constants around Earth in scene units. */
 export const MOON_ORBIT_RADIUS = 3.05;
@@ -485,7 +485,7 @@ export function computeElasticArrivalFactor(progress: number): number {
   const fadeIn = smootherStep(clamp01(u / 0.22));
   const fadeOut = smootherStep(clamp01((1 - u) / 0.34));
   const window = fadeIn * fadeOut;
-  const wave = -Math.sin(u * Math.PI * 2.15) * Math.exp(-u * 1.8) * 0.088;
+  const wave = -Math.sin(u * Math.PI * 2.15) * Math.exp(-u * 1.75) * 0.084;
   return Math.exp(wave * window);
 }
 
@@ -542,7 +542,7 @@ export function computeMoonWorldPosition(
  * the Atlas Play auto-spin without ever slowing to zero or reversing!
  */
 export const EARTH_LOCK_SPIN_RAD_PER_SEC = ATLAS_NATURAL_SPIN_RAD_PER_SEC * 2.2; // ~0.326 rad/sec visually smooth on pure ocean sphere
-const EARTH_APPROACH_EXTRA_RAD_PER_SEC = 1.25;
+const EARTH_APPROACH_EXTRA_RAD_PER_SEC = 1.45;
 
 export function computeEarthContinuousSpin(progress: number, extraSec = 0): {
   angleRad: number;
@@ -706,7 +706,7 @@ export function evaluateSolarSystemIntroFrame(params: {
 
   // Single C²-continuous logarithmic flight zoom progression from far distance to exact lockDist (g: 0 -> 0.74)
   const flightU = clamp01(g / 0.74);
-  const zoomCurve = 0.14 * smoothStep(flightU) + 0.86 * smootherStep(flightU);
+  const zoomCurve = 0.20 * smoothStep(flightU) + 0.80 * smootherStep(flightU);
   const baseLogDist = Math.exp(
     Math.log(Math.max(0.1, startDist)) * (1 - zoomCurve) +
       Math.log(Math.max(0.1, lockDist)) * zoomCurve

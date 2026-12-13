@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { geoArea, geoGraticule10, geoOrthographic, geoPath } from 'd3-geo';
-import { feature as topoFeature } from 'topojson-client';
+import { feature as topoFeature, mesh as topoMesh } from 'topojson-client';
 import type { Topology, GeometryCollection } from 'topojson-specification';
-import type { FeatureCollection, Geometry } from 'geojson';
+import type { FeatureCollection, Geometry, MultiLineString } from 'geojson';
 import type { VisualTheme } from '../types/atlas';
 import { detectThermalPerformanceProfile } from '../utils/devicePerformance';
 import {
@@ -15,12 +15,18 @@ import {
 } from '../utils/globeHeatmapPulse';
 
 const LANDING_HEATMAP_CONFIG: HeatmapPulseConfig = {
-  minDurationMs: 520,
-  maxDurationMs: 1050,
-  minSpawnIntervalMs: 210,
-  maxSpawnIntervalMs: 460,
+  minDurationMs: 560,
+  maxDurationMs: 1120,
+  minSpawnIntervalMs: 220,
+  maxSpawnIntervalMs: 480,
   maxConcurrent: 6,
 };
+
+function wrapAngleDeltaDeg(target: number, current: number): number {
+  let diff = ((target - current + 540) % 360) - 180;
+  if (diff < -180) diff += 360;
+  return diff;
+}
 
 interface StarDot {
   x: number;
@@ -28,6 +34,24 @@ interface StarDot {
   r: number;
   alpha: number;
   phase: number;
+  tint: string;
+}
+
+interface CloudPatch {
+  lon: number;
+  lat: number;
+  rx: number;
+  ry: number;
+  angle: number;
+  opacity: number;
+}
+
+interface LandingWorldLayers {
+  countries: FeatureCollection<Geometry>;
+  coastlines: MultiLineString;
+  borders: MultiLineString;
+  eligibleIndices: number[];
+  resolution: '110m' | '50m';
 }
 
 declare global {
@@ -56,63 +80,114 @@ function getEligibleHeatmapCountryIndices(geo: FeatureCollection<Geometry>): num
 
 function generateStars(count: number): StarDot[] {
   const stars: StarDot[] = [];
+  const tints = ['226, 238, 255', '186, 230, 253', '254, 243, 199', '241, 245, 249'];
   let seed = 9137;
   const rand = () => {
     seed = (seed * 16807) % 2147483647;
     return (seed - 1) / 2147483646;
   };
   for (let i = 0; i < count; i++) {
+    const bright = rand() > 0.88;
     stars.push({
       x: rand(),
       y: rand(),
-      r: 0.55 + rand() * 1.15,
-      alpha: 0.22 + rand() * 0.58,
+      r: bright ? 1.05 + rand() * 0.75 : 0.45 + rand() * 0.75,
+      alpha: bright ? 0.55 + rand() * 0.35 : 0.16 + rand() * 0.42,
       phase: rand() * Math.PI * 2,
+      tint: tints[Math.floor(rand() * tints.length)] ?? tints[0],
     });
   }
   return stars;
 }
 
-let cachedWorldFeaturesPromise: Promise<FeatureCollection<Geometry> | null> | null = null;
+const SATELLITE_CLOUD_PATCHES: readonly CloudPatch[] = [
+  { lon: -24, lat: 24, rx: 0.24, ry: 0.11, angle: -0.25, opacity: 0.22 },
+  { lon: 18, lat: 46, rx: 0.28, ry: 0.13, angle: 0.18, opacity: 0.2 },
+  { lon: 52, lat: -14, rx: 0.22, ry: 0.12, angle: -0.15, opacity: 0.18 },
+  { lon: -58, lat: -28, rx: 0.26, ry: 0.11, angle: 0.22, opacity: 0.2 },
+  { lon: 108, lat: 16, rx: 0.25, ry: 0.12, angle: -0.2, opacity: 0.19 },
+  { lon: 146, lat: -36, rx: 0.27, ry: 0.12, angle: 0.14, opacity: 0.21 },
+  { lon: -102, lat: 38, rx: 0.24, ry: 0.11, angle: -0.18, opacity: 0.19 },
+  { lon: -6, lat: -44, rx: 0.3, ry: 0.13, angle: 0.1, opacity: 0.22 },
+];
 
-/**
- * Fetches the ultra-lightweight 110m World Atlas TopoJSON (~28 KB gzipped, ~7x smaller than 50m)
- * with graceful fallback to /api/world-atlas if needed.
- */
-function loadLandingWorldFeatures(): Promise<FeatureCollection<Geometry> | null> {
-  if (!cachedWorldFeaturesPromise) {
-    cachedWorldFeaturesPromise = (async () => {
-      for (const endpoint of ['/api/world-atlas-lite', '/api/world-atlas']) {
-        try {
-          const res = await fetch(endpoint);
-          if (!res.ok) continue;
-          const topo = (await res.json()) as Topology<{ countries: GeometryCollection }>;
-          if (!topo?.objects?.countries) continue;
-          const geo = topoFeature(topo, topo.objects.countries);
-          if (geo.type === 'FeatureCollection') {
-            return geo as FeatureCollection<Geometry>;
-          }
-        } catch {
-          // Try next fallback endpoint
-        }
-      }
-      return null;
-    })();
+let cachedLiteLayersPromise: Promise<LandingWorldLayers | null> | null = null;
+let cachedHiResLayersPromise: Promise<LandingWorldLayers | null> | null = null;
+
+function buildWorldLayers(
+  topo: Topology<{ countries: GeometryCollection }>,
+  resolution: '110m' | '50m'
+): LandingWorldLayers | null {
+  if (!topo?.objects?.countries) return null;
+  const geo = topoFeature(topo, topo.objects.countries);
+  if (geo.type !== 'FeatureCollection') return null;
+  const countries = geo as FeatureCollection<Geometry>;
+  const coastlines = topoMesh(topo, topo.objects.countries, (a, b) => a === b);
+  const borders = topoMesh(topo, topo.objects.countries, (a, b) => a !== b);
+  return {
+    countries,
+    coastlines,
+    borders,
+    eligibleIndices: getEligibleHeatmapCountryIndices(countries),
+    resolution,
+  };
+}
+
+async function fetchWorldLayers(
+  endpoint: string,
+  resolution: '110m' | '50m'
+): Promise<LandingWorldLayers | null> {
+  try {
+    const res = await fetch(endpoint);
+    if (!res.ok) return null;
+    const topo = (await res.json()) as Topology<{ countries: GeometryCollection }>;
+    return buildWorldLayers(topo, resolution);
+  } catch {
+    return null;
   }
-  return cachedWorldFeaturesPromise;
 }
 
 /**
- * Ultra-lightweight, zero-Three.js orthographic 3D Earth backdrop for the Landing Page.
- * Eliminates ~1.4 MB of Three.js JS and multi-megabyte external textures on landing page arrival
- * while delivering smooth 60fps scroll-coupled 3D rotation, pointer parallax, atmospheric scattering,
- * orbital meridian rings, and live country heatmap pulse flashes across Light, Dark, and Satellite themes.
+ * Loads lightweight 110m geometry immediately for instant landing paint, then upgrades
+ * to crisp 50m coastlines when the visitor is not on a metered / slow connection.
  */
-export function LandingAtlasBackdrop({ theme }: { theme: VisualTheme }) {
+function loadLiteWorldLayers(): Promise<LandingWorldLayers | null> {
+  if (!cachedLiteLayersPromise) {
+    cachedLiteLayersPromise = (async () => {
+      const lite = await fetchWorldLayers('/api/world-atlas-lite', '110m');
+      if (lite) return lite;
+      return fetchWorldLayers('/api/world-atlas', '50m');
+    })();
+  }
+  return cachedLiteLayersPromise;
+}
+
+function loadHiResWorldLayers(): Promise<LandingWorldLayers | null> {
+  if (!cachedHiResLayersPromise) {
+    cachedHiResLayersPromise = fetchWorldLayers('/api/world-atlas', '50m');
+  }
+  return cachedHiResLayersPromise;
+}
+
+/**
+ * High-fidelity, zero-Three.js scroll-coupled 3D orthographic Earth backdrop for the Landing Page.
+ * Reacts smoothly to page scrolling and country-search preview focus with crisp coastlines,
+ * directional sunlit relief, Rayleigh atmospheric scattering, and live heatmap pulses across
+ * Light, Dark, and Satellite themes.
+ */
+export function LandingAtlasBackdrop({
+  theme,
+  focusLonLat = null,
+}: {
+  theme: VisualTheme;
+  focusLonLat?: [number, number] | null;
+}) {
   const light = theme === 'light';
   const canvasHostRef = useRef<HTMLDivElement | null>(null);
   const themeRef = useRef<VisualTheme>(theme);
   themeRef.current = theme;
+  const focusLonLatRef = useRef<[number, number] | null>(focusLonLat);
+  focusLonLatRef.current = focusLonLat;
   const [globeReady, setGlobeReady] = useState(false);
 
   useEffect(() => {
@@ -141,22 +216,21 @@ export function LandingAtlasBackdrop({ theme }: { theme: VisualTheme }) {
       window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
     const thermal = detectThermalPerformanceProfile(false);
-    const stars = generateStars(Math.max(40, Math.round(96 * thermal.particleScale)));
+    const stars = generateStars(Math.max(48, Math.round(120 * thermal.particleScale)));
     const graticule = geoGraticule10();
 
     let disposed = false;
     let width = Math.max(1, host.clientWidth || window.innerWidth);
     let height = Math.max(1, host.clientHeight || window.innerHeight);
-    let dpr = Math.min(thermal.effectiveDpr, 1.75);
-    let worldGeo: FeatureCollection<Geometry> | null = null;
+    let dpr = Math.min(thermal.effectiveDpr, 2);
+    let worldLayers: LandingWorldLayers | null = null;
     let landFade = 0;
-    let eligibleIndices: number[] = [];
     let pulseState: HeatmapPulseSchedulerState = createHeatmapPulseState(performance.now());
 
     const handleResize = () => {
       width = Math.max(1, host.clientWidth || window.innerWidth);
       height = Math.max(1, host.clientHeight || window.innerHeight);
-      dpr = Math.min(detectThermalPerformanceProfile(false).effectiveDpr, 1.75);
+      dpr = Math.min(detectThermalPerformanceProfile(false).effectiveDpr, 2);
       canvas.width = Math.round(width * dpr);
       canvas.height = Math.round(height * dpr);
     };
@@ -165,10 +239,24 @@ export function LandingAtlasBackdrop({ theme }: { theme: VisualTheme }) {
     const ro = new ResizeObserver(handleResize);
     ro.observe(host);
 
-    void loadLandingWorldFeatures().then((geo) => {
-      if (!disposed && geo) {
-        worldGeo = geo;
-        eligibleIndices = getEligibleHeatmapCountryIndices(geo);
+    const conn = (
+      navigator as Navigator & { connection?: { saveData?: boolean; effectiveType?: string } }
+    ).connection;
+    const allowHiResUpgrade =
+      !conn?.saveData && conn?.effectiveType !== 'slow-2g' && conn?.effectiveType !== '2g';
+
+    void loadLiteWorldLayers().then((layers) => {
+      if (disposed || !layers) return;
+      if (!worldLayers) {
+        worldLayers = layers;
+      }
+      if (allowHiResUpgrade && layers.resolution === '110m') {
+        void loadHiResWorldLayers().then((hiRes) => {
+          if (!disposed && hiRes) {
+            worldLayers = hiRes;
+            pulseState = createHeatmapPulseState(performance.now());
+          }
+        });
       }
     });
 
@@ -182,26 +270,9 @@ export function LandingAtlasBackdrop({ theme }: { theme: VisualTheme }) {
     readScroll();
     window.addEventListener('scroll', readScroll, { passive: true });
 
-    // Gentle desktop pointer parallax (zero work on coarse touch devices)
-    let pointerNormX = 0;
-    let pointerNormY = 0;
-    let smoothPointerX = 0;
-    let smoothPointerY = 0;
-    const isFinePointer =
-      typeof window.matchMedia === 'function' && window.matchMedia('(pointer: fine)').matches;
-
-    const onPointerMove = (e: PointerEvent) => {
-      if (!isFinePointer || prefersReducedMotion) return;
-      pointerNormX = (e.clientX / Math.max(1, window.innerWidth) - 0.5) * 2;
-      pointerNormY = (e.clientY / Math.max(1, window.innerHeight) - 0.5) * 2;
-    };
-    if (isFinePointer && !prefersReducedMotion) {
-      window.addEventListener('pointermove', onPointerMove, { passive: true });
-    }
-
     let idleLon = 0;
-    let currentLon = -18 + scrollY * 0.085;
-    let currentLat = -10 - scrollProgress * 14;
+    let currentLon = -18 + scrollY * 0.095;
+    let currentLat = -10 - scrollProgress * 16;
     let lastTime = performance.now();
     let lastDrawTime = 0;
     let rafId = 0;
@@ -224,27 +295,34 @@ export function LandingAtlasBackdrop({ theme }: { theme: VisualTheme }) {
       const dt = Math.min((now - lastTime) / 1000, 0.05);
       lastTime = now;
 
-      if (!prefersReducedMotion) {
-        idleLon += dt * 2.6;
+      const activeFocus = focusLonLatRef.current;
+      if (!prefersReducedMotion && !activeFocus) {
+        idleLon += dt * 2.4;
       }
-      if (worldGeo && landFade < 1) {
-        landFade = Math.min(1, landFade + dt * 2.8);
+      if (worldLayers && landFade < 1) {
+        landFade = Math.min(1, landFade + dt * 3.2);
       }
 
-      const damp = 1 - Math.exp(-(prefersReducedMotion ? 16 : 6.2) * dt);
-      smoothPointerX += (pointerNormX - smoothPointerX) * damp * 0.65;
-      smoothPointerY += (pointerNormY - smoothPointerY) * damp * 0.65;
+      const damp = 1 - Math.exp(-(prefersReducedMotion ? 16 : activeFocus ? 7.4 : 6.2) * dt);
 
-      const targetLon = -18 + idleLon + scrollY * 0.085 + smoothPointerX * 5.5;
-      const targetLat = -10 - scrollProgress * 14 - smoothPointerY * 3.8;
-      currentLon += (targetLon - currentLon) * damp;
-      currentLat += (targetLat - currentLat) * damp;
+      if (activeFocus) {
+        const focusTargetLon = -activeFocus[0];
+        const focusTargetLat = Math.max(-56, Math.min(56, -activeFocus[1]));
+        currentLon += wrapAngleDeltaDeg(focusTargetLon, currentLon) * damp;
+        currentLat += (focusTargetLat - currentLat) * damp;
+        // Keep idleLon aligned so releasing focus resumes scroll-coupled drift with zero snap-back
+        idleLon = currentLon - (-18 + scrollY * 0.095);
+      } else {
+        const targetLon = -18 + idleLon + scrollY * 0.095;
+        const targetLat = Math.max(-56, Math.min(56, -10 - scrollProgress * 16));
+        currentLon += (targetLon - currentLon) * damp;
+        currentLat += (targetLat - currentLat) * damp;
+      }
 
       const isDesktop = width >= 1024;
-      const radius = Math.min(width, height) * (isDesktop ? 0.55 : 0.47);
-      const cx =
-        (isDesktop ? width * 0.69 - scrollProgress * 46 : width * 0.5) - smoothPointerX * 14;
-      const cy = height * 0.52 - scrollProgress * 22 - smoothPointerY * 10;
+      const radius = Math.min(width, height) * (isDesktop ? 0.56 : 0.47);
+      const cx = isDesktop ? width * 0.7 - scrollProgress * 54 : width * 0.5;
+      const cy = height * 0.52 - scrollProgress * 26;
 
       const currentTheme = themeRef.current;
       const isLight = currentTheme === 'light';
@@ -254,74 +332,72 @@ export function LandingAtlasBackdrop({ theme }: { theme: VisualTheme }) {
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       ctx.clearRect(0, 0, width, height);
 
-      // Subtle deep-space starfield in Dark & Satellite views (zero texture bytes)
+      // Multi-temperature deep-space starfield in Dark & Satellite views
       if (!isLight) {
-        const starBase = isSat ? 0.92 : 0.45;
+        const starBase = isSat ? 0.94 : 0.52;
         for (const s of stars) {
           const twinkle = prefersReducedMotion
             ? 1
-            : 0.72 + 0.28 * Math.sin(now * 0.0014 + s.phase);
-          ctx.fillStyle = `rgba(226, 238, 255, ${(s.alpha * starBase * twinkle).toFixed(3)})`;
+            : 0.74 + 0.26 * Math.sin(now * 0.0013 + s.phase);
+          ctx.fillStyle = `rgba(${s.tint}, ${(s.alpha * starBase * twinkle).toFixed(3)})`;
           ctx.beginPath();
           ctx.arc(s.x * width, s.y * height, s.r, 0, Math.PI * 2);
           ctx.fill();
         }
       }
 
-      // Outer atmospheric Fresnel glow halo
-      const halo = ctx.createRadialGradient(cx, cy, radius * 0.86, cx, cy, radius * 1.24);
+      // Outer atmospheric Rayleigh scattering halo (stronger on the sunlit upper-left horizon)
+      const halo = ctx.createRadialGradient(
+        cx - radius * 0.14,
+        cy - radius * 0.14,
+        radius * 0.84,
+        cx,
+        cy,
+        radius * 1.28
+      );
       if (isLight) {
-        halo.addColorStop(0, 'rgba(14, 165, 233, 0.22)');
-        halo.addColorStop(0.45, 'rgba(56, 189, 248, 0.09)');
+        halo.addColorStop(0, 'rgba(14, 165, 233, 0.24)');
+        halo.addColorStop(0.45, 'rgba(56, 189, 248, 0.10)');
         halo.addColorStop(1, 'rgba(56, 189, 248, 0)');
       } else if (isSat) {
-        halo.addColorStop(0, 'rgba(56, 189, 248, 0.42)');
-        halo.addColorStop(0.42, 'rgba(14, 165, 233, 0.16)');
+        halo.addColorStop(0, 'rgba(56, 189, 248, 0.48)');
+        halo.addColorStop(0.38, 'rgba(14, 165, 233, 0.20)');
+        halo.addColorStop(0.7, 'rgba(30, 64, 175, 0.06)');
         halo.addColorStop(1, 'rgba(14, 165, 233, 0)');
       } else {
-        halo.addColorStop(0, 'rgba(34, 211, 238, 0.30)');
-        halo.addColorStop(0.48, 'rgba(14, 165, 233, 0.11)');
+        halo.addColorStop(0, 'rgba(34, 211, 238, 0.34)');
+        halo.addColorStop(0.44, 'rgba(14, 165, 233, 0.13)');
         halo.addColorStop(1, 'rgba(14, 165, 233, 0)');
       }
       ctx.fillStyle = halo;
       ctx.beginPath();
-      ctx.arc(cx, cy, radius * 1.24, 0, Math.PI * 2);
+      ctx.arc(cx, cy, radius * 1.28, 0, Math.PI * 2);
       ctx.fill();
 
-      // Back half of inclined orbital rings (drawn behind sphere for crisp 3D depth)
-      if (!isSat) {
-        ctx.save();
-        ctx.translate(cx, cy);
-        ctx.rotate(-0.24 + scrollProgress * 0.14);
-        ctx.beginPath();
-        ctx.ellipse(0, 0, radius * 1.18, radius * 0.34, 0, Math.PI, Math.PI * 2);
-        ctx.strokeStyle = isLight ? 'rgba(2, 132, 199, 0.16)' : 'rgba(56, 189, 248, 0.18)';
-        ctx.lineWidth = 1;
-        ctx.stroke();
-        ctx.restore();
-      }
-
-      // Sphere ocean base with sunlit specular highlight & terminator shading
+      // Sphere ocean base with realistic sunlit key, subsurface depth & terminator drop-off
       const sphereGrad = ctx.createRadialGradient(
-        cx - radius * 0.34,
-        cy - radius * 0.3,
-        radius * 0.08,
-        cx,
-        cy,
-        radius
+        cx - radius * 0.36,
+        cy - radius * 0.32,
+        radius * 0.06,
+        cx + radius * 0.08,
+        cy + radius * 0.08,
+        radius * 1.06
       );
       if (isLight) {
-        sphereGrad.addColorStop(0, '#e3f2fd');
-        sphereGrad.addColorStop(0.55, '#b6d8f2');
-        sphereGrad.addColorStop(1, '#7eaad4');
+        sphereGrad.addColorStop(0, '#eef7ff');
+        sphereGrad.addColorStop(0.36, '#cbe5f9');
+        sphereGrad.addColorStop(0.72, '#99c4e6');
+        sphereGrad.addColorStop(1, '#6f9ec9');
       } else if (isSat) {
-        sphereGrad.addColorStop(0, '#237bc8');
-        sphereGrad.addColorStop(0.52, '#114d8c');
-        sphereGrad.addColorStop(1, '#061d3e');
+        sphereGrad.addColorStop(0, '#2a8ad4');
+        sphereGrad.addColorStop(0.34, '#155fa6');
+        sphereGrad.addColorStop(0.7, '#093468');
+        sphereGrad.addColorStop(1, '#041229');
       } else {
-        sphereGrad.addColorStop(0, '#163968');
-        sphereGrad.addColorStop(0.58, '#0a1d3a');
-        sphereGrad.addColorStop(1, '#040b18');
+        sphereGrad.addColorStop(0, '#1a4276');
+        sphereGrad.addColorStop(0.4, '#0f284e');
+        sphereGrad.addColorStop(0.76, '#07152c');
+        sphereGrad.addColorStop(1, '#030814');
       }
 
       ctx.beginPath();
@@ -342,81 +418,132 @@ export function LandingAtlasBackdrop({ theme }: { theme: VisualTheme }) {
         .clipAngle(90);
       const path = geoPath(projection, ctx);
 
-      // Cartographic graticule lines in Dark & Light modes
+      // Ultra-fine geographic graticule strictly inside the sphere in Dark & Light modes
       if (!isSat) {
         ctx.beginPath();
         path(graticule);
-        ctx.strokeStyle = isLight ? 'rgba(15, 23, 42, 0.075)' : 'rgba(125, 211, 252, 0.11)';
-        ctx.lineWidth = 0.75;
+        ctx.strokeStyle = isLight ? 'rgba(15, 23, 42, 0.055)' : 'rgba(125, 211, 252, 0.085)';
+        ctx.lineWidth = 0.65;
         ctx.stroke();
       }
 
-      // Continents & countries (smooth fade-in once the tiny 110m geometry arrives)
-      if (worldGeo && landFade > 0.01) {
+      // Continents, coastal shelves & crisp international borders
+      if (worldLayers && landFade > 0.01) {
         ctx.save();
         ctx.globalAlpha = landFade;
+
+        // Soft coastal bathymetric glow behind coastlines
         ctx.beginPath();
-        path(worldGeo);
+        path(worldLayers.coastlines);
+        ctx.strokeStyle = isLight
+          ? 'rgba(14, 165, 233, 0.16)'
+          : isSat
+            ? 'rgba(56, 189, 248, 0.24)'
+            : 'rgba(34, 211, 238, 0.16)';
+        ctx.lineWidth = isSat ? 3.2 : 2.6;
+        ctx.lineJoin = 'round';
+        ctx.stroke();
+
+        // Sunlit continental elevation fill
+        ctx.beginPath();
+        path(worldLayers.countries);
         if (isLight) {
-          ctx.fillStyle = '#f8fbff';
+          const lightLand = ctx.createRadialGradient(
+            cx - radius * 0.32,
+            cy - radius * 0.3,
+            radius * 0.05,
+            cx,
+            cy,
+            radius * 1.15
+          );
+          lightLand.addColorStop(0, '#ffffff');
+          lightLand.addColorStop(0.65, '#f2f7fc');
+          lightLand.addColorStop(1, '#dce9f5');
+          ctx.fillStyle = lightLand;
           ctx.fill();
-          ctx.strokeStyle = 'rgba(14, 116, 144, 0.48)';
-          ctx.lineWidth = 0.95;
-          ctx.stroke();
         } else if (isSat) {
           const satLand = ctx.createLinearGradient(cx, cy - radius, cx, cy + radius);
-          satLand.addColorStop(0, '#e2ebf2');
-          satLand.addColorStop(0.18, '#557d57');
-          satLand.addColorStop(0.42, '#c5a872');
-          satLand.addColorStop(0.58, '#2d6e44');
-          satLand.addColorStop(0.82, '#7d8e5f');
-          satLand.addColorStop(1, '#e6eef5');
+          satLand.addColorStop(0, '#e8f0f6');
+          satLand.addColorStop(0.16, '#4f7a52');
+          satLand.addColorStop(0.38, '#bfa16b');
+          satLand.addColorStop(0.54, '#2a6b41');
+          satLand.addColorStop(0.78, '#718556');
+          satLand.addColorStop(1, '#e8f0f6');
           ctx.fillStyle = satLand;
           ctx.fill();
-          ctx.strokeStyle = 'rgba(186, 230, 253, 0.24)';
-          ctx.lineWidth = 0.65;
-          ctx.stroke();
         } else {
-          ctx.fillStyle = '#183b68';
+          const darkLand = ctx.createRadialGradient(
+            cx - radius * 0.32,
+            cy - radius * 0.3,
+            radius * 0.08,
+            cx + radius * 0.12,
+            cy + radius * 0.12,
+            radius * 1.12
+          );
+          darkLand.addColorStop(0, '#224f84');
+          darkLand.addColorStop(0.52, '#163864');
+          darkLand.addColorStop(1, '#0c203e');
+          ctx.fillStyle = darkLand;
           ctx.fill();
-          ctx.strokeStyle = 'rgba(56, 189, 248, 0.42)';
-          ctx.lineWidth = 0.85;
-          ctx.stroke();
         }
 
-        // Subtle atmospheric cloud wisps in Satellite mode (procedural, zero texture download)
+        // Delicate interior country borders
+        ctx.beginPath();
+        path(worldLayers.borders);
+        ctx.strokeStyle = isLight
+          ? 'rgba(14, 116, 144, 0.24)'
+          : isSat
+            ? 'rgba(224, 242, 254, 0.16)'
+            : 'rgba(125, 211, 252, 0.20)';
+        ctx.lineWidth = 0.6;
+        ctx.stroke();
+
+        // Razor-sharp exterior shorelines
+        ctx.beginPath();
+        path(worldLayers.coastlines);
+        ctx.strokeStyle = isLight
+          ? 'rgba(14, 116, 144, 0.54)'
+          : isSat
+            ? 'rgba(186, 230, 253, 0.34)'
+            : 'rgba(56, 189, 248, 0.52)';
+        ctx.lineWidth = isSat ? 0.75 : 0.95;
+        ctx.lineJoin = 'round';
+        ctx.stroke();
+
+        // Soft diffused orbital cloud patches in Satellite mode (organic radial puffs, zero curved lines)
         if (isSat) {
+          const cloudDrift = prefersReducedMotion ? 0 : (now * 0.0012) % 360;
           ctx.save();
-          ctx.globalAlpha = landFade * 0.22;
-          const cloudOffset = ((now * 0.004) % (radius * 2)) - radius;
-          for (let band = -2; band <= 2; band++) {
-            const by = cy + band * radius * 0.34;
-            const grad = ctx.createLinearGradient(
-              cx - radius + cloudOffset * 0.35,
-              by,
-              cx + radius + cloudOffset * 0.35,
-              by + 20
+          for (const patch of SATELLITE_CLOUD_PATCHES) {
+            const pt = projection([((patch.lon + cloudDrift + 540) % 360) - 180, patch.lat]);
+            if (!pt) continue;
+            ctx.save();
+            ctx.translate(pt[0], pt[1]);
+            ctx.rotate(patch.angle);
+            ctx.scale(1, patch.ry / patch.rx);
+            const rPatch = radius * patch.rx;
+            const cGrad = ctx.createRadialGradient(0, 0, rPatch * 0.08, 0, 0, rPatch);
+            cGrad.addColorStop(0, `rgba(248, 252, 255, ${(patch.opacity * landFade).toFixed(3)})`);
+            cGrad.addColorStop(
+              0.5,
+              `rgba(240, 248, 255, ${(patch.opacity * 0.45 * landFade).toFixed(3)})`
             );
-            grad.addColorStop(0, 'rgba(255,255,255,0)');
-            grad.addColorStop(0.35, 'rgba(241,248,255,0.55)');
-            grad.addColorStop(0.65, 'rgba(255,255,255,0.22)');
-            grad.addColorStop(1, 'rgba(255,255,255,0)');
-            ctx.strokeStyle = grad;
-            ctx.lineWidth = radius * 0.075;
-            ctx.lineCap = 'round';
+            cGrad.addColorStop(1, 'rgba(255, 255, 255, 0)');
+            ctx.fillStyle = cGrad;
             ctx.beginPath();
-            ctx.arc(cx, by + radius * 0.6, radius * 0.92, -Math.PI * 0.68, -Math.PI * 0.32);
-            ctx.stroke();
+            ctx.arc(0, 0, rPatch, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.restore();
           }
           ctx.restore();
         }
 
         // Signature live orange/amber country heatmap pulses
-        if (!prefersReducedMotion && eligibleIndices.length > 0) {
+        if (!prefersReducedMotion && worldLayers.eligibleIndices.length > 0) {
           const stepped = stepHeatmapPulses(
             pulseState,
             now,
-            eligibleIndices,
+            worldLayers.eligibleIndices,
             Math.random,
             LANDING_HEATMAP_CONFIG
           );
@@ -425,7 +552,7 @@ export function LandingAtlasBackdrop({ theme }: { theme: VisualTheme }) {
           for (const pulse of pulseState.pulses) {
             const alpha = computeHeatmapPulseAlpha(pulse, now);
             if (alpha <= 0.01) continue;
-            const feat = worldGeo.features[pulse.countryIndex];
+            const feat = worldLayers.countries.features[pulse.countryIndex];
             if (!feat) continue;
             const colors = getHeatmapPulseColors(pulse.variant, alpha, isLight, isSat);
             ctx.beginPath();
@@ -433,11 +560,36 @@ export function LandingAtlasBackdrop({ theme }: { theme: VisualTheme }) {
             ctx.fillStyle = colors.fill;
             ctx.fill();
             ctx.strokeStyle = colors.outerBorder;
-            ctx.lineWidth = isSat ? 4.2 : 3.8;
+            ctx.lineWidth = isSat ? 4.0 : 3.6;
             ctx.lineJoin = 'round';
             ctx.stroke();
             ctx.strokeStyle = colors.innerBorder;
-            ctx.lineWidth = isSat ? 1.8 : 1.5;
+            ctx.lineWidth = isSat ? 1.7 : 1.4;
+            ctx.stroke();
+          }
+        }
+
+        // Interactive country-preview locator beacon when user hovers or matches a country in hero search
+        if (activeFocus) {
+          const focusPt = projection(activeFocus);
+          if (focusPt) {
+            const pulseCycle = prefersReducedMotion ? 0.5 : (now * 0.0014) % 1;
+            const ringR = 5 + pulseCycle * 18;
+            const ringAlpha = (1 - pulseCycle) * 0.78;
+            ctx.strokeStyle = isLight
+              ? `rgba(2, 132, 199, ${ringAlpha.toFixed(3)})`
+              : `rgba(56, 189, 248, ${ringAlpha.toFixed(3)})`;
+            ctx.lineWidth = 1.6;
+            ctx.beginPath();
+            ctx.arc(focusPt[0], focusPt[1], ringR, 0, Math.PI * 2);
+            ctx.stroke();
+
+            ctx.fillStyle = isLight ? '#0284c7' : '#38bdf8';
+            ctx.beginPath();
+            ctx.arc(focusPt[0], focusPt[1], 3.8, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.strokeStyle = isLight ? '#ffffff' : '#e0f2fe';
+            ctx.lineWidth = 1.4;
             ctx.stroke();
           }
         }
@@ -445,55 +597,66 @@ export function LandingAtlasBackdrop({ theme }: { theme: VisualTheme }) {
         ctx.restore();
       }
 
-      // Directional sunlight highlight + crisp limb terminator shading
+      // Directional sunlight highlight + deep limb terminator shading
       const rimShade = ctx.createRadialGradient(
-        cx - radius * 0.3,
-        cy - radius * 0.28,
-        radius * 0.42,
+        cx - radius * 0.34,
+        cy - radius * 0.3,
+        radius * 0.36,
         cx,
         cy,
         radius
       );
-      rimShade.addColorStop(0, 'rgba(255, 255, 255, 0.05)');
-      rimShade.addColorStop(0.7, 'rgba(2, 6, 23, 0.06)');
-      rimShade.addColorStop(1, isLight ? 'rgba(14, 116, 144, 0.24)' : 'rgba(2, 6, 23, 0.62)');
+      rimShade.addColorStop(0, 'rgba(255, 255, 255, 0.08)');
+      rimShade.addColorStop(0.65, 'rgba(2, 6, 23, 0.06)');
+      rimShade.addColorStop(1, isLight ? 'rgba(14, 116, 144, 0.26)' : 'rgba(2, 6, 23, 0.68)');
       ctx.fillStyle = rimShade;
       ctx.fillRect(cx - radius, cy - radius, radius * 2, radius * 2);
 
-      // Subtle inner atmospheric crescent rim on sunlit edge
+      // Subtle upper-left sunlit specular sheen harmonizing with the in-app 3D globe
+      ctx.save();
+      ctx.translate(cx - radius * 0.31, cy - radius * 0.26);
+      ctx.rotate(-0.56);
+      ctx.scale(1, 0.78);
+      const specGlint = ctx.createRadialGradient(0, 0, radius * 0.01, 0, 0, radius * 0.3);
+      specGlint.addColorStop(0, isLight ? 'rgba(255, 255, 255, 0.36)' : 'rgba(224, 242, 254, 0.18)');
+      specGlint.addColorStop(
+        0.52,
+        isLight ? 'rgba(224, 242, 254, 0.12)' : 'rgba(125, 211, 252, 0.06)'
+      );
+      specGlint.addColorStop(1, 'rgba(255, 255, 255, 0)');
+      ctx.fillStyle = specGlint;
       ctx.beginPath();
-      ctx.arc(cx, cy, radius - 0.75, 0, Math.PI * 2);
-      ctx.strokeStyle = isLight
-        ? 'rgba(14, 165, 233, 0.34)'
-        : isSat
-          ? 'rgba(125, 211, 252, 0.46)'
-          : 'rgba(56, 189, 248, 0.32)';
-      ctx.lineWidth = 1.6;
+      ctx.arc(0, 0, radius * 0.3, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+
+      // Sunlit atmospheric limb crescent along the horizon edge
+      const limbGrad = ctx.createLinearGradient(
+        cx - radius,
+        cy - radius,
+        cx + radius * 0.85,
+        cy + radius * 0.85
+      );
+      if (isLight) {
+        limbGrad.addColorStop(0, 'rgba(255, 255, 255, 0.85)');
+        limbGrad.addColorStop(0.45, 'rgba(14, 165, 233, 0.36)');
+        limbGrad.addColorStop(1, 'rgba(15, 23, 42, 0.12)');
+      } else if (isSat) {
+        limbGrad.addColorStop(0, 'rgba(186, 230, 253, 0.78)');
+        limbGrad.addColorStop(0.45, 'rgba(56, 189, 248, 0.38)');
+        limbGrad.addColorStop(1, 'rgba(2, 6, 23, 0.2)');
+      } else {
+        limbGrad.addColorStop(0, 'rgba(165, 243, 252, 0.62)');
+        limbGrad.addColorStop(0.45, 'rgba(56, 189, 248, 0.28)');
+        limbGrad.addColorStop(1, 'rgba(2, 6, 23, 0.18)');
+      }
+      ctx.beginPath();
+      ctx.arc(cx, cy, radius - 0.85, 0, Math.PI * 2);
+      ctx.strokeStyle = limbGrad;
+      ctx.lineWidth = 1.85;
       ctx.stroke();
 
       ctx.restore(); // end sphere clip
-
-      // Front half of orbital ring (drawn over sphere for tactile 3D depth)
-      if (!isSat) {
-        ctx.save();
-        ctx.translate(cx, cy);
-        ctx.rotate(-0.24 + scrollProgress * 0.14);
-        ctx.beginPath();
-        ctx.ellipse(0, 0, radius * 1.18, radius * 0.34, 0, 0, Math.PI);
-        ctx.strokeStyle = isLight ? 'rgba(2, 132, 199, 0.26)' : 'rgba(56, 189, 248, 0.28)';
-        ctx.lineWidth = 1.15;
-        ctx.stroke();
-
-        // Second fine counter-tilted meridian ring
-        ctx.rotate(0.56 - scrollProgress * 0.1);
-        ctx.beginPath();
-        ctx.ellipse(0, 0, radius * 1.26, radius * 0.28, 0, 0, Math.PI * 2);
-        ctx.strokeStyle = isLight ? 'rgba(14, 165, 233, 0.13)' : 'rgba(125, 211, 252, 0.13)';
-        ctx.lineWidth = 0.85;
-        ctx.stroke();
-        ctx.restore();
-      }
-
       ctx.restore();
 
       window.__LEFATSHE_LANDING_GLOBE__ = {
@@ -527,9 +690,6 @@ export function LandingAtlasBackdrop({ theme }: { theme: VisualTheme }) {
       cancelAnimationFrame(rafId);
       ro.disconnect();
       window.removeEventListener('scroll', readScroll);
-      if (isFinePointer && !prefersReducedMotion) {
-        window.removeEventListener('pointermove', onPointerMove);
-      }
       document.removeEventListener('visibilitychange', handleVisibility);
       if (canvas.parentNode === host) {
         host.removeChild(canvas);
@@ -545,7 +705,7 @@ export function LandingAtlasBackdrop({ theme }: { theme: VisualTheme }) {
         light ? 'bg-[#E6EFF8]' : theme === 'photoreal' ? 'bg-[#030712]' : 'bg-[#060B16]'
       }`}
     >
-      {/* Zero-byte CSS ambient atmospheric depth */}
+      {/* Subtle ambient atmospheric horizon depth */}
       <div
         className={`absolute inset-0 transition-opacity duration-500 ${
           light
@@ -556,7 +716,7 @@ export function LandingAtlasBackdrop({ theme }: { theme: VisualTheme }) {
         }`}
       />
 
-      {/* Lightweight 60fps 3D Orthographic Globe Canvas */}
+      {/* High-Fidelity Scroll-Driven 3D Orthographic Globe Canvas */}
       <div
         ref={canvasHostRef}
         className={`absolute inset-0 transition-opacity duration-500 ${
@@ -568,19 +728,19 @@ export function LandingAtlasBackdrop({ theme }: { theme: VisualTheme }) {
       <span
         className={`absolute inset-0 ${
           light
-            ? 'bg-gradient-to-r from-[#EEF4FB]/88 via-[#EEF4FB]/46 to-transparent max-lg:from-[#EEF4FB]/82 max-lg:via-[#EEF4FB]/58 max-lg:to-[#EEF4FB]/32'
+            ? 'bg-gradient-to-r from-[#EEF4FB]/88 via-[#EEF4FB]/44 to-transparent max-lg:from-[#EEF4FB]/82 max-lg:via-[#EEF4FB]/56 max-lg:to-[#EEF4FB]/30'
             : theme === 'photoreal'
-              ? 'bg-gradient-to-r from-[#030712]/84 via-[#030712]/36 to-transparent max-lg:from-[#030712]/78 max-lg:via-[#030712]/48 max-lg:to-[#030712]/22'
-              : 'bg-gradient-to-r from-[#060B16]/90 via-[#060B16]/54 to-transparent max-lg:from-[#060B16]/82 max-lg:via-[#060B16]/62 max-lg:to-[#060B16]/44'
+              ? 'bg-gradient-to-r from-[#030712]/84 via-[#030712]/34 to-transparent max-lg:from-[#030712]/78 max-lg:via-[#030712]/46 max-lg:to-[#030712]/20'
+              : 'bg-gradient-to-r from-[#060B16]/90 via-[#060B16]/50 to-transparent max-lg:from-[#060B16]/82 max-lg:via-[#060B16]/60 max-lg:to-[#060B16]/40'
         }`}
       />
       <span
         className={`absolute inset-0 bg-gradient-to-b ${
           light
-            ? 'from-[#EEF4FB]/70 via-transparent to-[#EEF4FB]/90'
+            ? 'from-[#EEF4FB]/68 via-transparent to-[#EEF4FB]/88'
             : theme === 'photoreal'
-              ? 'from-[#030712]/45 via-transparent to-[#030712]/70'
-              : 'from-[#060B16]/72 via-transparent to-[#060B16]/92'
+              ? 'from-[#030712]/42 via-transparent to-[#030712]/68'
+              : 'from-[#060B16]/70 via-transparent to-[#060B16]/90'
         }`}
       />
     </div>

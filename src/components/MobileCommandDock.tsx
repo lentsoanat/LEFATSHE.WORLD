@@ -280,6 +280,7 @@ export function MobileCommandDock({
                     value={summary.totalGdp}
                     scopeKey={`${regionFocus}:${subregion}`}
                     format={formatCompactCurrency}
+                    animateOnMount
                     testId="mobile-summary-metric-gdp"
                     className="font-mono text-lg font-bold text-slate-950 dark:text-white tabular-nums"
                   />
@@ -304,6 +305,7 @@ export function MobileCommandDock({
                     value={summary.totalPopulation}
                     scopeKey={`${regionFocus}:${subregion}`}
                     format={formatCompactNumber}
+                    animateOnMount
                     testId="mobile-summary-metric-population"
                     className="font-mono text-lg font-bold text-slate-950 dark:text-white tabular-nums"
                   />
@@ -341,6 +343,7 @@ export function MobileCommandDock({
                     value={summary.fastestGrowing.value}
                     scopeKey={`${regionFocus}:${subregion}:${summary.fastestGrowing.iso3}`}
                     format={(v) => `${v >= 0 ? '+' : ''}${formatPercent(v, 1)}`}
+                    animateOnMount
                     testId="mobile-summary-metric-growth"
                     className="tabular-nums"
                   />
@@ -385,7 +388,14 @@ export function MobileCommandDock({
                       </span>
                     </div>
                     <span className="shrink-0 font-mono text-xs font-semibold text-slate-700 dark:text-slate-200 tabular-nums">
-                      {formatMetricValue(activeMetric, entry.value)}
+                      <AnimatedMetricValue
+                        value={entry.value}
+                        scopeKey={`${regionFocus}:${subregion}:${activeMetric}:${entry.country.cca3}`}
+                        format={(v) => formatMetricValue(activeMetric, v)}
+                        durationMs={560}
+                        animateOnMount
+                        testId={`mobile-top5-metric-${entry.rank}`}
+                      />
                     </span>
                   </button>
                 ))}

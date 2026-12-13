@@ -16,6 +16,7 @@ import {
   type MorphEndpoint2D,
   type MorphEndpoint3D,
 } from '../utils/projectionMorph';
+import { acquireWebGL2Context, detectWebGLCapability } from '../utils/webglSupport';
 
 export interface MorphFeatureStyle {
   feature: Feature<Geometry, WorldFeatureProperties>;
@@ -479,28 +480,36 @@ export function ProjectionMorphCanvas({
     const remainingFrac = Math.max(0.08, Math.abs(targetT - clampedStart));
     const durationMs = Math.max(240, Math.round(PROJECTION_MORPH_DURATION_MS * remainingFrac));
 
-    // Attempt hardware/Three.js GPU shader morph first
+    // Check WebGL2 capability before touching Three.js so sandboxed/GPU-disabled browsers
+    // fall straight back to Canvas2D without emitting THREE.WebGLRenderer console errors.
+    const webglCapability = detectWebGLCapability();
+    const isSoftwareGl = webglCapability.isSoftwareGl;
     let renderer: THREE.WebGLRenderer | null = null;
-    try {
-      renderer = new THREE.WebGLRenderer({
-        canvas,
+
+    if (webglCapability.supported) {
+      const glContext = acquireWebGL2Context(canvas, {
         alpha: true,
-        antialias: true,
+        antialias: !isSoftwareGl,
         powerPreference: 'high-performance',
         preserveDrawingBuffer: false,
       });
-    } catch {
-      renderer = null;
+      if (glContext) {
+        try {
+          renderer = new THREE.WebGLRenderer({
+            canvas,
+            context: glContext,
+            alpha: true,
+            antialias: !isSoftwareGl,
+            powerPreference: 'high-performance',
+            preserveDrawingBuffer: false,
+          });
+        } catch {
+          renderer = null;
+        }
+      }
     }
 
     if (renderer) {
-      const gl = renderer.getContext();
-      const debugInfo = gl.getExtension('WEBGL_debug_renderer_info');
-      const rendererStr = debugInfo
-        ? String(gl.getParameter(debugInfo.UNMASKED_RENDERER_WEBGL) || '')
-        : '';
-      const isSoftwareGl = /swiftshader|llvmpipe|software|angle.*swift/i.test(rendererStr);
-
       const dpr = Math.min(window.devicePixelRatio || 1, isSoftwareGl ? 1.0 : 1.75);
       renderer.setPixelRatio(dpr);
       renderer.setSize(width, height, false);

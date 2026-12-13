@@ -3,7 +3,9 @@ import { describe, it } from 'node:test';
 import {
   clampProgress,
   easeOutCubic,
+  formatParsedMetricValue,
   interpolateMetricValue,
+  parseFormattedMetricValue,
   resolveCountUpStartValue,
   shouldAnimateCountUp,
 } from './countUp';
@@ -40,7 +42,7 @@ describe('countUp helpers', () => {
     assert.equal(halfway, target * 0.875);
   });
 
-  it('resets start value to 0 when switching regions and preserves previous value within same scope', () => {
+  it('resets start value to 0 when switching regions/metrics and preserves previous value within same scope', () => {
     assert.equal(resolveCountUpStartValue(117_000_000_000_000, 3_100_000_000_000, true), 0);
     assert.equal(resolveCountUpStartValue(3_100_000_000_000, 28_000_000_000_000, true), 0);
     assert.equal(resolveCountUpStartValue(3_100_000_000_000, 3_250_000_000_000, false), 3_100_000_000_000);
@@ -54,4 +56,46 @@ describe('countUp helpers', () => {
     assert.equal(shouldAnimateCountUp(0, -4.5, false), true);
     assert.equal(shouldAnimateCountUp(0, Number.NaN, false), false);
   });
+
+  it('parses and formats statistical metric strings faithfully across units', () => {
+    const samples = [
+      '$27.36T',
+      '+4.3%',
+      '-1.8%',
+      '$81,695',
+      '78.6 yrs',
+      '62.4 / 100',
+      '1.66 births/woman',
+      '9,833,520 km²',
+      '-$4.2B',
+      '+$1.42T',
+      '334.9M',
+    ];
+
+    for (const sample of samples) {
+      const parsed = parseFormattedMetricValue(sample);
+      assert.ok(parsed !== null, `expected "${sample}" to parse`);
+      assert.equal(formatParsedMetricValue(parsed, parsed.value), sample);
+    }
+
+    const growth = parseFormattedMetricValue('+4.3%')!;
+    assert.equal(formatParsedMetricValue(growth, 0), '0.0%');
+    assert.equal(formatParsedMetricValue(growth, 2.15), '+2.2%');
+
+    const negative = parseFormattedMetricValue('-1.8%')!;
+    assert.equal(formatParsedMetricValue(negative, -0.0001), '0.0%');
+    assert.equal(formatParsedMetricValue(negative, -0.9), '-0.9%');
+  });
+
+  it('skips non-statistical strings, calendar years, and multi-number ranges', () => {
+    assert.equal(parseFormattedMetricValue('Data not available'), null);
+    assert.equal(parseFormattedMetricValue('N/A'), null);
+    assert.equal(parseFormattedMetricValue('—'), null);
+    assert.equal(parseFormattedMetricValue('2024'), null);
+    assert.equal(parseFormattedMetricValue('1998'), null);
+    assert.equal(parseFormattedMetricValue('15–24'), null);
+    assert.equal(parseFormattedMetricValue('$1.25B (2024)'), null);
+    assert.equal(parseFormattedMetricValue('#4'), null);
+  });
 });
+

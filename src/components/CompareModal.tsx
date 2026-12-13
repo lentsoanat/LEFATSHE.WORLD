@@ -28,6 +28,7 @@ import {
   formatPercent,
 } from '../utils/atlasMath';
 import { modalBackdropVariants, modalZoomVariants } from '../utils/motionPresets';
+import { AnimatedFormattedMetric } from './AnimatedMetricValue';
 import { PanelErrorBoundary } from './PanelErrorBoundary';
 import { CountryFlag } from './CountryFlag';
 
@@ -700,7 +701,16 @@ export function CompareModal({
                                       : 'text-slate-600 dark:text-slate-300'
                                   }`}
                                 >
-                                  <span>{cell.text}</span>
+                                  {cell.text === DATA_NA_LABEL ? (
+                                    <span>{cell.text}</span>
+                                  ) : (
+                                    <AnimatedFormattedMetric
+                                      value={cell.text}
+                                      scopeKey={`${row.label}:${s.country?.cca3 ?? s.idx}`}
+                                      durationMs={500}
+                                      animateOnMount
+                                    />
+                                  )}
                                   {cell.year && cell.text !== DATA_NA_LABEL && (
                                     <span className="ml-1.5 text-[10px] font-normal text-slate-500">
                                       ({cell.year})

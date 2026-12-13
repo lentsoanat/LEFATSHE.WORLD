@@ -626,6 +626,11 @@ export function PlanetLabThreeStage({
     if (!container) return;
 
     const capability = detectWebGLCapability();
+    if (!capability.supported) {
+      setWebglUnavailable(true);
+      return;
+    }
+
     const isSoftwareGl = capability.isSoftwareGl;
     const thermal = detectThermalPerformanceProfile(isSoftwareGl);
 
@@ -650,16 +655,6 @@ export function PlanetLabThreeStage({
         powerPreference: 'low-power',
         failIfMajorPerformanceCaveat: false,
       });
-    }
-    if (!gl) {
-      try {
-        const raw = canvas.getContext('webgl2');
-        if (raw && !raw.isContextLost()) {
-          gl = raw;
-        }
-      } catch {
-        gl = null;
-      }
     }
 
     if (!gl) {

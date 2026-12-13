@@ -1,4 +1,4 @@
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
 import {
   Area,
   AreaChart,
@@ -28,13 +28,32 @@ import type {
   VisualTheme,
   WorldBankIndicatorCode,
 } from '../types/atlas';
-import { motion } from 'motion/react';
+import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import { DATA_NA_LABEL, formatPercent, formatSignedPercent } from '../utils/atlasMath';
 import { formatSourceCredit, getIndicatorSourceMeta } from '../utils/officialSources';
 import {
   METRIC_CARD_LAYOUT_TRANSITION,
   getTabMetricSlotIds,
 } from '../utils/drawerMetricLayout';
+import {
+  IOS_SNAPPY_SPRING,
+  chartCrossfadeReducedVariants,
+  chartCrossfadeVariants,
+  chartHeaderTextVariants,
+} from '../utils/motionPresets';
+import { AnimatedFormattedMetric } from './AnimatedMetricValue';
+
+type MacroTradeChartView = 'all' | 'trade' | 'inflation';
+
+const MACRO_TRADE_VIEWS: ReadonlyArray<{
+  id: MacroTradeChartView;
+  label: string;
+  heading: string;
+}> = [
+  { id: 'all', label: 'All', heading: '10-Year Trade Openness & Consumer Inflation (%)' },
+  { id: 'trade', label: 'Trade', heading: '10-Year Exports vs. Imports (% of GDP)' },
+  { id: 'inflation', label: 'Inflation', heading: '10-Year Consumer Price Inflation (CPI %)' },
+];
 
 interface MacroSocietyTabProps {
   country: CountryMetadata;
@@ -111,7 +130,16 @@ function MacroTile({
         transition={METRIC_CARD_LAYOUT_TRANSITION}
         className={`mt-1 font-mono font-semibold tabular-nums ${valColor}`}
       >
-        {value}
+        {isNA ? (
+          value
+        ) : (
+          <AnimatedFormattedMetric
+            value={value}
+            scopeKey={`${countryCode ?? ''}:${code}`}
+            durationMs={540}
+            animateOnMount
+          />
+        )}
       </motion.div>
       <motion.div
         layout="position"
@@ -167,7 +195,16 @@ function OfficialMetricTile({ metric }: { metric: OfficialStatMetric }) {
             : 'text-[11px] font-medium text-slate-500 dark:text-slate-400'
         }`}
       >
-        {metric.displayValue ?? DATA_NA_LABEL}
+        {metric.displayValue ? (
+          <AnimatedFormattedMetric
+            value={metric.displayValue}
+            scopeKey={`${metric.id}:${metric.agencyShort}`}
+            durationMs={540}
+            animateOnMount
+          />
+        ) : (
+          DATA_NA_LABEL
+        )}
       </motion.div>
       <motion.div
         layout="position"
@@ -205,9 +242,29 @@ export function MacroSocietyTab({
   visualTheme,
 }: MacroSocietyTabProps) {
   const isLight = visualTheme === 'light';
+  const prefersReducedMotion = useReducedMotion();
+  const [tradeChartView, setTradeChartView] = useState<MacroTradeChartView>('all');
+  const [tradeChartDir, setTradeChartDir] = useState<-1 | 0 | 1>(0);
   const macroSlots = getTabMetricSlotIds('macro');
   const gridStroke = isLight ? 'rgba(15,23,42,0.08)' : 'rgba(148,163,184,0.08)';
   const axisColor = isLight ? '#475569' : '#94A3B8';
+
+  const handleSelectTradeChartView = (nextView: MacroTradeChartView) => {
+    const prevIdx = MACRO_TRADE_VIEWS.findIndex((v) => v.id === tradeChartView);
+    const nextIdx = MACRO_TRADE_VIEWS.findIndex((v) => v.id === nextView);
+    if (prevIdx !== -1 && nextIdx !== -1 && prevIdx !== nextIdx) {
+      setTradeChartDir(nextIdx > prevIdx ? 1 : -1);
+    } else {
+      setTradeChartDir(0);
+    }
+    setTradeChartView(nextView);
+  };
+
+  const activeTradeViewMeta =
+    MACRO_TRADE_VIEWS.find((v) => v.id === tradeChartView) ?? MACRO_TRADE_VIEWS[0];
+  const chartSlideVariants = prefersReducedMotion
+    ? chartCrossfadeReducedVariants
+    : chartCrossfadeVariants;
   const tooltipStyle = {
     backgroundColor: isLight ? '#FFFFFF' : '#0F172A',
     border: isLight ? '1px solid rgba(15,23,42,0.12)' : '1px solid rgba(255,255,255,0.12)',
@@ -491,95 +548,220 @@ export function MacroSocietyTab({
           />
         </motion.div>
 
-        {/* 10-Year Trade & Inflation Chart */}
+        {/* 10-Year Trade & Inflation Chart with Smooth Economic Indicator Switcher */}
         <div className="mt-4 border-t border-slate-900/10 dark:border-white/10 pt-3.5">
-          <div className="flex flex-wrap items-baseline justify-between gap-2">
-            <h4 className="font-display text-xs font-semibold text-slate-800 dark:text-slate-200">
-              10-Year Trade Openness &amp; Consumer Inflation (%)
-            </h4>
-            <span className="text-[11px] text-slate-500 dark:text-slate-400">
-              World Bank / OECD &amp; IMF (IFS)
-              {tradeInflationTrend.length >= 2
-                ? ` · ${tradeInflationTrend[0].year}–${tradeInflationTrend[tradeInflationTrend.length - 1].year}`
-                : ''}
-            </span>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="min-w-0">
+              <AnimatePresence mode="wait" initial={false}>
+                <motion.h4
+                  key={activeTradeViewMeta.id}
+                  variants={
+                    prefersReducedMotion ? chartCrossfadeReducedVariants : chartHeaderTextVariants
+                  }
+                  initial="initial"
+                  animate="animate"
+                  exit="exit"
+                  className="font-display text-xs font-semibold text-slate-800 dark:text-slate-200"
+                >
+                  {activeTradeViewMeta.heading}
+                </motion.h4>
+              </AnimatePresence>
+              <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                World Bank / OECD &amp; IMF (IFS)
+                {tradeInflationTrend.length >= 2
+                  ? ` · ${tradeInflationTrend[0].year}–${tradeInflationTrend[tradeInflationTrend.length - 1].year}`
+                  : ''}
+              </span>
+            </div>
+
+            {tradeInflationTrend.length >= 2 && (
+              <div
+                role="group"
+                aria-label="Macroeconomic chart focus"
+                className="inline-flex items-center rounded-lg border border-slate-900/10 dark:border-white/10 bg-slate-900/[0.04] dark:bg-white/[0.04] p-0.5 text-[10px]"
+              >
+                {MACRO_TRADE_VIEWS.map((view) => {
+                  const active = tradeChartView === view.id;
+                  return (
+                    <button
+                      key={view.id}
+                      type="button"
+                      data-testid={`macro-trade-view-${view.id}`}
+                      aria-pressed={active}
+                      onClick={() => handleSelectTradeChartView(view.id)}
+                      className={`relative rounded-md px-2 py-0.5 font-semibold transition-colors whitespace-nowrap ${
+                        active
+                          ? 'text-cyan-950 dark:text-cyan-50'
+                          : 'text-slate-600 dark:text-slate-400 hover:text-slate-950 dark:hover:text-white'
+                      }`}
+                    >
+                      {active && (
+                        <motion.span
+                          layoutId={`macro-trade-view-pill-${country.cca3}`}
+                          transition={IOS_SNAPPY_SPRING}
+                          aria-hidden="true"
+                          className="absolute inset-0 rounded-md bg-cyan-600/20 dark:bg-cyan-500/25 ring-1 ring-cyan-500/35"
+                        />
+                      )}
+                      <span className="relative z-10">{view.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
           </div>
 
           {tradeInflationTrend.length >= 2 ? (
             <>
-              <div className="mt-2.5 h-48 w-full">
-                <ResponsiveContainer width="100%" height="100%">
-                  <LineChart
-                    data={tradeInflationTrend}
-                    margin={{ top: 8, right: 8, left: -14, bottom: 0 }}
+              <div
+                className="relative mt-2.5 h-48 w-full overflow-hidden"
+                data-testid="macro-trade-inflation-chart"
+              >
+                <AnimatePresence initial={false} mode="sync" custom={tradeChartDir}>
+                  <motion.div
+                    key={`${country.cca3}-${tradeChartView}`}
+                    custom={tradeChartDir}
+                    variants={chartSlideVariants}
+                    initial="initial"
+                    animate="animate"
+                    exit="exit"
+                    className="absolute inset-0 h-full w-full will-change-[opacity,transform,filter]"
                   >
-                    <CartesianGrid stroke={gridStroke} vertical={false} />
-                    <XAxis
-                      dataKey="year"
-                      tick={{ fill: axisColor, fontSize: 11 }}
-                      axisLine={false}
-                      tickLine={false}
-                    />
-                    <YAxis
-                      tick={{ fill: axisColor, fontSize: 11 }}
-                      axisLine={false}
-                      tickLine={false}
-                      tickFormatter={(v) => `${v}%`}
-                    />
-                    <Tooltip
-                      contentStyle={tooltipStyle}
-                      formatter={(v: unknown, name: unknown) => [
-                        `${Number(v).toFixed(1)}%`,
-                        String(name),
-                      ]}
-                    />
-                    <ReferenceLine y={0} stroke="rgba(148,163,184,0.28)" />
-                    <Line
-                      type="monotone"
-                      dataKey="exports"
-                      name="Exports (% GDP)"
-                      stroke="#0284C7"
-                      strokeWidth={2}
-                      dot={{ r: 2 }}
-                      connectNulls
-                      isAnimationActive={false}
-                    />
-                    <Line
-                      type="monotone"
-                      dataKey="imports"
-                      name="Imports (% GDP)"
-                      stroke="#8B5CF6"
-                      strokeWidth={2}
-                      dot={{ r: 2 }}
-                      connectNulls
-                      isAnimationActive={false}
-                    />
-                    <Line
-                      type="monotone"
-                      dataKey="inflation"
-                      name="Inflation CPI (%)"
-                      stroke="#F59E0B"
-                      strokeWidth={2}
-                      dot={{ r: 2 }}
-                      connectNulls
-                      isAnimationActive={false}
-                    />
-                  </LineChart>
-                </ResponsiveContainer>
+                    <ResponsiveContainer width="100%" height="100%">
+                      {tradeChartView === 'inflation' ? (
+                        <AreaChart
+                          data={tradeInflationTrend}
+                          margin={{ top: 8, right: 8, left: -14, bottom: 0 }}
+                        >
+                          <defs>
+                            <linearGradient id={`macroCpiFill-${country.cca3}`} x1="0" y1="0" x2="0" y2="1">
+                              <stop offset="0%" stopColor="#F59E0B" stopOpacity={0.34} />
+                              <stop offset="100%" stopColor="#F59E0B" stopOpacity={0.02} />
+                            </linearGradient>
+                          </defs>
+                          <CartesianGrid stroke={gridStroke} vertical={false} />
+                          <XAxis
+                            dataKey="year"
+                            tick={{ fill: axisColor, fontSize: 11 }}
+                            axisLine={false}
+                            tickLine={false}
+                          />
+                          <YAxis
+                            tick={{ fill: axisColor, fontSize: 11 }}
+                            axisLine={false}
+                            tickLine={false}
+                            tickFormatter={(v) => `${v}%`}
+                          />
+                          <Tooltip
+                            contentStyle={tooltipStyle}
+                            formatter={(v: unknown, name: unknown) => [
+                              `${Number(v).toFixed(1)}%`,
+                              String(name),
+                            ]}
+                          />
+                          <ReferenceLine y={0} stroke="rgba(148,163,184,0.28)" />
+                          <Area
+                            type="monotone"
+                            dataKey="inflation"
+                            name="Inflation CPI (%)"
+                            stroke="#F59E0B"
+                            strokeWidth={2}
+                            fill={`url(#macroCpiFill-${country.cca3})`}
+                            connectNulls
+                            isAnimationActive={!prefersReducedMotion}
+                            animationDuration={320}
+                            animationEasing="ease-out"
+                          />
+                        </AreaChart>
+                      ) : (
+                        <LineChart
+                          data={tradeInflationTrend}
+                          margin={{ top: 8, right: 8, left: -14, bottom: 0 }}
+                        >
+                          <CartesianGrid stroke={gridStroke} vertical={false} />
+                          <XAxis
+                            dataKey="year"
+                            tick={{ fill: axisColor, fontSize: 11 }}
+                            axisLine={false}
+                            tickLine={false}
+                          />
+                          <YAxis
+                            tick={{ fill: axisColor, fontSize: 11 }}
+                            axisLine={false}
+                            tickLine={false}
+                            tickFormatter={(v) => `${v}%`}
+                          />
+                          <Tooltip
+                            contentStyle={tooltipStyle}
+                            formatter={(v: unknown, name: unknown) => [
+                              `${Number(v).toFixed(1)}%`,
+                              String(name),
+                            ]}
+                          />
+                          <ReferenceLine y={0} stroke="rgba(148,163,184,0.28)" />
+                          <Line
+                            type="monotone"
+                            dataKey="exports"
+                            name="Exports (% GDP)"
+                            stroke="#0284C7"
+                            strokeWidth={2}
+                            dot={{ r: 2 }}
+                            connectNulls
+                            isAnimationActive={!prefersReducedMotion}
+                            animationDuration={320}
+                            animationEasing="ease-out"
+                          />
+                          <Line
+                            type="monotone"
+                            dataKey="imports"
+                            name="Imports (% GDP)"
+                            stroke="#8B5CF6"
+                            strokeWidth={2}
+                            dot={{ r: 2 }}
+                            connectNulls
+                            isAnimationActive={!prefersReducedMotion}
+                            animationDuration={320}
+                            animationEasing="ease-out"
+                          />
+                          {tradeChartView === 'all' && (
+                            <Line
+                              type="monotone"
+                              dataKey="inflation"
+                              name="Inflation CPI (%)"
+                              stroke="#F59E0B"
+                              strokeWidth={2}
+                              dot={{ r: 2 }}
+                              connectNulls
+                              isAnimationActive={!prefersReducedMotion}
+                              animationDuration={320}
+                              animationEasing="ease-out"
+                            />
+                          )}
+                        </LineChart>
+                      )}
+                    </ResponsiveContainer>
+                  </motion.div>
+                </AnimatePresence>
               </div>
               <div className="mt-2.5 flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-slate-700 dark:text-slate-300">
-                <span className="flex items-center gap-1.5">
-                  <span className="h-2 w-2 rounded-full bg-sky-600" />
-                  Exports (% GDP)
-                </span>
-                <span className="flex items-center gap-1.5">
-                  <span className="h-2 w-2 rounded-full bg-violet-500" />
-                  Imports (% GDP)
-                </span>
-                <span className="flex items-center gap-1.5">
-                  <span className="h-2 w-2 rounded-full bg-amber-500" />
-                  Inflation (CPI %)
-                </span>
+                {tradeChartView !== 'inflation' && (
+                  <>
+                    <span className="flex items-center gap-1.5">
+                      <span className="h-2 w-2 rounded-full bg-sky-600" />
+                      Exports (% GDP)
+                    </span>
+                    <span className="flex items-center gap-1.5">
+                      <span className="h-2 w-2 rounded-full bg-violet-500" />
+                      Imports (% GDP)
+                    </span>
+                  </>
+                )}
+                {tradeChartView !== 'trade' && (
+                  <span className="flex items-center gap-1.5">
+                    <span className="h-2 w-2 rounded-full bg-amber-500" />
+                    Inflation (CPI %)
+                  </span>
+                )}
               </div>
             </>
           ) : (
@@ -732,42 +914,55 @@ export function MacroSocietyTab({
             </span>
           </div>
           {co2Trend.length >= 2 ? (
-            <div className="mt-2.5 h-40 w-full">
-              <ResponsiveContainer width="100%" height="100%">
-                <AreaChart data={co2Trend} margin={{ top: 6, right: 8, left: -14, bottom: 0 }}>
-                  <defs>
-                    <linearGradient id="co2AreaFill" x1="0" y1="0" x2="0" y2="1">
-                      <stop offset="0%" stopColor="#10B981" stopOpacity={0.36} />
-                      <stop offset="100%" stopColor="#10B981" stopOpacity={0.02} />
-                    </linearGradient>
-                  </defs>
-                  <CartesianGrid stroke={gridStroke} vertical={false} />
-                  <XAxis
-                    dataKey="year"
-                    tick={{ fill: axisColor, fontSize: 11 }}
-                    axisLine={false}
-                    tickLine={false}
-                  />
-                  <YAxis
-                    tick={{ fill: axisColor, fontSize: 11 }}
-                    axisLine={false}
-                    tickLine={false}
-                    tickFormatter={(v) => `${v}t`}
-                  />
-                  <Tooltip
-                    contentStyle={tooltipStyle}
-                    formatter={(v: unknown) => [`${Number(v).toFixed(2)} t CO₂e`, 'Per Capita']}
-                  />
-                  <Area
-                    type="monotone"
-                    dataKey="co2"
-                    stroke="#10B981"
-                    strokeWidth={2}
-                    fill="url(#co2AreaFill)"
-                    isAnimationActive={false}
-                  />
-                </AreaChart>
-              </ResponsiveContainer>
+            <div className="relative mt-2.5 h-40 w-full overflow-hidden">
+              <AnimatePresence initial={false} mode="sync">
+                <motion.div
+                  key={`${country.cca3}-co2`}
+                  variants={chartSlideVariants}
+                  initial="initial"
+                  animate="animate"
+                  exit="exit"
+                  className="absolute inset-0 h-full w-full will-change-[opacity,transform,filter]"
+                >
+                  <ResponsiveContainer width="100%" height="100%">
+                    <AreaChart data={co2Trend} margin={{ top: 6, right: 8, left: -14, bottom: 0 }}>
+                      <defs>
+                        <linearGradient id={`co2AreaFill-${country.cca3}`} x1="0" y1="0" x2="0" y2="1">
+                          <stop offset="0%" stopColor="#10B981" stopOpacity={0.36} />
+                          <stop offset="100%" stopColor="#10B981" stopOpacity={0.02} />
+                        </linearGradient>
+                      </defs>
+                      <CartesianGrid stroke={gridStroke} vertical={false} />
+                      <XAxis
+                        dataKey="year"
+                        tick={{ fill: axisColor, fontSize: 11 }}
+                        axisLine={false}
+                        tickLine={false}
+                      />
+                      <YAxis
+                        tick={{ fill: axisColor, fontSize: 11 }}
+                        axisLine={false}
+                        tickLine={false}
+                        tickFormatter={(v) => `${v}t`}
+                      />
+                      <Tooltip
+                        contentStyle={tooltipStyle}
+                        formatter={(v: unknown) => [`${Number(v).toFixed(2)} t CO₂e`, 'Per Capita']}
+                      />
+                      <Area
+                        type="monotone"
+                        dataKey="co2"
+                        stroke="#10B981"
+                        strokeWidth={2}
+                        fill={`url(#co2AreaFill-${country.cca3})`}
+                        isAnimationActive={!prefersReducedMotion}
+                        animationDuration={320}
+                        animationEasing="ease-out"
+                      />
+                    </AreaChart>
+                  </ResponsiveContainer>
+                </motion.div>
+              </AnimatePresence>
             </div>
           ) : (
             <div className="mt-3 py-6 text-center text-xs text-slate-500 dark:text-slate-400">

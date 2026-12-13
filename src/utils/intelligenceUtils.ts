@@ -417,8 +417,13 @@ export function buildDeepLinkSearchParams(state: DeepLinkState): string {
   if (state.shipping) {
     params.set('shipping', '1');
   }
-  if (state.air) {
+  if (state.air === true) {
     params.set('air', '1');
+  } else if (state.air === false) {
+    params.set('air', '0');
+  }
+  if (state.corridor && /^[a-z0-9-]{3,48}$/.test(state.corridor)) {
+    params.set('corridor', state.corridor);
   }
   if (state.rail) {
     params.set('rail', '1');
@@ -524,8 +529,13 @@ export function parseDeepLinkSearchParams(search: string): DeepLinkState {
 
   if (params.get('shipping') === '1') out.shipping = true;
   if (params.get('air') === '1') out.air = true;
+  else if (params.get('air') === '0') out.air = false;
   if (params.get('rail') === '1') out.rail = true;
   if (params.get('cables') === '1') out.cables = true;
+  const rawCorridor = params.get('corridor')?.trim().toLowerCase();
+  if (rawCorridor && /^[a-z0-9-]{3,48}$/.test(rawCorridor)) {
+    out.corridor = rawCorridor;
+  }
 
   const sub = params.get('sub')?.trim();
   if (sub && sub.length <= 48 && sub !== 'All') out.subregion = sub;
@@ -579,6 +589,7 @@ export function parseDeepLinkSearchParams(search: string): DeepLinkState {
   const rawKid = params.get('kid')?.trim().toLowerCase();
   if (rawKid === '1' || rawKid === 'true') out.kid = true;
   else if (rawKid === '0' || rawKid === 'false') out.kid = false;
+  if (params.get('intro') === '1') out.intro = true;
 
   return out;
 }

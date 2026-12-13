@@ -3,6 +3,7 @@ import type { FeatureCollection, Geometry } from 'geojson';
 import { Eye } from 'lucide-react';
 import { AnimatePresence, MotionConfig, motion } from 'motion/react';
 import { CHOROPLETH_METRICS } from './data/africaConstants';
+import { lookupLandingCountryByIso3 } from './utils/landingCountrySearch';
 import {
   clearLiveDataCache,
   fetchCountriesMetadata,
@@ -404,11 +405,17 @@ export default function App() {
   );
   const [particleLayers, setParticleLayers] = useState<MapParticleLayers>({
     shippingLanes: Boolean(initialDeepLink.shipping),
-    airRoutes: Boolean(initialDeepLink.air),
+    airRoutes: initialDeepLink.corridor
+      ? true
+      : initialDeepLink.air !== undefined
+        ? initialDeepLink.air
+        : true,
     railCorridors: Boolean(initialDeepLink.rail),
     internetCables: Boolean(initialDeepLink.cables),
   });
-  const [selectedCorridorId, setSelectedCorridorId] = useState<string | null>(null);
+  const [selectedCorridorId, setSelectedCorridorId] = useState<string | null>(
+    initialDeepLink.corridor ?? null
+  );
 
   // Unified View Visibility, Focus Mode, Map Legend, Topo Waves & Weather Disruptions state
   const [viewVisibility, setViewVisibility] = useState<ViewVisibilityConfig>(
@@ -437,7 +444,17 @@ export default function App() {
     if (typeof window === 'undefined') return false;
     const initProj = initialDeepLink.projection ?? '3d';
     if (initProj !== '3d') return false;
-    if (initialDeepLink.country || initialDeepLink.panel) return false;
+    if (initialDeepLink.panel) return false;
+    if (initialDeepLink.country && !initialDeepLink.intro) return false;
+    if (initialAutostartSkipRef.current) return false;
+    if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return false;
+    return true;
+  });
+  const [introArrivalPending, setIntroArrivalPending] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    const initProj = initialDeepLink.projection ?? '3d';
+    if (initProj !== '3d') return false;
+    if (!initialDeepLink.country || !initialDeepLink.intro || initialDeepLink.panel) return false;
     if (initialAutostartSkipRef.current) return false;
     if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return false;
     return true;
@@ -446,12 +463,24 @@ export default function App() {
     if (typeof window === 'undefined') return true;
     const initProj = initialDeepLink.projection ?? '3d';
     if (initProj !== '3d') return true;
-    if (initialDeepLink.country || initialDeepLink.panel) return true;
+    if (initialDeepLink.panel) return true;
+    if (initialDeepLink.country && !initialDeepLink.intro) return true;
     if (new URLSearchParams(window.location.search).get('autostart') === '1') return true;
     if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return true;
     return false;
   });
   const hudSuppressed = focusMode || !hudRevealReady;
+
+  // Safety guard: ensure a landing-page targeted country intro always reveals the searched country
+  useEffect(() => {
+    if (!introArrivalPending) return;
+    const timer = window.setTimeout(() => {
+      setIntroArrivalPending(false);
+      setSolarIntroActive(false);
+      setHudRevealReady(true);
+    }, 12_500);
+    return () => window.clearTimeout(timer);
+  }, [introArrivalPending]);
   const [legendVisible, setLegendVisible] = useState(true);
   const showOceanWaves = viewVisibility.oceanContours;
   const showWeatherDisruptions = viewVisibility.hazards;
@@ -1769,12 +1798,55 @@ export default function App() {
     [openCountryWithTarget, handleOpenIndustries]
   );
 
-  // Hydrate deep-linked country once country metadata arrives
+  const introTargetCountry = useMemo(() => {
+    if (!introArrivalPending || !initialDeepLink.country) return null;
+    const pendingIso = initialDeepLink.country.toUpperCase();
+    const alias = pendingIso === 'UNK' ? 'XKX' : pendingIso;
+    const meta = countriesByIso3[alias] ?? countriesByIso3[pendingIso];
+    if (meta) {
+      const latlng = meta.latlng;
+      const hasValidCoords =
+        Array.isArray(latlng) &&
+        latlng.length === 2 &&
+        Number.isFinite(latlng[0]) &&
+        Number.isFinite(latlng[1]) &&
+        !(latlng[0] === 0 && latlng[1] === 0);
+      return {
+        iso3: meta.cca3,
+        ccn3: meta.ccn3 || null,
+        name: meta.name,
+        lonLat: hasValidCoords ? ([latlng[1], latlng[0]] as [number, number]) : null,
+      };
+    }
+    const curated = lookupLandingCountryByIso3(pendingIso);
+    if (curated) {
+      return {
+        iso3: curated.iso3,
+        ccn3: null,
+        name: curated.name,
+        lonLat: curated.lonLat,
+      };
+    }
+    return {
+      iso3: pendingIso,
+      ccn3: null,
+      name: pendingIso,
+      lonLat: null,
+    };
+  }, [introArrivalPending, initialDeepLink.country, countriesByIso3]);
+
+  // Hydrate deep-linked country once country metadata arrives (waiting for intro arrival when intro=1)
   useEffect(() => {
     const pendingIso = pendingDeepLinkCountryRef.current;
     if (!pendingIso || countries.length === 0) return;
     const alias = pendingIso === 'UNK' ? 'XKX' : pendingIso;
     const match = countriesByIso3[alias] ?? countriesByIso3[pendingIso];
+    if (!match && !hasLoadedGlobalMeta && regionFocus === 'africa') {
+      void handleChangeRegion('global');
+      return;
+    }
+    // Let the Solar System -> Globe Assembly intro finish landing directly on the searched country first
+    if (introArrivalPending) return;
     if (match) {
       pendingDeepLinkCountryRef.current = null;
       setDeepLinkNotice(null);
@@ -1783,10 +1855,6 @@ export default function App() {
         initialDeepLink.tab ?? 'overview',
         initialDeepLink.sector ?? 'all'
       );
-      return;
-    }
-    if (!hasLoadedGlobalMeta && regionFocus === 'africa') {
-      void handleChangeRegion('global');
       return;
     }
     if (hasLoadedGlobalMeta || regionFocus !== 'africa') {
@@ -1800,6 +1868,7 @@ export default function App() {
     countriesByIso3,
     hasLoadedGlobalMeta,
     regionFocus,
+    introArrivalPending,
     handleChangeRegion,
     openCountryWithTarget,
     initialDeepLink.tab,
@@ -2945,6 +3014,7 @@ export default function App() {
             }}
             solarIntroActive={solarIntroActive}
             skipInitialAssembly={initialAutostartSkipRef.current}
+            introTargetCountry={introTargetCountry}
             pauseAmbientMotion={
               dailyDeskOpen ||
               compareOpen ||
@@ -2959,6 +3029,12 @@ export default function App() {
               setHudRevealReady(true);
             }}
             onSolarIntroSkip={() => {
+              setIntroArrivalPending(false);
+              setSolarIntroActive(false);
+              setHudRevealReady(true);
+            }}
+            onIntroArrivalComplete={() => {
+              setIntroArrivalPending(false);
               setSolarIntroActive(false);
               setHudRevealReady(true);
             }}
@@ -3142,6 +3218,12 @@ export default function App() {
           <TradeChannelInspector
             particleLayers={particleLayers}
             selectedCorridorId={selectedCorridorId}
+            defaultCollapsed={
+              !initialDeepLink.corridor &&
+              !initialDeepLink.shipping &&
+              !initialDeepLink.rail &&
+              !initialDeepLink.cables
+            }
             isMobile={isMobile}
             mobileSheetOpen={overlayState.mobileSheet === 'trade'}
             liveFeedVisible={viewVisibility.countryLiveFeed}

@@ -19,12 +19,18 @@ import {
   TrendingUp,
   X,
 } from 'lucide-react';
-import { motion } from 'motion/react';
+import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import { getRegionLabel } from '../data/continents';
 import {
   METRIC_CARD_LAYOUT_TRANSITION,
   getTabMetricSlotIds,
 } from '../utils/drawerMetricLayout';
+import {
+  IOS_SNAPPY_SPRING,
+  chartCrossfadeReducedVariants,
+  chartCrossfadeVariants,
+  chartHeaderTextVariants,
+} from '../utils/motionPresets';
 import type {
   CountryFullIndicators,
   CountryMetadata,
@@ -38,6 +44,7 @@ import {
   formatPercent,
   formatSignedPercent,
 } from '../utils/atlasMath';
+import { AnimatedMetricValue } from './AnimatedMetricValue';
 import {
   DEFAULT_SIMULATION_PARAMS,
   SIMULATION_PRESETS,
@@ -122,6 +129,7 @@ export function TrendSimulatorTab({
   expanded,
   visualTheme,
 }: TrendSimulatorTabProps) {
+  const prefersReducedMotion = useReducedMotion();
   const [horizonYears, setHorizonYears] = useState<SimulationHorizonYears>(10);
   const [inputMode, setInputMode] = useState<SimulationInputMode>('rate');
   const [activePreset, setActivePreset] = useState<SimulationPresetId>('ai-leapfrog');
@@ -129,8 +137,27 @@ export function TrendSimulatorTab({
     () => SIMULATION_PRESETS.find((p) => p.id === 'ai-leapfrog')?.params ?? DEFAULT_SIMULATION_PARAMS
   );
   const [activeChartMetric, setActiveChartMetric] = useState<ChartMetricId>('gdp');
+  const [chartSwitchDirection, setChartSwitchDirection] = useState<-1 | 0 | 1>(0);
   const [pinnedScenario, setPinnedScenario] = useState<PinnedScenarioSnapshot | null>(null);
   const [inspectedYearOffset, setInspectedYearOffset] = useState<number>(10);
+
+  const handleSelectChartMetric = (nextMetric: ChartMetricId) => {
+    const prevIdx = CHART_METRIC_TABS.findIndex((t) => t.id === activeChartMetric);
+    const nextIdx = CHART_METRIC_TABS.findIndex((t) => t.id === nextMetric);
+    if (prevIdx !== -1 && nextIdx !== -1 && prevIdx !== nextIdx) {
+      setChartSwitchDirection(nextIdx > prevIdx ? 1 : -1);
+    } else {
+      setChartSwitchDirection(0);
+    }
+    setActiveChartMetric(nextMetric);
+  };
+
+  const handleSelectHorizon = (nextYr: SimulationHorizonYears) => {
+    if (nextYr !== horizonYears) {
+      setChartSwitchDirection(nextYr > horizonYears ? 1 : -1);
+    }
+    setHorizonYears(nextYr);
+  };
 
   // Keep inspected year offset synced when horizon shrinks/changes
   useEffect(() => {
@@ -485,14 +512,22 @@ export function TrendSimulatorTab({
                     type="button"
                     aria-pressed={active}
                     data-testid={`sim-horizon-${yr}`}
-                    onClick={() => setHorizonYears(yr)}
-                    className={`rounded-md px-2.5 py-1 font-mono text-[11px] font-medium transition-colors whitespace-nowrap shrink-0 ${
+                    onClick={() => handleSelectHorizon(yr)}
+                    className={`relative rounded-md px-2.5 py-1 font-mono text-[11px] font-medium transition-colors whitespace-nowrap shrink-0 ${
                       active
-                        ? 'bg-cyan-600 text-white shadow-sm'
+                        ? 'text-white'
                         : 'text-slate-700 dark:text-slate-300 hover:text-slate-950 dark:hover:text-white'
                     }`}
                   >
-                    {yr}Y
+                    {active && (
+                      <motion.span
+                        layoutId={`sim-horizon-pill-${country.cca3}`}
+                        transition={IOS_SNAPPY_SPRING}
+                        aria-hidden="true"
+                        className="absolute inset-0 rounded-md bg-cyan-600 shadow-sm"
+                      />
+                    )}
+                    <span className="relative z-10">{yr}Y</span>
                   </button>
                 );
               })}
@@ -620,7 +655,14 @@ export function TrendSimulatorTab({
               Projected GDP ({outcome.targetYear})
             </motion.div>
             <motion.div layout="position" className="mt-1 font-mono text-lg font-semibold text-slate-950 dark:text-white tabular-nums">
-              {formatCompactCurrency(outcome.simulatedTerminal.simGdpUsd)}
+              <AnimatedMetricValue
+                value={outcome.simulatedTerminal.simGdpUsd}
+                scopeKey={`${country.cca3}:${horizonYears}:gdp`}
+                format={formatCompactCurrency}
+                durationMs={540}
+                animateOnMount
+                testId="sim-outcome-gdp"
+              />
             </motion.div>
             <motion.div layout="position" className="mt-1 text-[11px] font-mono tabular-nums">
               <span
@@ -654,7 +696,14 @@ export function TrendSimulatorTab({
               GDP per Capita ({outcome.targetYear})
             </motion.div>
             <motion.div layout="position" className="mt-1 font-mono text-lg font-semibold text-slate-950 dark:text-white tabular-nums">
-              ${outcome.simulatedTerminal.simGdpPerCapitaUsd.toLocaleString('en-US')}
+              <AnimatedMetricValue
+                value={outcome.simulatedTerminal.simGdpPerCapitaUsd}
+                scopeKey={`${country.cca3}:${horizonYears}:gdpPerCapita`}
+                format={(v) => `$${Math.round(v).toLocaleString('en-US')}`}
+                durationMs={540}
+                animateOnMount
+                testId="sim-outcome-gdp-pc"
+              />
             </motion.div>
             <motion.div layout="position" className="mt-1 text-[11px] font-mono tabular-nums">
               <span
@@ -688,7 +737,14 @@ export function TrendSimulatorTab({
               Population ({outcome.targetYear})
             </motion.div>
             <motion.div layout="position" className="mt-1 font-mono text-lg font-semibold text-slate-950 dark:text-white tabular-nums">
-              {formatCompactNumber(outcome.simulatedTerminal.simPopulation)}
+              <AnimatedMetricValue
+                value={outcome.simulatedTerminal.simPopulation}
+                scopeKey={`${country.cca3}:${horizonYears}:pop`}
+                format={formatCompactNumber}
+                durationMs={540}
+                animateOnMount
+                testId="sim-outcome-population"
+              />
             </motion.div>
             <motion.div layout="position" className="mt-1 text-[11px] font-mono tabular-nums text-slate-700 dark:text-slate-300">
               {outcome.populationDelta === 0
@@ -712,7 +768,14 @@ export function TrendSimulatorTab({
               AI Adoption ({outcome.targetYear})
             </motion.div>
             <motion.div layout="position" className="mt-1 font-mono text-lg font-semibold text-slate-950 dark:text-white tabular-nums">
-              {formatPercent(outcome.simulatedTerminal.simAiAdoptionPct, 1)}
+              <AnimatedMetricValue
+                value={outcome.simulatedTerminal.simAiAdoptionPct}
+                scopeKey={`${country.cca3}:${horizonYears}:ai`}
+                format={(v) => formatPercent(v, 1)}
+                durationMs={540}
+                animateOnMount
+                testId="sim-outcome-ai"
+              />
             </motion.div>
             <motion.div layout="position" className="mt-1 text-[11px] font-mono tabular-nums">
               <span
@@ -795,12 +858,21 @@ export function TrendSimulatorTab({
               Historical Trend vs. {horizonYears}-Year Projection
             </h4>
           </div>
-          <span className="text-[11px] text-slate-500 dark:text-slate-400">
-            {activeMetricDef.unitLabel}
-          </span>
+          <AnimatePresence mode="wait" initial={false}>
+            <motion.span
+              key={activeMetricDef.id}
+              variants={prefersReducedMotion ? chartCrossfadeReducedVariants : chartHeaderTextVariants}
+              initial="initial"
+              animate="animate"
+              exit="exit"
+              className="text-[11px] text-slate-500 dark:text-slate-400"
+            >
+              {activeMetricDef.unitLabel}
+            </motion.span>
+          </AnimatePresence>
         </div>
 
-        {/* Chart Metric Selector Tabs */}
+        {/* Chart Metric Selector Tabs with Spring-Gliding Active Pill */}
         <div
           role="tablist"
           aria-label="Select projected variable to chart"
@@ -815,135 +887,167 @@ export function TrendSimulatorTab({
                 role="tab"
                 aria-selected={active}
                 data-testid={`sim-chart-metric-${tab.id}`}
-                onClick={() => setActiveChartMetric(tab.id)}
-                className={`rounded-lg px-2.5 py-1 text-[11px] font-medium transition-colors whitespace-nowrap shrink-0 ${
+                onClick={() => handleSelectChartMetric(tab.id)}
+                className={`relative rounded-lg px-2.5 py-1 text-[11px] font-medium transition-colors whitespace-nowrap shrink-0 ${
                   active
-                    ? 'bg-cyan-600/15 dark:bg-cyan-500/20 text-cyan-950 dark:text-cyan-100 border border-cyan-600/35 dark:border-cyan-400/35'
-                    : 'text-slate-600 dark:text-slate-400 hover:bg-slate-900/[0.05] dark:hover:bg-white/[0.05] hover:text-slate-950 dark:hover:text-white border border-transparent'
+                    ? 'text-cyan-950 dark:text-cyan-100'
+                    : 'text-slate-600 dark:text-slate-400 hover:bg-slate-900/[0.05] dark:hover:bg-white/[0.05] hover:text-slate-950 dark:hover:text-white'
                 }`}
               >
-                {tab.label}
+                {active && (
+                  <motion.span
+                    layoutId={`sim-chart-metric-pill-${country.cca3}`}
+                    transition={IOS_SNAPPY_SPRING}
+                    aria-hidden="true"
+                    className="absolute inset-0 rounded-lg bg-cyan-600/15 dark:bg-cyan-500/20 border border-cyan-600/35 dark:border-cyan-400/35"
+                  />
+                )}
+                <span className="relative z-10">{tab.label}</span>
               </button>
             );
           })}
         </div>
 
-        <div className="mt-3 h-64 w-full" data-testid="sim-main-chart">
-          <ResponsiveContainer width="100%" height="100%">
-            <ComposedChart data={chartData} margin={{ top: 10, right: 12, left: -8, bottom: 0 }}>
-              <defs>
-                <linearGradient id="simScenarioFill" x1="0" y1="0" x2="0" y2="1">
-                  <stop offset="0%" stopColor="#06B6D4" stopOpacity={0.3} />
-                  <stop offset="100%" stopColor="#06B6D4" stopOpacity={0.02} />
-                </linearGradient>
-              </defs>
-              <CartesianGrid stroke={gridStroke} vertical={false} />
-              <XAxis
-                dataKey="year"
-                tick={{ fill: axisTick, fontSize: 11 }}
-                axisLine={false}
-                tickLine={false}
-              />
-              <YAxis
-                tick={{ fill: axisTick, fontSize: 11 }}
-                axisLine={false}
-                tickLine={false}
-                tickFormatter={(v) => formatChartVal(Number(v))}
-                width={60}
-              />
-              <Tooltip
-                contentStyle={tooltipStyle}
-                formatter={(value: unknown, name: unknown) => [
-                  formatChartVal(Number(value)),
-                  String(name),
-                ]}
-              />
-              <ReferenceLine
-                x={baseline.baseYear}
-                stroke={isLight ? 'rgba(15,23,42,0.28)' : 'rgba(226,232,240,0.28)'}
-                strokeDasharray="3 3"
-                label={{
-                  value: `${baseline.baseYear} Actual`,
-                  position: 'insideTopRight',
-                  fill: axisTick,
-                  fontSize: 10,
-                }}
-              />
-              <Line
-                type="monotone"
-                dataKey="historical"
-                name="Historical (World Bank)"
-                stroke={isLight ? '#475569' : '#94A3B8'}
-                strokeWidth={2}
-                dot={{ r: 2 }}
-                connectNulls
-                isAnimationActive={false}
-              />
-              <Line
-                type="monotone"
-                dataKey="statusQuo"
-                name="Status Quo (Unchanged)"
-                stroke={isLight ? '#64748B' : '#CBD5E1'}
-                strokeWidth={1.8}
-                strokeDasharray="5 4"
-                dot={false}
-                connectNulls
-                isAnimationActive={false}
-              />
-              <Area
-                type="monotone"
-                dataKey="simulated"
-                name={
-                  activeChartMetric === 'digitalEnergy'
-                    ? `${currentScenarioName} (Internet %)`
-                    : `${currentScenarioName}`
-                }
-                stroke="#06B6D4"
-                strokeWidth={2.5}
-                fill="url(#simScenarioFill)"
-                connectNulls
-                isAnimationActive={false}
-              />
-              {activeChartMetric === 'digitalEnergy' && (
-                <Line
-                  type="monotone"
-                  dataKey="secondarySim"
-                  name={`${currentScenarioName} (Renewables %)`}
-                  stroke="#10B981"
-                  strokeWidth={2}
-                  dot={false}
-                  connectNulls
-                  isAnimationActive={false}
-                />
-              )}
-              {activeChartMetric === 'aiAdoption' && (
-                <Line
-                  type="monotone"
-                  dataKey="secondarySim"
-                  name={`${currentScenarioName} (Enterprise AI %)`}
-                  stroke="#8B5CF6"
-                  strokeWidth={1.8}
-                  strokeDasharray="3 2"
-                  dot={false}
-                  connectNulls
-                  isAnimationActive={false}
-                />
-              )}
-              {pinnedOutcome && (
-                <Line
-                  type="monotone"
-                  dataKey="pinned"
-                  name={pinnedScenario?.label ?? 'Pinned Scenario'}
-                  stroke="#F59E0B"
-                  strokeWidth={2}
-                  strokeDasharray="4 3"
-                  dot={false}
-                  connectNulls
-                  isAnimationActive={false}
-                />
-              )}
-            </ComposedChart>
-          </ResponsiveContainer>
+        <div
+          className="relative mt-3 h-64 w-full overflow-hidden"
+          data-testid="sim-main-chart"
+        >
+          <AnimatePresence initial={false} mode="sync" custom={chartSwitchDirection}>
+            <motion.div
+              key={`${country.cca3}-${activeChartMetric}-${horizonYears}`}
+              custom={chartSwitchDirection}
+              variants={
+                prefersReducedMotion ? chartCrossfadeReducedVariants : chartCrossfadeVariants
+              }
+              initial="initial"
+              animate="animate"
+              exit="exit"
+              data-testid="sim-chart-crossfade-layer"
+              className="absolute inset-0 h-full w-full will-change-[opacity,transform,filter]"
+            >
+              <ResponsiveContainer width="100%" height="100%">
+                <ComposedChart data={chartData} margin={{ top: 10, right: 12, left: -8, bottom: 0 }}>
+                  <defs>
+                    <linearGradient
+                      id={`simScenarioFill-${country.cca3}-${activeChartMetric}-${horizonYears}`}
+                      x1="0"
+                      y1="0"
+                      x2="0"
+                      y2="1"
+                    >
+                      <stop offset="0%" stopColor="#06B6D4" stopOpacity={0.3} />
+                      <stop offset="100%" stopColor="#06B6D4" stopOpacity={0.02} />
+                    </linearGradient>
+                  </defs>
+                  <CartesianGrid stroke={gridStroke} vertical={false} />
+                  <XAxis
+                    dataKey="year"
+                    tick={{ fill: axisTick, fontSize: 11 }}
+                    axisLine={false}
+                    tickLine={false}
+                  />
+                  <YAxis
+                    tick={{ fill: axisTick, fontSize: 11 }}
+                    axisLine={false}
+                    tickLine={false}
+                    tickFormatter={(v) => formatChartVal(Number(v))}
+                    width={60}
+                  />
+                  <Tooltip
+                    contentStyle={tooltipStyle}
+                    formatter={(value: unknown, name: unknown) => [
+                      formatChartVal(Number(value)),
+                      String(name),
+                    ]}
+                  />
+                  <ReferenceLine
+                    x={baseline.baseYear}
+                    stroke={isLight ? 'rgba(15,23,42,0.28)' : 'rgba(226,232,240,0.28)'}
+                    strokeDasharray="3 3"
+                    label={{
+                      value: `${baseline.baseYear} Actual`,
+                      position: 'insideTopRight',
+                      fill: axisTick,
+                      fontSize: 10,
+                    }}
+                  />
+                  <Line
+                    type="monotone"
+                    dataKey="historical"
+                    name="Historical (World Bank)"
+                    stroke={isLight ? '#475569' : '#94A3B8'}
+                    strokeWidth={2}
+                    dot={{ r: 2 }}
+                    connectNulls
+                    isAnimationActive={false}
+                  />
+                  <Line
+                    type="monotone"
+                    dataKey="statusQuo"
+                    name="Status Quo (Unchanged)"
+                    stroke={isLight ? '#64748B' : '#CBD5E1'}
+                    strokeWidth={1.8}
+                    strokeDasharray="5 4"
+                    dot={false}
+                    connectNulls
+                    isAnimationActive={false}
+                  />
+                  <Area
+                    type="monotone"
+                    dataKey="simulated"
+                    name={
+                      activeChartMetric === 'digitalEnergy'
+                        ? `${currentScenarioName} (Internet %)`
+                        : `${currentScenarioName}`
+                    }
+                    stroke="#06B6D4"
+                    strokeWidth={2.5}
+                    fill={`url(#simScenarioFill-${country.cca3}-${activeChartMetric}-${horizonYears})`}
+                    connectNulls
+                    isAnimationActive={false}
+                  />
+                  {activeChartMetric === 'digitalEnergy' && (
+                    <Line
+                      type="monotone"
+                      dataKey="secondarySim"
+                      name={`${currentScenarioName} (Renewables %)`}
+                      stroke="#10B981"
+                      strokeWidth={2}
+                      dot={false}
+                      connectNulls
+                      isAnimationActive={false}
+                    />
+                  )}
+                  {activeChartMetric === 'aiAdoption' && (
+                    <Line
+                      type="monotone"
+                      dataKey="secondarySim"
+                      name={`${currentScenarioName} (Enterprise AI %)`}
+                      stroke="#8B5CF6"
+                      strokeWidth={1.8}
+                      strokeDasharray="3 2"
+                      dot={false}
+                      connectNulls
+                      isAnimationActive={false}
+                    />
+                  )}
+                  {pinnedOutcome && (
+                    <Line
+                      type="monotone"
+                      dataKey="pinned"
+                      name={pinnedScenario?.label ?? 'Pinned Scenario'}
+                      stroke="#F59E0B"
+                      strokeWidth={2}
+                      strokeDasharray="4 3"
+                      dot={false}
+                      connectNulls
+                      isAnimationActive={false}
+                    />
+                  )}
+                </ComposedChart>
+              </ResponsiveContainer>
+            </motion.div>
+          </AnimatePresence>
         </div>
 
         {/* Clean Legend */}

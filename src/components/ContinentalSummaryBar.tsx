@@ -219,7 +219,14 @@ export function ContinentalSummaryBar({
                               {entry.country.name}
                             </div>
                             <div className="truncate font-mono text-[10px] text-slate-600 dark:text-slate-400 tabular-nums">
-                              {formatMetricValue(activeMetric, entry.value)}
+                              <AnimatedMetricValue
+                                value={entry.value}
+                                scopeKey={`${scopeKey}:${activeMetric}:${entry.country.cca3}`}
+                                format={(v) => formatMetricValue(activeMetric, v)}
+                                durationMs={560}
+                                animateOnMount
+                                testId={`summary-top5-metric-${entry.rank}`}
+                              />
                             </div>
                           </div>
                         </button>

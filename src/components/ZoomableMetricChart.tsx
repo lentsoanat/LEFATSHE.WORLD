@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Area,
   AreaChart,
@@ -7,11 +7,13 @@ import {
   Line,
   LineChart,
   ReferenceArea,
+  ReferenceLine,
   ResponsiveContainer,
   Tooltip,
   XAxis,
   YAxis,
 } from 'recharts';
+import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import { RotateCcw, ZoomIn, ZoomOut } from 'lucide-react';
 import {
   CHART_DATE_PRESETS,
@@ -22,6 +24,12 @@ import {
   type AnnualChartRow,
   type ChartDatePreset,
 } from '../utils/chartZoom';
+import {
+  IOS_SNAPPY_SPRING,
+  chartCrossfadeReducedVariants,
+  chartCrossfadeVariants,
+  chartHeaderTextVariants,
+} from '../utils/motionPresets';
 
 export interface ZoomableSeriesDef {
   dataKey: string;
@@ -46,6 +54,10 @@ interface ZoomableMetricChartProps {
   emptyMessage: string;
   testIdPrefix: string;
   resetKey?: string;
+  /** Optional directional hint (-1 left, 0 neutral, +1 right) for indicator tab switches. */
+  transitionDirection?: -1 | 0 | 1;
+  /** Optional zero reference line for signed economic series like GDP growth or inflation. */
+  showZeroLine?: boolean;
   headerRightSlot?: React.ReactNode;
 }
 
@@ -65,16 +77,22 @@ export function ZoomableMetricChart({
   emptyMessage,
   testIdPrefix,
   resetKey,
+  transitionDirection = 0,
+  showZeroLine = false,
   headerRightSlot,
 }: ZoomableMetricChartProps) {
+  const prefersReducedMotion = useReducedMotion();
   const [preset, setPreset] = useState<ChartDatePreset>(defaultPreset);
+  const [presetDirection, setPresetDirection] = useState<-1 | 0 | 1>(0);
   const [brushRange, setBrushRange] = useState<{ startIndex: number; endIndex: number } | null>(
     null
   );
   const [dragStartLabel, setDragStartLabel] = useState<string | null>(null);
   const [dragEndLabel, setDragEndLabel] = useState<string | null>(null);
+  const lastResetKeyRef = useRef(resetKey);
 
   const numericKeys = useMemo(() => series.map((s) => s.dataKey), [series]);
+  const seriesSignature = useMemo(() => numericKeys.join(','), [numericKeys]);
 
   const presetResult = useMemo(
     () => buildPresetChartSeries(annualRows, preset, numericKeys),
@@ -87,6 +105,18 @@ export function ZoomableMetricChart({
     setDragStartLabel(null);
     setDragEndLabel(null);
   }, [resetKey, preset, annualRows.length]);
+
+  // Prioritize indicator-switch direction when resetKey changes; otherwise use preset-switch direction
+  const effectiveDirection: -1 | 0 | 1 =
+    lastResetKeyRef.current !== resetKey
+      ? transitionDirection
+      : transitionDirection !== 0
+        ? transitionDirection
+        : presetDirection;
+
+  useEffect(() => {
+    lastResetKeyRef.current = resetKey;
+  }, [resetKey]);
 
   const rows = presetResult.rows;
   const totalLen = rows.length;
@@ -124,6 +154,18 @@ export function ZoomableMetricChart({
     color: isLight ? '#0F172A' : '#F1F5F9',
   };
 
+  const handleSelectPreset = (nextPreset: ChartDatePreset) => {
+    const prevIdx = CHART_DATE_PRESETS.findIndex((p) => p.id === preset);
+    const nextIdx = CHART_DATE_PRESETS.findIndex((p) => p.id === nextPreset);
+    if (prevIdx !== -1 && nextIdx !== -1 && prevIdx !== nextIdx) {
+      setPresetDirection(nextIdx > prevIdx ? 1 : -1);
+    } else {
+      setPresetDirection(0);
+    }
+    setPreset(nextPreset);
+    setBrushRange(null);
+  };
+
   const handleZoomStep = (direction: 'in' | 'out') => {
     if (totalLen <= 2) return;
     const next = stepZoomWindow(
@@ -144,7 +186,7 @@ export function ZoomableMetricChart({
     setDragStartLabel(null);
     setDragEndLabel(null);
     if (preset !== defaultPreset) {
-      setPreset(defaultPreset);
+      handleSelectPreset(defaultPreset);
     }
   };
 
@@ -192,31 +234,53 @@ export function ZoomableMetricChart({
     };
   }, [rangeDelta, deltaMode]);
 
+  const plotTransitionKey = `${resetKey ?? 'default'}-${chartType}-${seriesSignature}-${preset}-${rows.length >= 2 ? 'data' : 'empty'}`;
+  const slideVariants = prefersReducedMotion
+    ? chartCrossfadeReducedVariants
+    : chartCrossfadeVariants;
+  const shouldAnimateSeries = !prefersReducedMotion && !isCustomZoomed && !dragStartLabel;
+
   return (
     <div
       data-testid={`${testIdPrefix}-card`}
       data-active-preset={preset}
       className="rounded-xl glass-panel-subtle p-4"
     >
-      {/* Header Row */}
+      {/* Header Row with Smooth Title & Delta Crossfade */}
       <div className="flex flex-wrap items-start justify-between gap-2">
-        <div className="min-w-0">
-          <div className="flex flex-wrap items-center gap-2">
-            <h3 className="font-display text-xs sm:text-sm font-semibold text-slate-900 dark:text-slate-100">
-              {title}
-            </h3>
-            {deltaDisplay && rangeDelta && (
-              <span
-                data-testid={`${testIdPrefix}-delta`}
-                className={`font-mono text-[10.5px] font-semibold tabular-nums ${
-                  deltaDisplay.positive
-                    ? 'text-emerald-700 dark:text-emerald-300'
-                    : 'text-rose-700 dark:text-rose-300'
-                }`}
+        <div className="min-w-0 flex-1">
+          <div className="flex flex-wrap items-center gap-2 min-h-[20px]">
+            <AnimatePresence mode="wait" initial={false}>
+              <motion.h3
+                key={`${title}-${seriesSignature}`}
+                variants={prefersReducedMotion ? chartCrossfadeReducedVariants : chartHeaderTextVariants}
+                initial="initial"
+                animate="animate"
+                exit="exit"
+                className="font-display text-xs sm:text-sm font-semibold text-slate-900 dark:text-slate-100"
               >
-                {deltaDisplay.text} ({rangeDelta.startLabel}–{rangeDelta.endLabel})
-              </span>
-            )}
+                {title}
+              </motion.h3>
+            </AnimatePresence>
+            <AnimatePresence mode="wait" initial={false}>
+              {deltaDisplay && rangeDelta && (
+                <motion.span
+                  key={`${seriesSignature}-${preset}-${deltaDisplay.text}-${rangeDelta.startLabel}-${rangeDelta.endLabel}`}
+                  variants={prefersReducedMotion ? chartCrossfadeReducedVariants : chartHeaderTextVariants}
+                  initial="initial"
+                  animate="animate"
+                  exit="exit"
+                  data-testid={`${testIdPrefix}-delta`}
+                  className={`font-mono text-[10.5px] font-semibold tabular-nums ${
+                    deltaDisplay.positive
+                      ? 'text-emerald-700 dark:text-emerald-300'
+                      : 'text-rose-700 dark:text-rose-300'
+                  }`}
+                >
+                  {deltaDisplay.text} ({rangeDelta.startLabel}–{rangeDelta.endLabel})
+                </motion.span>
+              )}
+            </AnimatePresence>
           </div>
           <div className="mt-0.5 text-[10.5px] text-slate-500 dark:text-slate-400">
             {sourceLabel}
@@ -245,17 +309,22 @@ export function ZoomableMetricChart({
                   data-testid={`${testIdPrefix}-preset-${opt.id}`}
                   aria-pressed={active}
                   title={opt.description}
-                  onClick={() => {
-                    setPreset(opt.id);
-                    setBrushRange(null);
-                  }}
-                  className={`rounded-md px-2 py-1 font-mono text-[10.5px] font-semibold transition-colors ${
+                  onClick={() => handleSelectPreset(opt.id)}
+                  className={`relative rounded-md px-2 py-1 font-mono text-[10.5px] font-semibold transition-colors ${
                     active
-                      ? 'bg-cyan-600/20 dark:bg-cyan-500/25 text-cyan-950 dark:text-cyan-50 shadow-sm ring-1 ring-cyan-500/40'
+                      ? 'text-cyan-950 dark:text-cyan-50'
                       : 'text-slate-600 dark:text-slate-400 hover:text-slate-950 dark:hover:text-white'
                   }`}
                 >
-                  {opt.label}
+                  {active && (
+                    <motion.span
+                      layoutId={`${testIdPrefix}-preset-pill-${resetKey?.split('-')[0] ?? 'chart'}`}
+                      transition={IOS_SNAPPY_SPRING}
+                      aria-hidden="true"
+                      className="absolute inset-0 rounded-md bg-cyan-600/20 dark:bg-cyan-500/25 shadow-sm ring-1 ring-cyan-500/40"
+                    />
+                  )}
+                  <span className="relative z-10">{opt.label}</span>
                 </button>
               );
             })}
@@ -301,199 +370,238 @@ export function ZoomableMetricChart({
         </div>
       )}
 
-      {/* Plot Canvas */}
-      {rows.length >= 2 ? (
-        <div
-          className={`mt-3 ${heightClass} w-full select-none`}
-          data-testid={`${testIdPrefix}-plot`}
-          data-active-preset={preset}
-          data-visible-points={visibleRows.length}
-        >
-          <ResponsiveContainer width="100%" height="100%">
-            {chartType === 'area' ? (
-              <AreaChart
-                key={`area-${preset}-${rows.length}`}
-                data={rows}
-                margin={{ top: 6, right: 8, left: -10, bottom: 2 }}
-                onMouseDown={handleMouseDown}
-                onMouseMove={handleMouseMove}
-                onMouseUp={handleMouseUp}
-              >
-                <defs>
-                  {series.map((s) => (
-                    <linearGradient
-                      key={s.dataKey}
-                      id={s.gradientId || `${testIdPrefix}-${s.dataKey}-fill`}
-                      x1="0"
-                      y1="0"
-                      x2="0"
-                      y2="1"
-                    >
-                      <stop offset="0%" stopColor={s.color} stopOpacity={0.38} />
-                      <stop offset="100%" stopColor={s.color} stopOpacity={0.03} />
-                    </linearGradient>
-                  ))}
-                </defs>
-                <CartesianGrid stroke={gridStroke} vertical={false} />
-                <XAxis
-                  dataKey="label"
-                  tick={{ fill: axisTick, fontSize: 10.5 }}
-                  axisLine={false}
-                  tickLine={false}
-                  minTickGap={14}
-                />
-                <YAxis
-                  tick={{ fill: axisTick, fontSize: 10.5 }}
-                  axisLine={false}
-                  tickLine={false}
-                  tickFormatter={(v) => yAxisTickFormatter(Number(v))}
-                  domain={['auto', 'auto']}
-                />
-                <Tooltip
-                  contentStyle={tooltipStyle}
-                  formatter={(v: unknown, name: unknown) =>
-                    tooltipFormatter(Number(v), String(name))
-                  }
-                />
-                {series.map((s) => (
-                  <Area
-                    key={s.dataKey}
-                    type="monotone"
-                    dataKey={s.dataKey}
-                    name={s.name}
-                    stroke={s.color}
-                    strokeWidth={2}
-                    fill={`url(#${s.gradientId || `${testIdPrefix}-${s.dataKey}-fill`})`}
-                    activeDot={{ r: 4, strokeWidth: 1.5 }}
-                    isAnimationActive={false}
-                  />
-                ))}
-                {dragStartLabel && dragEndLabel && (
-                  <ReferenceArea
-                    x1={dragStartLabel}
-                    x2={dragEndLabel}
-                    strokeOpacity={0.5}
-                    fill={isLight ? 'rgba(2,132,199,0.18)' : 'rgba(56,189,248,0.22)'}
-                  />
-                )}
-                {rows.length >= 3 && (
-                  <Brush
-                    key={`brush-area-${preset}-${rows.length}`}
-                    dataKey="label"
-                    height={20}
-                    stroke={brushStroke}
-                    fill={brushFill}
-                    travellerWidth={8}
-                    startIndex={activeWindow.startIndex}
-                    endIndex={activeWindow.endIndex}
-                    onChange={(range) => {
-                      if (
-                        typeof range?.startIndex === 'number' &&
-                        typeof range?.endIndex === 'number'
-                      ) {
-                        const clamped = clampZoomIndices(
-                          totalLen,
-                          range.startIndex,
-                          range.endIndex
+      {/* Fixed-Height Overlapping Crossfade Plot Stage */}
+      <div
+        className={`relative mt-3 ${heightClass} w-full select-none overflow-hidden`}
+        data-testid={`${testIdPrefix}-plot`}
+        data-active-preset={preset}
+        data-visible-points={visibleRows.length}
+      >
+        <AnimatePresence initial={false} mode="sync" custom={effectiveDirection}>
+          <motion.div
+            key={plotTransitionKey}
+            custom={effectiveDirection}
+            variants={slideVariants}
+            initial="initial"
+            animate="animate"
+            exit="exit"
+            data-testid={`${testIdPrefix}-crossfade-layer`}
+            className="absolute inset-0 h-full w-full will-change-[opacity,transform,filter]"
+          >
+            {rows.length >= 2 ? (
+              <ResponsiveContainer width="100%" height="100%">
+                {chartType === 'area' ? (
+                  <AreaChart
+                    data={rows}
+                    margin={{ top: 6, right: 8, left: -10, bottom: 2 }}
+                    onMouseDown={handleMouseDown}
+                    onMouseMove={handleMouseMove}
+                    onMouseUp={handleMouseUp}
+                  >
+                    <defs>
+                      {series.map((s) => {
+                        const gradId = `${s.gradientId || `${testIdPrefix}-${s.dataKey}-fill`}-${preset}-${(resetKey ?? 'base').replace(/[^a-zA-Z0-9_-]/g, '')}`;
+                        return (
+                          <linearGradient
+                            key={s.dataKey}
+                            id={gradId}
+                            x1="0"
+                            y1="0"
+                            x2="0"
+                            y2="1"
+                          >
+                            <stop offset="0%" stopColor={s.color} stopOpacity={0.38} />
+                            <stop offset="100%" stopColor={s.color} stopOpacity={0.03} />
+                          </linearGradient>
                         );
-                        if (clamped.startIndex === 0 && clamped.endIndex === totalLen - 1) {
-                          setBrushRange(null);
-                        } else {
-                          setBrushRange(clamped);
-                        }
+                      })}
+                    </defs>
+                    <CartesianGrid stroke={gridStroke} vertical={false} />
+                    <XAxis
+                      dataKey="label"
+                      tick={{ fill: axisTick, fontSize: 10.5 }}
+                      axisLine={false}
+                      tickLine={false}
+                      minTickGap={14}
+                    />
+                    <YAxis
+                      tick={{ fill: axisTick, fontSize: 10.5 }}
+                      axisLine={false}
+                      tickLine={false}
+                      tickFormatter={(v) => yAxisTickFormatter(Number(v))}
+                      domain={['auto', 'auto']}
+                    />
+                    <Tooltip
+                      contentStyle={tooltipStyle}
+                      formatter={(v: unknown, name: unknown) =>
+                        tooltipFormatter(Number(v), String(name))
                       }
-                    }}
-                  />
+                    />
+                    {showZeroLine && (
+                      <ReferenceLine
+                        y={0}
+                        stroke={isLight ? 'rgba(15,23,42,0.22)' : 'rgba(226,232,240,0.22)'}
+                        strokeDasharray="3 3"
+                      />
+                    )}
+                    {series.map((s) => {
+                      const gradId = `${s.gradientId || `${testIdPrefix}-${s.dataKey}-fill`}-${preset}-${(resetKey ?? 'base').replace(/[^a-zA-Z0-9_-]/g, '')}`;
+                      return (
+                        <Area
+                          key={s.dataKey}
+                          type="monotone"
+                          dataKey={s.dataKey}
+                          name={s.name}
+                          stroke={s.color}
+                          strokeWidth={2}
+                          fill={`url(#${gradId})`}
+                          activeDot={{ r: 4, strokeWidth: 1.5 }}
+                          isAnimationActive={shouldAnimateSeries}
+                          animationBegin={0}
+                          animationDuration={340}
+                          animationEasing="ease-out"
+                        />
+                      );
+                    })}
+                    {dragStartLabel && dragEndLabel && (
+                      <ReferenceArea
+                        x1={dragStartLabel}
+                        x2={dragEndLabel}
+                        strokeOpacity={0.5}
+                        fill={isLight ? 'rgba(2,132,199,0.18)' : 'rgba(56,189,248,0.22)'}
+                      />
+                    )}
+                    {rows.length >= 3 && (
+                      <Brush
+                        key={`brush-area-${preset}-${seriesSignature}-${rows.length}`}
+                        dataKey="label"
+                        height={20}
+                        stroke={brushStroke}
+                        fill={brushFill}
+                        travellerWidth={8}
+                        startIndex={activeWindow.startIndex}
+                        endIndex={activeWindow.endIndex}
+                        onChange={(range) => {
+                          if (
+                            typeof range?.startIndex === 'number' &&
+                            typeof range?.endIndex === 'number'
+                          ) {
+                            const clamped = clampZoomIndices(
+                              totalLen,
+                              range.startIndex,
+                              range.endIndex
+                            );
+                            if (clamped.startIndex === 0 && clamped.endIndex === totalLen - 1) {
+                              setBrushRange(null);
+                            } else {
+                              setBrushRange(clamped);
+                            }
+                          }
+                        }}
+                      />
+                    )}
+                  </AreaChart>
+                ) : (
+                  <LineChart
+                    data={rows}
+                    margin={{ top: 8, right: 8, left: -12, bottom: 2 }}
+                    onMouseDown={handleMouseDown}
+                    onMouseMove={handleMouseMove}
+                    onMouseUp={handleMouseUp}
+                  >
+                    <CartesianGrid stroke={gridStroke} vertical={false} />
+                    <XAxis
+                      dataKey="label"
+                      tick={{ fill: axisTick, fontSize: 10.5 }}
+                      axisLine={false}
+                      tickLine={false}
+                      minTickGap={14}
+                    />
+                    <YAxis
+                      tick={{ fill: axisTick, fontSize: 10.5 }}
+                      axisLine={false}
+                      tickLine={false}
+                      tickFormatter={(v) => yAxisTickFormatter(Number(v))}
+                      domain={['auto', 'auto']}
+                    />
+                    <Tooltip
+                      contentStyle={tooltipStyle}
+                      formatter={(v: unknown, name: unknown) =>
+                        tooltipFormatter(Number(v), String(name))
+                      }
+                    />
+                    {showZeroLine && (
+                      <ReferenceLine
+                        y={0}
+                        stroke={isLight ? 'rgba(15,23,42,0.22)' : 'rgba(226,232,240,0.22)'}
+                        strokeDasharray="3 3"
+                      />
+                    )}
+                    {series.map((s) => (
+                      <Line
+                        key={s.dataKey}
+                        type="monotone"
+                        dataKey={s.dataKey}
+                        name={s.name}
+                        stroke={s.color}
+                        strokeWidth={2}
+                        dot={{ r: 2.5 }}
+                        activeDot={{ r: 4.5 }}
+                        connectNulls
+                        isAnimationActive={shouldAnimateSeries}
+                        animationBegin={0}
+                        animationDuration={340}
+                        animationEasing="ease-out"
+                      />
+                    ))}
+                    {dragStartLabel && dragEndLabel && (
+                      <ReferenceArea
+                        x1={dragStartLabel}
+                        x2={dragEndLabel}
+                        strokeOpacity={0.5}
+                        fill={isLight ? 'rgba(2,132,199,0.18)' : 'rgba(56,189,248,0.22)'}
+                      />
+                    )}
+                    {rows.length >= 3 && (
+                      <Brush
+                        key={`brush-line-${preset}-${seriesSignature}-${rows.length}`}
+                        dataKey="label"
+                        height={20}
+                        stroke={brushStroke}
+                        fill={brushFill}
+                        travellerWidth={8}
+                        startIndex={activeWindow.startIndex}
+                        endIndex={activeWindow.endIndex}
+                        onChange={(range) => {
+                          if (
+                            typeof range?.startIndex === 'number' &&
+                            typeof range?.endIndex === 'number'
+                          ) {
+                            const clamped = clampZoomIndices(
+                              totalLen,
+                              range.startIndex,
+                              range.endIndex
+                            );
+                            if (clamped.startIndex === 0 && clamped.endIndex === totalLen - 1) {
+                              setBrushRange(null);
+                            } else {
+                              setBrushRange(clamped);
+                            }
+                          }
+                        }}
+                      />
+                    )}
+                  </LineChart>
                 )}
-              </AreaChart>
+              </ResponsiveContainer>
             ) : (
-              <LineChart
-                key={`line-${preset}-${rows.length}`}
-                data={rows}
-                margin={{ top: 8, right: 8, left: -12, bottom: 2 }}
-                onMouseDown={handleMouseDown}
-                onMouseMove={handleMouseMove}
-                onMouseUp={handleMouseUp}
-              >
-                <CartesianGrid stroke={gridStroke} vertical={false} />
-                <XAxis
-                  dataKey="label"
-                  tick={{ fill: axisTick, fontSize: 10.5 }}
-                  axisLine={false}
-                  tickLine={false}
-                  minTickGap={14}
-                />
-                <YAxis
-                  tick={{ fill: axisTick, fontSize: 10.5 }}
-                  axisLine={false}
-                  tickLine={false}
-                  tickFormatter={(v) => yAxisTickFormatter(Number(v))}
-                  domain={['auto', 'auto']}
-                />
-                <Tooltip
-                  contentStyle={tooltipStyle}
-                  formatter={(v: unknown, name: unknown) =>
-                    tooltipFormatter(Number(v), String(name))
-                  }
-                />
-                {series.map((s) => (
-                  <Line
-                    key={s.dataKey}
-                    type="monotone"
-                    dataKey={s.dataKey}
-                    name={s.name}
-                    stroke={s.color}
-                    strokeWidth={2}
-                    dot={{ r: 2.5 }}
-                    activeDot={{ r: 4.5 }}
-                    connectNulls
-                    isAnimationActive={false}
-                  />
-                ))}
-                {dragStartLabel && dragEndLabel && (
-                  <ReferenceArea
-                    x1={dragStartLabel}
-                    x2={dragEndLabel}
-                    strokeOpacity={0.5}
-                    fill={isLight ? 'rgba(2,132,199,0.18)' : 'rgba(56,189,248,0.22)'}
-                  />
-                )}
-                {rows.length >= 3 && (
-                  <Brush
-                    key={`brush-line-${preset}-${rows.length}`}
-                    dataKey="label"
-                    height={20}
-                    stroke={brushStroke}
-                    fill={brushFill}
-                    travellerWidth={8}
-                    startIndex={activeWindow.startIndex}
-                    endIndex={activeWindow.endIndex}
-                    onChange={(range) => {
-                      if (
-                        typeof range?.startIndex === 'number' &&
-                        typeof range?.endIndex === 'number'
-                      ) {
-                        const clamped = clampZoomIndices(
-                          totalLen,
-                          range.startIndex,
-                          range.endIndex
-                        );
-                        if (clamped.startIndex === 0 && clamped.endIndex === totalLen - 1) {
-                          setBrushRange(null);
-                        } else {
-                          setBrushRange(clamped);
-                        }
-                      }
-                    }}
-                  />
-                )}
-              </LineChart>
+              <div className="flex h-full items-center justify-center px-4 text-center text-xs text-slate-500">
+                {emptyMessage}
+              </div>
             )}
-          </ResponsiveContainer>
-        </div>
-      ) : (
-        <div className="mt-4 py-8 text-center text-xs text-slate-500">{emptyMessage}</div>
-      )}
+          </motion.div>
+        </AnimatePresence>
+      </div>
 
       {/* Multi-series legend when rendering multiple lines */}
       {series.length > 1 && rows.length >= 2 && (

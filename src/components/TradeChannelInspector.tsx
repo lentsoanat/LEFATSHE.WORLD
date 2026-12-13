@@ -38,6 +38,7 @@ interface TradeChannelInspectorProps {
   desktopBottomPx?: number;
   desktopMaxHeightCss?: string;
   mobileBottomPx?: number;
+  defaultCollapsed?: boolean;
   onOpenMobileSheet?: () => void;
   onCloseMobileSheet?: () => void;
   onSelectCorridor: (corridorId: string | null) => void;
@@ -63,10 +64,10 @@ const MODALITY_META: Record<
     Icon: Ship,
   },
   air: {
-    label: 'Air Cargo & Aviation',
-    short: 'Air',
-    dotClass: 'bg-rose-400',
-    badgeClass: 'text-rose-800 dark:text-rose-300',
+    label: 'Global Aviation & Air Cargo',
+    short: 'Aviation',
+    dotClass: 'bg-sky-400',
+    badgeClass: 'text-sky-700 dark:text-sky-300',
     Icon: Plane,
   },
   rail: {
@@ -104,14 +105,22 @@ export function TradeChannelInspector({
   desktopBottomPx,
   desktopMaxHeightCss = 'calc(100dvh - 15rem)',
   mobileBottomPx,
+  defaultCollapsed = false,
   onOpenMobileSheet,
   onCloseMobileSheet,
   onSelectCorridor,
   onWatchCorridorNews,
   onDisableAllFlows,
 }: TradeChannelInspectorProps) {
-  const [collapsed, setCollapsed] = useState(false);
+  const [collapsed, setCollapsed] = useState(defaultCollapsed);
   const [filterKind, setFilterKind] = useState<'all' | FlowModalityKind>('all');
+
+  // Auto-expand cleanly whenever a user explicitly selects a corridor on the map or via deep-link
+  useEffect(() => {
+    if (selectedCorridorId) {
+      setCollapsed(false);
+    }
+  }, [selectedCorridorId]);
 
   const activeCorridors = useMemo(
     () => getActiveCorridors(particleLayers),
@@ -270,10 +279,14 @@ export function TradeChannelInspector({
                 <div className="grid grid-cols-2 gap-2">
                   <div className="rounded-lg border border-slate-900/10 dark:border-white/10 bg-slate-50/80 dark:bg-white/[0.03] px-2.5 py-2">
                     <div className="text-[10px] text-slate-500 dark:text-slate-400">
-                      Avg. Annual Value
+                      {activeCorridor.kind === 'air' && activeCorridor.distanceKm
+                        ? 'Flight Distance · Time'
+                        : 'Avg. Annual Value'}
                     </div>
                     <div className="mt-0.5 font-mono text-xs font-bold text-slate-950 dark:text-white tabular-nums">
-                      {activeCorridor.annualTradeValueLabel}
+                      {activeCorridor.kind === 'air' && activeCorridor.distanceKm
+                        ? `${activeCorridor.distanceKm.toLocaleString('en-US')} km · ${activeCorridor.typicalFlightTime ?? ''}`
+                        : activeCorridor.annualTradeValueLabel}
                     </div>
                   </div>
                   <div className="rounded-lg border border-slate-900/10 dark:border-white/10 bg-slate-50/80 dark:bg-white/[0.03] px-2.5 py-2">
@@ -285,6 +298,21 @@ export function TradeChannelInspector({
                     </div>
                   </div>
                 </div>
+                {activeCorridor.kind === 'air' &&
+                  activeCorridor.airlines &&
+                  activeCorridor.airlines.length > 0 && (
+                    <div className="flex items-center justify-between gap-2 text-[11px] text-slate-700 dark:text-slate-300">
+                      <span className="truncate">
+                        <strong className="font-semibold text-slate-900 dark:text-slate-100">
+                          Carriers:{' '}
+                        </strong>
+                        {activeCorridor.airlines.join(', ')}
+                      </span>
+                      <span className="font-mono text-[10.5px] font-semibold text-sky-700 dark:text-sky-300 shrink-0">
+                        {activeCorridor.annualTradeValueLabel.replace(' / yr', '/yr')}
+                      </span>
+                    </div>
+                  )}
 
                 {/* Stacked Commodity Composition Bar + Itemized Breakdown */}
                 <div>
@@ -434,22 +462,36 @@ export function TradeChannelInspector({
             {collapsed ? (
               <motion.button
                 key="trade-collapsed"
+                type="button"
                 variants={floatingPanelVariants}
                 initial="hidden"
                 animate="visible"
                 exit="exit"
-                type="button"
                 onClick={() => setCollapsed(false)}
                 data-testid="expand-channel-inspector-btn"
                 className="pointer-events-auto glass-interactive flex h-9 items-center gap-2 rounded-xl liquid-glass px-3.5 text-xs font-medium text-slate-900 dark:text-slate-100 whitespace-nowrap"
               >
-                <Package className="h-3.5 w-3.5 text-amber-500 shrink-0" aria-hidden="true" />
-                <span>
-                  {summary.totalChannels} Trade Channels ·{' '}
-                  <strong className="font-mono tabular-nums">
-                    {formatTradeBillions(summary.totalAnnualTradeBillions)}
-                  </strong>
-                </span>
+                {activeModalities.length === 1 && activeModalities[0] === 'air' ? (
+                  <>
+                    <Plane className="h-3.5 w-3.5 text-sky-500 shrink-0" aria-hidden="true" />
+                    <span>
+                      {summary.byModality.air.count} Flight Routes ·{' '}
+                      <strong className="font-mono tabular-nums">
+                        {formatTradeBillions(summary.totalAnnualTradeBillions)}
+                      </strong>
+                    </span>
+                  </>
+                ) : (
+                  <>
+                    <Package className="h-3.5 w-3.5 text-amber-500 shrink-0" aria-hidden="true" />
+                    <span>
+                      {summary.totalChannels} Trade Channels ·{' '}
+                      <strong className="font-mono tabular-nums">
+                        {formatTradeBillions(summary.totalAnnualTradeBillions)}
+                      </strong>
+                    </span>
+                  </>
+                )}
                 <ChevronUp className="h-3.5 w-3.5 text-slate-500 shrink-0" aria-hidden="true" />
               </motion.button>
             ) : (

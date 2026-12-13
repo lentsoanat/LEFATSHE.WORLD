@@ -4,6 +4,7 @@ import { motion } from 'motion/react';
 import { DATA_NA_LABEL } from '../utils/atlasMath';
 import { formatSourceCredit } from '../utils/officialSources';
 import { METRIC_CARD_LAYOUT_TRANSITION } from '../utils/drawerMetricLayout';
+import { AnimatedFormattedMetric } from './AnimatedMetricValue';
 
 export interface DrawerMetricCardProps {
   label: string;
@@ -80,7 +81,16 @@ export function DrawerMetricCard({
                 : 'text-lg text-slate-950 dark:text-white'
         }`}
       >
-        {value}
+        {isNA ? (
+          value
+        ) : (
+          <AnimatedFormattedMetric
+            value={value}
+            scopeKey={`${layoutId ?? label}:${label}`}
+            durationMs={540}
+            animateOnMount
+          />
+        )}
       </motion.div>
       {extra && (
         <motion.div

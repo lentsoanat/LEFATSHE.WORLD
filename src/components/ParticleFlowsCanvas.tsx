@@ -62,16 +62,16 @@ const MODALITY_VISUALS: Record<
     lineWidth: 1.4,
   },
   air: {
-    lightHex: '#E11D48',
-    darkFallbackHex: '#FB7185',
-    haloInnerDark: 'rgba(255, 228, 230, 0.98)',
-    haloMid: 'rgba(251, 113, 133, 0.56)',
-    haloOuter: 'rgba(251, 113, 133, 0)',
-    dash: [9, 6],
-    tailSpan: 0.044,
-    coreRadius: 1.75,
-    haloRadius: 6.6,
-    lineWidth: 1.25,
+    lightHex: '#0284C7',
+    darkFallbackHex: '#38BDF8',
+    haloInnerDark: 'rgba(224, 242, 254, 0.98)',
+    haloMid: 'rgba(56, 189, 248, 0.56)',
+    haloOuter: 'rgba(56, 189, 248, 0)',
+    dash: null,
+    tailSpan: 0.065,
+    coreRadius: 1.8,
+    haloRadius: 6.4,
+    lineWidth: 1.15,
   },
   rail: {
     lightHex: '#059669',
@@ -221,16 +221,16 @@ export function ParticleFlowsCanvas({
         speed: 0.052,
       });
     }
-    for (const air of GLOBAL_AIR_ROUTES) {
+    GLOBAL_AIR_ROUTES.forEach((air, idx) => {
       out.push({
         id: air.id,
         kind: 'air',
         colorHex: air.colorHex,
-        points: interpolateGreatCircleWaypoints(air.waypoints, 16),
-        particleCount: 9,
-        speed: 0.125,
+        points: interpolateGreatCircleWaypoints(air.waypoints, 22),
+        particleCount: 3,
+        speed: 0.11 + ((idx * 7) % 5) * 0.012,
       });
-    }
+    });
     for (const rail of GLOBAL_RAIL_CORRIDORS) {
       out.push({
         id: rail.id,
@@ -471,7 +471,7 @@ export function ParticleFlowsCanvas({
               py,
               angle,
               planeScale,
-              isLight ? baseColor : '#FFF1F2',
+              isLight ? baseColor : '#F0F9FF',
               isLight ? '#FFFFFF' : baseColor,
               isLight
             );
@@ -499,6 +499,22 @@ export function ParticleFlowsCanvas({
             Math.PI * 2
           );
           ctx.fill();
+        }
+        // 3. Crisp airport hub endpoint glints for aviation corridors (matching homepage globe)
+        if (route.kind === 'air' && pts.length >= 2) {
+          const endpoints = [pts[0], pts[pts.length - 1]];
+          for (const [ex, ey] of endpoints) {
+            if (ex < -16 || ex > width + 16 || ey < -16 || ey > height + 16) continue;
+            ctx.fillStyle = isHighlighted
+              ? isLight
+                ? '#0369A1'
+                : '#E0F2FE'
+              : baseColor;
+            ctx.globalAlpha = isHighlighted ? 0.96 : (isLight ? 0.65 : 0.72) * dimFactor;
+            ctx.beginPath();
+            ctx.arc(ex, ey, isHighlighted ? 3.2 : 1.9, 0, Math.PI * 2);
+            ctx.fill();
+          }
         }
         ctx.globalAlpha = 1;
       }

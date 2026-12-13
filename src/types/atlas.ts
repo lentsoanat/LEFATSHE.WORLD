@@ -337,6 +337,8 @@ export interface SmallNationPin {
   name: string;
   coordinates: [number, number]; // [lon, lat]
   labelOffset?: [number, number];
+  region?: ContinentId;
+  isIsland?: boolean;
 }
 
 export interface RegionalSummary {
@@ -534,6 +536,16 @@ export interface FlowCorridor {
   source: string;
   waypoints: Array<[number, number]>; // [lon, lat]
   colorHex: string;
+  /** Optional IATA city/airport pair code (e.g. "JNB ↔ LHR") for commercial aviation corridors. */
+  iataPair?: string;
+  /** Great-circle flight distance in kilometers (public ICAO/IATA data). */
+  distanceKm?: number;
+  /** Typical nonstop commercial flight duration (e.g. "11h 15m"). */
+  typicalFlightTime?: string;
+  /** Major scheduled airlines operating this public corridor. */
+  airlines?: string[];
+  /** Whether this corridor is featured in the homepage live globe showcase. */
+  featuredOnLanding?: boolean;
 }
 
 export type HumanInterestCategory =
@@ -619,6 +631,10 @@ export interface DeepLinkState {
   simYear?: number;
   /** Kid Explorer Mode toggle from direct entry or shared link. */
   kid?: boolean;
+  /** Play the full Solar System -> Globe Assembly intro ending on the deep-linked country. */
+  intro?: boolean;
+  /** Optional trade/aviation corridor ID to focus and inspect on load. */
+  corridor?: string;
 }
 
 export type WeatherDisruptionCategory =

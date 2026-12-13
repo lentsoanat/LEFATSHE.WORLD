@@ -1,10 +1,12 @@
 import {
+  useCallback,
   useEffect,
   useMemo,
   useRef,
   useState,
   type ComponentType,
   type FormEvent,
+  type KeyboardEvent,
   type MouseEvent,
 } from 'react';
 import {
@@ -23,19 +25,34 @@ import {
   Moon,
   Newspaper,
   Radio,
+  RefreshCw,
   Satellite,
   Search,
   Sparkles,
   Sun,
+  X,
 } from 'lucide-react';
+import {
+  AnimatedFormattedMetric,
+  AnimatedMetricValue,
+} from '../components/AnimatedMetricValue';
 import { BuiltByCredit } from '../components/BuiltByCredit';
 import type { VisualTheme } from '../types/atlas';
+import { fetchCountriesMetadata } from '../services/dataService';
 import {
   navigateClientRoute,
   prefetchAtlasBundle,
   shouldOpenAtlas,
 } from '../utils/atlasRoute';
 import { saveKidModePreference } from '../utils/kidMode';
+import {
+  BASE_LANDING_COUNTRY_CATALOG,
+  getKeywordAssistance,
+  mergeCountriesIntoSearchCatalog,
+  searchLandingCountries,
+  splitHighlightSegments,
+  type LandingCountryEntry,
+} from '../utils/landingCountrySearch';
 import { LandingAtlasBackdrop } from './LandingAtlasBackdrop';
 
 const THEME_STORAGE_KEY = 'terrapulse_visual_theme_v1';
@@ -57,52 +74,29 @@ const NAV_SECTIONS = [
   { id: 'sources', label: 'Sources' },
 ] as const;
 
-/** Zero-bandwidth curated quick-jump country index for instant launch from the hero card. */
-const QUICK_COUNTRIES: ReadonlyArray<{ iso3: string; name: string; region: string }> = [
-  { iso3: 'ZAF', name: 'South Africa', region: 'Southern Africa' },
-  { iso3: 'BWA', name: 'Botswana', region: 'Southern Africa' },
-  { iso3: 'KEN', name: 'Kenya', region: 'East Africa' },
-  { iso3: 'NGA', name: 'Nigeria', region: 'West Africa' },
-  { iso3: 'EGY', name: 'Egypt', region: 'North Africa' },
-  { iso3: 'ETH', name: 'Ethiopia', region: 'East Africa' },
-  { iso3: 'GHA', name: 'Ghana', region: 'West Africa' },
-  { iso3: 'MAR', name: 'Morocco', region: 'North Africa' },
-  { iso3: 'TZA', name: 'Tanzania', region: 'East Africa' },
-  { iso3: 'RWA', name: 'Rwanda', region: 'East Africa' },
-  { iso3: 'NAM', name: 'Namibia', region: 'Southern Africa' },
-  { iso3: 'COD', name: 'DR Congo', region: 'Central Africa' },
-  { iso3: 'SEN', name: 'Senegal', region: 'West Africa' },
-  { iso3: 'USA', name: 'United States', region: 'North America' },
-  { iso3: 'GBR', name: 'United Kingdom', region: 'Europe' },
-  { iso3: 'DEU', name: 'Germany', region: 'Europe' },
-  { iso3: 'FRA', name: 'France', region: 'Europe' },
-  { iso3: 'JPN', name: 'Japan', region: 'East Asia' },
-  { iso3: 'CHN', name: 'China', region: 'East Asia' },
-  { iso3: 'IND', name: 'India', region: 'South Asia' },
-  { iso3: 'BRA', name: 'Brazil', region: 'South America' },
-  { iso3: 'CAN', name: 'Canada', region: 'North America' },
-  { iso3: 'AUS', name: 'Australia', region: 'Oceania' },
-  { iso3: 'ARE', name: 'United Arab Emirates', region: 'Middle East' },
-  { iso3: 'SGP', name: 'Singapore', region: 'Southeast Asia' },
-  { iso3: 'KOR', name: 'South Korea', region: 'East Asia' },
-  { iso3: 'MEX', name: 'Mexico', region: 'North America' },
-  { iso3: 'SAU', name: 'Saudi Arabia', region: 'Middle East' },
+const FEATURED_PILL_COUNTRIES: ReadonlyArray<{
+  iso3: string;
+  label: string;
+  lonLat: [number, number];
+}> = [
+  { iso3: 'ZAF', label: 'South Africa', lonLat: [24.0, -29.0] },
+  { iso3: 'BWA', label: 'Botswana', lonLat: [24.0, -22.0] },
+  { iso3: 'KEN', label: 'Kenya', lonLat: [37.9, -0.02] },
+  { iso3: 'NGA', label: 'Nigeria', lonLat: [8.68, 9.08] },
+  { iso3: 'JPN', label: 'Japan', lonLat: [138.25, 36.2] },
+  { iso3: 'BRA', label: 'Brazil', lonLat: [-51.93, -14.24] },
 ];
 
-const FEATURED_PILL_COUNTRIES = [
-  { iso3: 'ZAF', label: 'South Africa' },
-  { iso3: 'KEN', label: 'Kenya' },
-  { iso3: 'NGA', label: 'Nigeria' },
-  { iso3: 'JPN', label: 'Japan' },
-  { iso3: 'BRA', label: 'Brazil' },
-] as const;
-
-const WORLD_DESK_CITIES = [
-  { city: 'Johannesburg', tz: 'Africa/Johannesburg' },
-  { city: 'London', tz: 'Europe/London' },
-  { city: 'New York', tz: 'America/New_York' },
-  { city: 'Tokyo', tz: 'Asia/Tokyo' },
-] as const;
+const WORLD_DESK_CITIES: ReadonlyArray<{
+  city: string;
+  tz: string;
+  lonLat: [number, number];
+}> = [
+  { city: 'Johannesburg', tz: 'Africa/Johannesburg', lonLat: [28.04, -26.20] },
+  { city: 'London', tz: 'Europe/London', lonLat: [-0.12, 51.51] },
+  { city: 'New York', tz: 'America/New_York', lonLat: [-74.00, 40.71] },
+  { city: 'Tokyo', tz: 'Asia/Tokyo', lonLat: [139.69, 35.69] },
+];
 
 const RADIO_QUICK_PICKS = [
   { iso3: 'KEN', label: 'Kenya' },
@@ -400,17 +394,150 @@ function formatCityClock(date: Date, timeZone: string): string {
   }
 }
 
+function isCityDaytime(date: Date, timeZone: string): boolean {
+  try {
+    const hourStr = new Intl.DateTimeFormat('en-GB', {
+      hour: '2-digit',
+      hour12: false,
+      timeZone,
+    }).format(date);
+    const hr = Number.parseInt(hourStr, 10);
+    return Number.isFinite(hr) ? hr >= 7 && hr < 19 : true;
+  } catch {
+    return true;
+  }
+}
+
+function formatCoordLabel(lonLat: [number, number]): string {
+  const [lon, lat] = lonLat;
+  const latDir = lat >= 0 ? 'N' : 'S';
+  const lonDir = lon >= 0 ? 'E' : 'W';
+  return `${Math.abs(lat).toFixed(1)}°${latDir}, ${Math.abs(lon).toFixed(1)}°${lonDir}`;
+}
+
+function PlanetLabSchematic({
+  moduleIndex,
+  light,
+}: {
+  moduleIndex: number;
+  light: boolean;
+}) {
+  const strokeMain = light ? '#0e7490' : '#67e8f9';
+  const strokeSoft = light ? 'rgba(15,23,42,0.22)' : 'rgba(226,232,240,0.22)';
+  const accentWarm = light ? '#d97706' : '#fbbf24';
+  const accentCoral = light ? '#e11d48' : '#fb7185';
+  const accentEmerald = light ? '#059669' : '#34d399';
+
+  return (
+    <svg
+      viewBox="0 0 112 112"
+      aria-hidden="true"
+      className="h-20 w-20 sm:h-24 sm:w-24 shrink-0 overflow-visible"
+      fill="none"
+    >
+      {moduleIndex === 0 && (
+        /* 01 Inside Earth: concentric cutaway core layers */
+        <g>
+          <circle cx="56" cy="56" r="46" stroke={strokeMain} strokeWidth="1.5" strokeOpacity="0.85" />
+          <path d="M56 10 A46 46 0 1 0 102 56 L56 56 Z" fill={strokeMain} fillOpacity="0.12" />
+          <circle cx="56" cy="56" r="35" stroke={accentWarm} strokeWidth="1.25" strokeDasharray="3 2" />
+          <path d="M56 21 A35 35 0 0 1 91 56 L56 56 Z" fill={accentWarm} fillOpacity="0.18" />
+          <circle cx="56" cy="56" r="22" fill={accentCoral} fillOpacity="0.24" stroke={accentCoral} strokeWidth="1.2" />
+          <circle cx="56" cy="56" r="10" fill={accentWarm} fillOpacity="0.78" />
+          <line x1="56" y1="56" x2="98" y2="30" stroke={strokeSoft} strokeWidth="1" />
+        </g>
+      )}
+      {moduleIndex === 1 && (
+        /* 02 Day & Seasons: 23.4° axial tilt & solar orbit */
+        <g>
+          <ellipse cx="56" cy="56" rx="48" ry="18" stroke={strokeSoft} strokeWidth="1.2" strokeDasharray="3 3" />
+          <circle cx="20" cy="56" r="9" fill={accentWarm} fillOpacity="0.85" />
+          <g transform="translate(72, 56) rotate(23.4)">
+            <line x1="0" y1="-34" x2="0" y2="34" stroke={strokeMain} strokeWidth="1.4" strokeDasharray="2 2" />
+            <circle cx="0" cy="0" r="20" fill={strokeMain} fillOpacity="0.16" stroke={strokeMain} strokeWidth="1.5" />
+            <ellipse cx="0" cy="0" rx="20" ry="6" stroke={strokeMain} strokeWidth="1" strokeOpacity="0.6" />
+          </g>
+          <line x1="33" y1="56" x2="48" y2="56" stroke={accentWarm} strokeWidth="1.3" strokeLinecap="round" />
+        </g>
+      )}
+      {moduleIndex === 2 && (
+        /* 03 Plate Tectonics: colliding plates & mantle plume */
+        <g>
+          <path d="M10 64 L48 64 L56 84 L10 84 Z" fill={strokeMain} fillOpacity="0.16" stroke={strokeMain} strokeWidth="1.4" />
+          <path d="M58 58 L72 42 L84 54 L102 54 L102 84 L62 84 Z" fill={accentEmerald} fillOpacity="0.16" stroke={accentEmerald} strokeWidth="1.4" />
+          <path d="M18 52 L40 52 M35 48 L41 52 L35 56" stroke={accentWarm} strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
+          <path d="M94 42 L72 42 M77 38 L71 42 L77 46" stroke={accentCoral} strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
+          <path d="M56 96 C 56 82, 52 72, 56 58" stroke={accentCoral} strokeWidth="1.6" strokeDasharray="2 2" />
+        </g>
+      )}
+      {moduleIndex === 3 && (
+        /* 04 Atmosphere: 5 concentric altitude arcs + ISS orbit */
+        <g>
+          <path d="M14 96 A58 58 0 0 1 98 96" fill={strokeMain} fillOpacity="0.18" stroke={strokeMain} strokeWidth="1.6" />
+          <path d="M10 80 A68 68 0 0 1 102 80" stroke={strokeMain} strokeWidth="1.2" strokeOpacity="0.7" />
+          <path d="M8 62 A80 80 0 0 1 104 62" stroke={accentEmerald} strokeWidth="1.15" strokeOpacity="0.7" strokeDasharray="4 3" />
+          <path d="M10 42 A92 92 0 0 1 102 42" stroke={accentWarm} strokeWidth="1.1" strokeOpacity="0.7" />
+          <circle cx="76" cy="29" r="3.2" fill={accentWarm} />
+          <line x1="68" y1="29" x2="84" y2="29" stroke={accentWarm} strokeWidth="1.4" />
+        </g>
+      )}
+      {moduleIndex === 4 && (
+        /* 05 Oceans & Continents: sphere with ocean basin & trench depth contour */
+        <g>
+          <circle cx="56" cy="56" r="44" fill={strokeMain} fillOpacity="0.12" stroke={strokeMain} strokeWidth="1.5" />
+          <path d="M22 46 C 34 36, 46 42, 50 56 C 52 68, 42 82, 32 76 C 24 70, 18 56, 22 46 Z" fill={accentEmerald} fillOpacity="0.28" stroke={accentEmerald} strokeWidth="1.25" />
+          <path d="M62 32 C 74 28, 86 38, 84 54 C 82 66, 70 74, 62 66 C 56 58, 56 38, 62 32 Z" fill={accentEmerald} fillOpacity="0.24" stroke={accentEmerald} strokeWidth="1.25" />
+          <path d="M20 76 C 42 86, 72 86, 92 72" stroke={strokeMain} strokeWidth="1.2" strokeDasharray="3 2" />
+        </g>
+      )}
+      {moduleIndex === 5 && (
+        /* 06 World Weather: planetary jet streams & Hadley wind arrows */
+        <g>
+          <circle cx="56" cy="56" r="43" stroke={strokeSoft} strokeWidth="1.25" />
+          <path d="M20 40 C 38 30, 74 30, 92 40" stroke={strokeMain} strokeWidth="1.5" strokeLinecap="round" />
+          <path d="M14 56 C 38 66, 74 46, 98 56" stroke={accentWarm} strokeWidth="1.6" strokeLinecap="round" />
+          <path d="M20 72 C 38 82, 74 82, 92 72" stroke={accentEmerald} strokeWidth="1.5" strokeLinecap="round" />
+          <circle cx="72" cy="48" r="7" stroke={accentCoral} strokeWidth="1.3" strokeDasharray="2 2" />
+          <circle cx="72" cy="48" r="2.2" fill={accentCoral} />
+        </g>
+      )}
+      {moduleIndex === 6 && (
+        /* 07 Distance & Time: meridian grid + great-circle flight arc */
+        <g>
+          <circle cx="56" cy="56" r="43" stroke={strokeSoft} strokeWidth="1.3" />
+          <ellipse cx="56" cy="56" rx="22" ry="43" stroke={strokeSoft} strokeWidth="1" />
+          <line x1="13" y1="56" x2="99" y2="56" stroke={strokeSoft} strokeWidth="1" />
+          <path d="M28 70 Q 54 18, 86 42" stroke={strokeMain} strokeWidth="1.9" strokeLinecap="round" />
+          <circle cx="28" cy="70" r="3.5" fill={accentWarm} />
+          <circle cx="86" cy="42" r="3.5" fill={accentEmerald} />
+        </g>
+      )}
+    </svg>
+  );
+}
+
 export default function LandingPage() {
   const [pulse, setPulse] = useState<PublicPulse | null>(null);
   const [pulseError, setPulseError] = useState<string | null>(null);
+  const [pulseLoading, setPulseLoading] = useState(false);
   const [theme, setTheme] = useState<VisualTheme>(readStoredTheme);
   const [scrollProgress, setScrollProgress] = useState(0);
   const [activeSection, setActiveSection] = useState<string>('');
   const [launchingAtlas, setLaunchingAtlas] = useState<'light' | 'dark' | null>(null);
   const [countryQuery, setCountryQuery] = useState('');
+  const [countryCatalog, setCountryCatalog] = useState<LandingCountryEntry[]>(
+    BASE_LANDING_COUNTRY_CATALOG
+  );
+  const [activeMatchIdx, setActiveMatchIdx] = useState(0);
+  const [hoveredCountry, setHoveredCountry] = useState<{
+    label: string;
+    lonLat: [number, number];
+  } | null>(null);
   const [selectedLabIdx, setSelectedLabIdx] = useState(0);
   const [clockNow, setClockNow] = useState(() => new Date());
   const launchTimerRef = useRef<number | null>(null);
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
+  const catalogFetchStartedRef = useRef(false);
   const light = theme === 'light';
 
   useEffect(() => {
@@ -513,6 +640,25 @@ export default function LandingPage() {
     };
   }, []);
 
+  const fetchPublicPulse = useCallback((signal?: AbortSignal) => {
+    setPulseLoading(true);
+    setPulseError(null);
+    fetch('/api/public-pulse', { signal })
+      .then(async (res) => {
+        if (!res.ok) throw new Error(`Pulse ${res.status}`);
+        return (await res.json()) as PublicPulse;
+      })
+      .then((data) => {
+        setPulse(data);
+        setPulseLoading(false);
+      })
+      .catch((err: unknown) => {
+        if (err instanceof DOMException && err.name === 'AbortError') return;
+        setPulseLoading(false);
+        setPulseError('Live headlines are temporarily offline, but the full interactive atlas is ready.');
+      });
+  }, []);
+
   // Load lightweight public pulse only once the pulse section approaches the viewport (saves bandwidth on bounce)
   useEffect(() => {
     const controller = new AbortController();
@@ -520,16 +666,7 @@ export default function LandingPage() {
     const loadPulse = () => {
       if (started) return;
       started = true;
-      fetch('/api/public-pulse', { signal: controller.signal })
-        .then(async (res) => {
-          if (!res.ok) throw new Error(`Pulse ${res.status}`);
-          return (await res.json()) as PublicPulse;
-        })
-        .then(setPulse)
-        .catch((err: unknown) => {
-          if (err instanceof DOMException && err.name === 'AbortError') return;
-          setPulseError('Live headlines are temporarily offline, but the full interactive atlas is ready.');
-        });
+      fetchPublicPulse(controller.signal);
     };
 
     const pulseEl = document.getElementById('live-pulse');
@@ -552,7 +689,7 @@ export default function LandingPage() {
 
     loadPulse();
     return () => controller.abort();
-  }, []);
+  }, [fetchPublicPulse]);
 
   const launchRoute = (href: string, mode: 'adult' | 'kid' | 'preserve' = 'adult') => {
     if (launchTimerRef.current !== null) return;
@@ -580,7 +717,7 @@ export default function LandingPage() {
       launchTimerRef.current = window.setTimeout(() => {
         launchTimerRef.current = null;
         navigateClientRoute(href);
-      }, 150);
+      }, 115);
       return;
     }
     navigateClientRoute(href);
@@ -602,26 +739,148 @@ export default function LandingPage() {
       target.scrollIntoView({ behavior: 'smooth', block: 'start' });
     };
 
-  const matchedCountries = useMemo(() => {
-    const q = countryQuery.trim().toLowerCase();
-    if (!q) return [];
-    return QUICK_COUNTRIES.filter(
-      (c) =>
-        c.name.toLowerCase().includes(q) ||
-        c.iso3.toLowerCase().includes(q) ||
-        c.region.toLowerCase().includes(q)
-    ).slice(0, 5);
-  }, [countryQuery]);
+  const ensureFullCountryCatalog = useCallback(() => {
+    if (catalogFetchStartedRef.current) return;
+    catalogFetchStartedRef.current = true;
+    fetchCountriesMetadata('all')
+      .then((remote) => {
+        if (Array.isArray(remote) && remote.length > 0) {
+          setCountryCatalog(mergeCountriesIntoSearchCatalog(remote));
+        }
+      })
+      .catch(() => {
+        // Keep instant-boot curated catalog available offline without blocking UX.
+        catalogFetchStartedRef.current = false;
+      });
+  }, []);
+
+  // Quietly expand the instant-boot index to all ~200+ countries shortly after landing paint
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      ensureFullCountryCatalog();
+    }, 900);
+    return () => window.clearTimeout(timer);
+  }, [ensureFullCountryCatalog]);
+
+  // Global "/" shortcut focuses Instant Country Jump when not typing in another field
+  useEffect(() => {
+    const onGlobalKeyDown = (event: globalThis.KeyboardEvent) => {
+      if (event.key !== '/' || event.metaKey || event.ctrlKey || event.altKey) return;
+      const target = event.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+      const input = searchInputRef.current;
+      if (!input) return;
+      event.preventDefault();
+      ensureFullCountryCatalog();
+      prefetchAtlasBundle();
+      input.focus({ preventScroll: false });
+      input.select();
+    };
+    window.addEventListener('keydown', onGlobalKeyDown);
+    return () => window.removeEventListener('keydown', onGlobalKeyDown);
+  }, [ensureFullCountryCatalog]);
+
+  const matchedCountries = useMemo(
+    () => searchLandingCountries(countryQuery, countryCatalog, 6),
+    [countryQuery, countryCatalog]
+  );
+
+  const keywordAssistance = useMemo(
+    () => getKeywordAssistance(countryQuery, countryCatalog, matchedCountries),
+    [countryQuery, countryCatalog, matchedCountries]
+  );
+
+  useEffect(() => {
+    setActiveMatchIdx(0);
+  }, [countryQuery, matchedCountries.length]);
+
+  const activeGlobePreview = useMemo(() => {
+    if (hoveredCountry) return hoveredCountry;
+    const activeMatch = matchedCountries[activeMatchIdx] ?? matchedCountries[0];
+    if (activeMatch) {
+      return { label: activeMatch.entry.name, lonLat: activeMatch.entry.lonLat };
+    }
+    return null;
+  }, [hoveredCountry, matchedCountries, activeMatchIdx]);
+
+  const countryJumpHref = useCallback(
+    (iso3: string) => atlasHref(theme, `country=${iso3.toUpperCase()}&intro=1`),
+    [theme]
+  );
 
   const handleQuickCountrySubmit = (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
-    const topMatch = matchedCountries[0];
-    if (topMatch) {
-      launchRoute(atlasHref(theme, `country=${topMatch.iso3}`));
-    } else {
+    const targetMatch = matchedCountries[activeMatchIdx] ?? matchedCountries[0];
+    if (targetMatch) {
+      launchRoute(countryJumpHref(targetMatch.entry.iso3));
+    } else if (!countryQuery.trim()) {
       launchRoute(primaryHref);
     }
   };
+
+  const applyKeywordSuggestion = (nextQuery: string) => {
+    ensureFullCountryCatalog();
+    prefetchAtlasBundle();
+    setCountryQuery(nextQuery);
+    setHoveredCountry(null);
+    setActiveMatchIdx(0);
+    searchInputRef.current?.focus();
+  };
+
+  const handleSearchKeyDown = (e: KeyboardEvent<HTMLInputElement>) => {
+    if (e.key === 'Escape') {
+      setCountryQuery('');
+      setHoveredCountry(null);
+      return;
+    }
+    if (
+      e.key === 'Tab' &&
+      keywordAssistance.inlineCompletion &&
+      countryQuery.trim().length >= 2 &&
+      keywordAssistance.inlineCompletion.toLowerCase() !== countryQuery.trim().toLowerCase()
+    ) {
+      e.preventDefault();
+      setCountryQuery(keywordAssistance.inlineCompletion);
+      return;
+    }
+    if (matchedCountries.length === 0) return;
+    if (e.key === 'ArrowDown') {
+      e.preventDefault();
+      setActiveMatchIdx((prev) => (prev + 1) % matchedCountries.length);
+    } else if (e.key === 'ArrowUp') {
+      e.preventDefault();
+      setActiveMatchIdx((prev) => (prev - 1 + matchedCountries.length) % matchedCountries.length);
+    }
+  };
+
+  const highlightedMatch = matchedCountries[activeMatchIdx] ?? matchedCountries[0] ?? null;
+  const allMatchesFuzzy =
+    matchedCountries.length > 0 && matchedCountries.every((item) => item.isFuzzy);
+  const renderHighlighted = (text: string) =>
+    splitHighlightSegments(text, countryQuery).map((seg, idx) =>
+      seg.match ? (
+        <span
+          key={idx}
+          className={
+            light
+              ? 'font-bold text-cyan-800 underline decoration-cyan-600/45 underline-offset-2'
+              : 'font-bold text-cyan-300'
+          }
+        >
+          {seg.text}
+        </span>
+      ) : (
+        <span key={idx}>{seg.text}</span>
+      )
+    );
 
   const primaryHref = atlasHref(theme);
   const planetLabHref = atlasHref(theme, 'panel=planet-lab');
@@ -637,14 +896,17 @@ export default function LandingPage() {
         light ? 'text-slate-900' : 'text-slate-100'
       }`}
     >
-      {/* Lightweight Zero-Three.js 60fps 3D Scroll-Rotating Globe Backdrop */}
-      <LandingAtlasBackdrop theme={theme} />
+      {/* High-Fidelity Scroll-Driven 3D Orthographic Globe Backdrop */}
+      <LandingAtlasBackdrop
+        theme={theme}
+        focusLonLat={activeGlobePreview?.lonLat ?? null}
+      />
 
       {/* Seamless optical launch veil matching SolarSystemIntroCanvas containerBg */}
       <div
         aria-hidden="true"
         data-testid="landing-launch-veil"
-        className={`pointer-events-none fixed inset-0 z-[95] transition-opacity duration-[155ms] ease-out ${
+        className={`pointer-events-none fixed inset-0 z-[95] transition-opacity duration-[115ms] ease-out ${
           launchingAtlas === 'light'
             ? 'bg-[#D4E6F8] opacity-100'
             : launchingAtlas === 'dark'
@@ -795,75 +1057,6 @@ export default function LandingPage() {
                   data-testid="landing-open-atlas-cta"
                   className="glass-interactive group relative isolate overflow-hidden inline-flex min-h-[60px] w-full sm:w-auto items-center justify-center gap-3.5 rounded-2xl bg-gradient-to-r from-cyan-300 via-cyan-400 to-sky-400 px-9 py-4 sm:px-11 sm:py-4.5 font-display text-lg sm:text-xl font-bold tracking-tight text-slate-950 shadow-[0_20px_48px_-10px_rgba(34,211,238,0.62)] ring-1 ring-white/50 hover:-translate-y-0.5 hover:from-cyan-200 hover:via-cyan-300 hover:to-sky-300 hover:shadow-[0_24px_56px_-8px_rgba(56,189,248,0.78)] active:translate-y-0 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cyan-200 whitespace-nowrap"
                 >
-                  {/* Gently drifting topographic contour texture */}
-                  <span
-                    aria-hidden="true"
-                    data-testid="cta-topo-lines"
-                    className="pointer-events-none select-none absolute -inset-4 z-0 opacity-[0.16] transition-opacity duration-300 group-hover:opacity-[0.22]"
-                  >
-                    <svg
-                      viewBox="0 0 420 120"
-                      preserveAspectRatio="xMidYMid slice"
-                      className="cta-topo-drift-a absolute inset-0 h-full w-full"
-                      fill="none"
-                    >
-                      <path
-                        d="M-30 96 C 18 76, 48 16, 118 22 C 184 28, 206 84, 274 78 C 336 72, 370 24, 448 34"
-                        stroke="#082f49"
-                        strokeWidth="1.25"
-                        strokeLinecap="round"
-                      />
-                      <path
-                        d="M-24 114 C 34 88, 62 34, 122 38 C 178 42, 198 96, 270 92 C 334 88, 368 42, 446 52"
-                        stroke="#082f49"
-                        strokeWidth="1.05"
-                        strokeOpacity="0.88"
-                      />
-                      <path
-                        d="M12 72 C 42 40, 88 26, 134 44 C 172 58, 178 96, 136 106 C 88 118, 28 102, 12 72 Z"
-                        stroke="#082f49"
-                        strokeWidth="1.1"
-                        strokeOpacity="0.85"
-                      />
-                      <path
-                        d="M42 70 C 60 50, 94 42, 122 54 C 146 64, 146 86, 118 92 C 88 98, 52 88, 42 70 Z"
-                        stroke="#082f49"
-                        strokeWidth="0.9"
-                        strokeOpacity="0.72"
-                      />
-                      <path
-                        d="M236 52 C 268 18, 330 8, 378 30 C 414 46, 420 86, 376 102 C 324 120, 250 100, 236 52 Z"
-                        stroke="#082f49"
-                        strokeWidth="1.15"
-                        strokeOpacity="0.86"
-                      />
-                      <path
-                        d="M268 54 C 292 30, 336 24, 368 40 C 392 52, 392 78, 362 88 C 326 100, 276 84, 268 54 Z"
-                        stroke="#082f49"
-                        strokeWidth="0.9"
-                        strokeOpacity="0.72"
-                      />
-                    </svg>
-                    <svg
-                      viewBox="0 0 420 120"
-                      preserveAspectRatio="xMidYMid slice"
-                      className="cta-topo-drift-b absolute inset-0 h-full w-full"
-                      fill="none"
-                    >
-                      <path
-                        d="M-32 42 C 26 24, 72 -4, 142 10 C 206 22, 230 58, 296 42 C 352 28, 390 -2, 452 12"
-                        stroke="#0c4a6e"
-                        strokeWidth="0.9"
-                        strokeOpacity="0.7"
-                      />
-                      <path
-                        d="M-26 22 C 38 6, 90 -8, 162 18 C 218 38, 252 114, 336 108 C 388 104, 418 76, 454 84"
-                        stroke="#0c4a6e"
-                        strokeWidth="0.85"
-                        strokeOpacity="0.64"
-                      />
-                    </svg>
-                  </span>
                   <Globe2 className="relative z-10 h-5.5 w-5.5 shrink-0" aria-hidden="true" />
                   <span className="relative z-10">Open the Atlas</span>
                   <ArrowRight
@@ -970,7 +1163,7 @@ export default function LandingPage() {
                     onClick={handleSpaClick(kidModeHref, 'kid')}
                     data-testid="landing-kid-mode-btn"
                     aria-label="Open Kid Mode Atlas"
-                    className={`glass-interactive group inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border px-3.5 py-2 text-xs font-semibold transition-colors whitespace-nowrap focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-400 ${
+                    className={`glass-interactive group inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border px-4 py-2 text-xs font-semibold transition-colors whitespace-nowrap focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-400 ${
                       light
                         ? 'border-amber-600/30 bg-amber-500/10 text-amber-950 hover:border-amber-600/50 hover:bg-amber-500/16'
                         : 'border-amber-400/30 bg-amber-400/10 text-amber-200 hover:border-amber-300/55 hover:bg-amber-400/18'
@@ -986,27 +1179,29 @@ export default function LandingPage() {
                 </div>
               </div>
 
-              <BuiltByCredit className="mt-5" onLight={light} />
+              <BuiltByCredit className="mt-6" onLight={light} />
             </div>
 
-            {/* Right Column: Interactive Quick-Launch Command Card (Zero Nested Card Boxes) */}
+            {/* Right Column: Interactive Quick-Launch Command Card */}
             <aside
               aria-label="Quick country search and platform overview"
-              className="liquid-glass-card rounded-3xl p-6 sm:p-7 transition-colors"
+              className="liquid-glass-card rounded-3xl p-6 sm:p-8 transition-colors"
             >
               <div className="flex items-center justify-between gap-2 text-xs font-semibold">
                 <span className={light ? 'text-cyan-800' : 'text-cyan-300'}>
                   Instant Country Jump
                 </span>
-                <span className={`font-mono text-[11px] ${light ? 'text-slate-600' : 'text-slate-400'}`}>
-                  195+ Nations
+                <span className={`font-mono text-[11px] tabular-nums truncate ${light ? 'text-slate-600' : 'text-slate-400'}`}>
+                  {activeGlobePreview
+                    ? `${activeGlobePreview.label} · ${formatCoordLabel(activeGlobePreview.lonLat)}`
+                    : '195+ Nations'}
                 </span>
               </div>
 
-              {/* Zero-bandwidth Quick Country Finder */}
+              {/* Quick Country Finder with Keyword Assistance & Live 3D Globe Targeting */}
               <form onSubmit={handleQuickCountrySubmit} className="relative mt-3">
                 <label htmlFor="landing-country-search" className="sr-only">
-                  Jump directly to a country in the atlas
+                  Jump directly to a country by name, capital, code, or keyword
                 </label>
                 <Search
                   className={`pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 ${
@@ -1015,68 +1210,284 @@ export default function LandingPage() {
                   aria-hidden="true"
                 />
                 <input
+                  ref={searchInputRef}
                   id="landing-country-search"
                   data-testid="landing-country-search"
-                  type="search"
+                  type="text"
+                  role="combobox"
+                  aria-expanded={matchedCountries.length > 0}
+                  aria-controls="landing-country-listbox"
+                  aria-autocomplete="list"
                   value={countryQuery}
-                  onChange={(e) => setCountryQuery(e.target.value)}
-                  placeholder="Jump to a country (e.g. Kenya, Japan, Brazil)..."
+                  onFocus={() => {
+                    ensureFullCountryCatalog();
+                    prefetchAtlasBundle();
+                  }}
+                  onChange={(e) => {
+                    ensureFullCountryCatalog();
+                    setCountryQuery(e.target.value);
+                  }}
+                  onKeyDown={handleSearchKeyDown}
+                  placeholder="Country, capital, code, or keyword (e.g. Nairobi, SADC, BRICS)..."
                   autoComplete="off"
-                  className={`w-full min-h-[44px] rounded-xl border pl-10 pr-4 py-2.5 text-sm outline-none transition-colors ${
+                  spellCheck={false}
+                  className={`w-full min-h-[44px] rounded-xl border pl-10 py-2.5 text-sm outline-none transition-colors ${
+                    countryQuery ? 'pr-24' : 'pr-4'
+                  } ${
                     light
                       ? 'border-slate-900/12 bg-white/85 text-slate-950 placeholder:text-slate-500 focus:border-cyan-600'
                       : 'border-white/14 bg-slate-950/55 text-white placeholder:text-slate-400 focus:border-cyan-400'
                   }`}
                 />
+
+                {/* Inline Tab-complete assist, Clear action, or subtle "/" focus shortcut */}
+                <div className="absolute right-2 top-1/2 flex -translate-y-1/2 items-center gap-1">
+                  {!countryQuery && (
+                    <kbd
+                      aria-hidden="true"
+                      className={`pointer-events-none hidden sm:inline-flex h-6 min-w-[22px] items-center justify-center rounded-md border px-1.5 font-mono text-[10px] font-semibold ${
+                        light
+                          ? 'border-slate-900/12 bg-slate-900/5 text-slate-500'
+                          : 'border-white/12 bg-white/5 text-slate-400'
+                      }`}
+                    >
+                      /
+                    </kbd>
+                  )}
+                  {keywordAssistance.inlineCompletion && countryQuery.trim().length >= 2 && (
+                    <button
+                      type="button"
+                      onClick={() => applyKeywordSuggestion(keywordAssistance.inlineCompletion!)}
+                      data-testid="landing-search-autocomplete"
+                      title={`Complete to ${keywordAssistance.inlineCompletion} (Tab)`}
+                      className={`inline-flex items-center gap-1 rounded-md border px-1.5 py-0.5 font-mono text-[10px] font-semibold transition-colors ${
+                        light
+                          ? 'border-cyan-700/25 bg-cyan-500/10 text-cyan-800 hover:bg-cyan-500/18'
+                          : 'border-cyan-400/30 bg-cyan-400/12 text-cyan-200 hover:bg-cyan-400/20'
+                      }`}
+                    >
+                      <span className="max-w-[78px] truncate">{keywordAssistance.inlineCompletion}</span>
+                      <span className="opacity-65">Tab</span>
+                    </button>
+                  )}
+                  {countryQuery && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setCountryQuery('');
+                        setHoveredCountry(null);
+                        searchInputRef.current?.focus();
+                      }}
+                      aria-label="Clear country search"
+                      className={`inline-flex h-7 w-7 items-center justify-center rounded-lg transition-colors ${
+                        light
+                          ? 'text-slate-500 hover:bg-slate-900/8 hover:text-slate-900'
+                          : 'text-slate-400 hover:bg-white/10 hover:text-white'
+                      }`}
+                    >
+                      <X className="h-3.5 w-3.5" aria-hidden="true" />
+                    </button>
+                  )}
+                </div>
               </form>
 
-              {/* Live filtered results or quiet curated quick-jump text links */}
+              {/* Contextual Keyword Assistant Bar */}
+              <div
+                data-testid="landing-keyword-assist"
+                className={`mt-2.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-[11.5px] ${
+                  light ? 'text-slate-600' : 'text-slate-400'
+                }`}
+              >
+                <span className={`font-semibold ${light ? 'text-slate-700' : 'text-slate-300'}`}>
+                  {keywordAssistance.activeKeywordHint ? 'Matched:' : 'Keywords:'}
+                </span>
+                {keywordAssistance.activeKeywordHint ? (
+                  <span className={light ? 'text-cyan-800 font-medium' : 'text-cyan-300 font-medium'}>
+                    {keywordAssistance.activeKeywordHint}
+                  </span>
+                ) : (
+                  keywordAssistance.suggestedKeywords.slice(0, 5).map((kw, idx) => (
+                    <span key={kw.label} className="inline-flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => applyKeywordSuggestion(kw.query)}
+                        title={kw.hint}
+                        className={`font-medium underline-offset-4 hover:underline transition-colors ${
+                          light
+                            ? 'text-slate-700 hover:text-cyan-900'
+                            : 'text-slate-300 hover:text-cyan-200'
+                        }`}
+                      >
+                        {kw.label}
+                      </button>
+                      {idx < Math.min(5, keywordAssistance.suggestedKeywords.length) - 1 && (
+                        <span aria-hidden="true" className="opacity-35">·</span>
+                      )}
+                    </span>
+                  ))
+                )}
+              </div>
+
+              {/* Live filtered results, helpful zero-match guidance, or curated quick-jump links */}
               {matchedCountries.length > 0 ? (
-                <ul
-                  role="listbox"
-                  aria-label="Matching countries"
-                  className={`mt-2 divide-y rounded-xl border ${
+                <div className="mt-2.5">
+                  <ul
+                    id="landing-country-listbox"
+                    role="listbox"
+                    aria-label="Matching countries"
+                    data-testid="landing-country-results"
+                    onMouseLeave={() => setHoveredCountry(null)}
+                    className={`divide-y overflow-hidden rounded-xl border ${
+                      light
+                        ? 'divide-slate-900/8 border-slate-900/10 bg-white/80'
+                        : 'divide-white/8 border-white/10 bg-slate-950/65'
+                    }`}
+                  >
+                    {allMatchesFuzzy && (
+                      <li
+                        role="presentation"
+                        className={`px-3.5 py-1.5 text-[11px] font-medium ${
+                          light
+                            ? 'bg-slate-900/[0.03] text-slate-600'
+                            : 'bg-white/[0.03] text-slate-400'
+                        }`}
+                      >
+                        Closest matches for &ldquo;{countryQuery.trim()}&rdquo;
+                      </li>
+                    )}
+                    {matchedCountries.map((result, idx) => {
+                      const c = result.entry;
+                      const href = countryJumpHref(c.iso3);
+                      const isHighlighted = idx === activeMatchIdx;
+                      return (
+                        <li key={c.iso3} role="option" aria-selected={isHighlighted}>
+                          <a
+                            href={href}
+                            onClick={handleSpaClick(href)}
+                            onMouseEnter={() => {
+                              setActiveMatchIdx(idx);
+                              setHoveredCountry({ label: c.name, lonLat: c.lonLat });
+                              prefetchAtlasBundle();
+                            }}
+                            onFocus={() => {
+                              setActiveMatchIdx(idx);
+                              setHoveredCountry({ label: c.name, lonLat: c.lonLat });
+                            }}
+                            className={`flex min-h-[42px] items-center justify-between gap-2.5 px-3.5 py-2 text-xs font-medium transition-colors ${
+                              isHighlighted
+                                ? light
+                                  ? 'bg-cyan-500/12 text-cyan-950'
+                                  : 'bg-cyan-400/16 text-white'
+                                : light
+                                  ? 'text-slate-900 hover:bg-cyan-500/10 hover:text-cyan-950'
+                                  : 'text-slate-100 hover:bg-cyan-400/12 hover:text-white'
+                            }`}
+                          >
+                            <div className="min-w-0 flex flex-col">
+                              <div className="flex items-center gap-1.5 min-w-0">
+                                <span className="font-semibold truncate">
+                                  {renderHighlighted(c.name)}
+                                </span>
+                                <span
+                                  className={`font-mono text-[10px] shrink-0 ${
+                                    light ? 'text-slate-500' : 'text-slate-400'
+                                  }`}
+                                >
+                                  {c.iso3}
+                                </span>
+                              </div>
+                              {(result.matchReason || c.capital) && (
+                                <span
+                                  className={`text-[11px] truncate ${
+                                    result.matchReason
+                                      ? light
+                                        ? 'text-cyan-800'
+                                        : 'text-cyan-300/90'
+                                      : light
+                                        ? 'text-slate-500'
+                                        : 'text-slate-400'
+                                  }`}
+                                >
+                                  {result.matchReason
+                                    ? renderHighlighted(result.matchReason)
+                                    : `Capital: ${c.capital}`}
+                                </span>
+                              )}
+                            </div>
+                            <div className="flex items-center gap-2 shrink-0">
+                              <span
+                                className={`text-[11px] ${light ? 'text-slate-500' : 'text-slate-400'}`}
+                              >
+                                {c.subregion || c.region}
+                              </span>
+                              {isHighlighted && (
+                                <ArrowRight
+                                  className={`h-3.5 w-3.5 ${
+                                    light ? 'text-cyan-700' : 'text-cyan-300'
+                                  }`}
+                                  aria-hidden="true"
+                                />
+                              )}
+                            </div>
+                          </a>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                  {highlightedMatch && (
+                    <p
+                      className={`mt-1.5 flex items-center justify-between gap-2 px-0.5 text-[11px] ${
+                        light ? 'text-slate-600' : 'text-slate-400'
+                      }`}
+                    >
+                      <span className="truncate">
+                        Press <span className="font-mono font-semibold">Enter</span> to fly from space straight to{' '}
+                        <span className={light ? 'font-semibold text-slate-900' : 'font-semibold text-slate-200'}>
+                          {highlightedMatch.entry.name}
+                        </span>
+                      </span>
+                      <span className="hidden sm:inline shrink-0 font-mono text-[10px] opacity-75">
+                        ↑↓ navigate
+                      </span>
+                    </p>
+                  )}
+                </div>
+              ) : countryQuery.trim().length > 0 ? (
+                <div
+                  className={`mt-2.5 rounded-xl border px-3.5 py-3 text-xs ${
                     light
-                      ? 'divide-slate-900/8 border-slate-900/10 bg-white/75'
-                      : 'divide-white/8 border-white/10 bg-slate-950/60'
+                      ? 'border-slate-900/10 bg-white/70 text-slate-700'
+                      : 'border-white/10 bg-slate-950/55 text-slate-300'
                   }`}
                 >
-                  {matchedCountries.map((c) => {
-                    const href = atlasHref(theme, `country=${c.iso3}`);
-                    return (
-                      <li key={c.iso3}>
-                        <a
-                          href={href}
-                          onClick={handleSpaClick(href)}
-                          className={`flex min-h-[40px] items-center justify-between gap-2 px-3.5 py-2 text-xs font-medium transition-colors ${
-                            light
-                              ? 'text-slate-900 hover:bg-cyan-500/10 hover:text-cyan-950'
-                              : 'text-slate-100 hover:bg-cyan-400/12 hover:text-white'
-                          }`}
-                        >
-                          <span className="font-semibold">{c.name}</span>
-                          <span className={`text-[11px] ${light ? 'text-slate-500' : 'text-slate-400'}`}>
-                            {c.region}
-                          </span>
-                        </a>
-                      </li>
-                    );
-                  })}
-                </ul>
+                  <p className="font-medium">
+                    No country matched &ldquo;{countryQuery.trim()}&rdquo;.
+                  </p>
+                  <p className={`mt-1 text-[11px] ${light ? 'text-slate-500' : 'text-slate-400'}`}>
+                    Try a country name, capital city (e.g. Gaborone, Tokyo), ISO code (ZAF, UK), or a keyword above.
+                  </p>
+                </div>
               ) : (
                 <div
-                  className={`mt-2.5 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs ${
+                  onMouseLeave={() => setHoveredCountry(null)}
+                  className={`mt-2 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs ${
                     light ? 'text-slate-600' : 'text-slate-400'
                   }`}
                 >
                   <span>Popular:</span>
                   {FEATURED_PILL_COUNTRIES.map((c, idx) => {
-                    const href = atlasHref(theme, `country=${c.iso3}`);
+                    const href = countryJumpHref(c.iso3);
                     return (
                       <span key={c.iso3} className="inline-flex items-center gap-2.5">
                         <a
                           href={href}
                           onClick={handleSpaClick(href)}
+                          onMouseEnter={() => {
+                            setHoveredCountry({ label: c.label, lonLat: c.lonLat });
+                            prefetchAtlasBundle();
+                          }}
+                          onFocus={() => setHoveredCountry({ label: c.label, lonLat: c.lonLat })}
+                          onBlur={() => setHoveredCountry(null)}
                           className={`font-medium underline-offset-4 hover:underline transition-colors ${
                             light
                               ? 'text-cyan-800 hover:text-cyan-950'
@@ -1390,35 +1801,51 @@ export default function LandingPage() {
                   Planet Lab: dissect Earth from inner core to orbit.
                 </h3>
 
-                {/* Live Interactive Module Preview Readout (updates smoothly when selecting any of the 7 modules) */}
+                {/* Live Interactive Module Preview Readout + Bespoke Vector Schematic */}
                 <div
-                  className={`mt-4 border-t pt-4 ${
+                  className={`mt-5 flex items-center gap-4 sm:gap-5 border-t pt-5 ${
                     light ? 'border-slate-900/10' : 'border-white/12'
                   }`}
                 >
-                  <div className="flex flex-wrap items-baseline justify-between gap-2">
-                    <span
-                      className={`font-display text-sm font-bold ${
-                        light ? 'text-cyan-900' : 'text-cyan-200'
-                      }`}
-                    >
-                      {activeLabModule.index}. {activeLabModule.name}
-                    </span>
-                    <span
-                      className={`font-mono text-xs tabular-nums ${
-                        light ? 'text-slate-600' : 'text-slate-400'
-                      }`}
-                    >
-                      {activeLabModule.stat}
-                    </span>
-                  </div>
-                  <p
-                    className={`mt-2 text-sm sm:text-[15px] leading-relaxed ${
-                      light ? 'text-slate-700' : 'text-slate-200/90'
+                  <div
+                    className={`flex shrink-0 items-center justify-center rounded-2xl border p-2 ${
+                      light
+                        ? 'border-cyan-700/15 bg-cyan-500/[0.06]'
+                        : 'border-cyan-300/15 bg-cyan-400/[0.05]'
                     }`}
                   >
-                    {activeLabModule.summary}
-                  </p>
+                    <PlanetLabSchematic moduleIndex={selectedLabIdx} light={light} />
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-baseline justify-between gap-2">
+                      <span
+                        className={`font-display text-sm sm:text-[15px] font-bold ${
+                          light ? 'text-cyan-900' : 'text-cyan-200'
+                        }`}
+                      >
+                        {activeLabModule.index}. {activeLabModule.name}
+                      </span>
+                      <span
+                        className={`font-mono text-xs tabular-nums ${
+                          light ? 'text-slate-600' : 'text-slate-400'
+                        }`}
+                      >
+                        <AnimatedFormattedMetric
+                          value={activeLabModule.stat}
+                          scopeKey={`lab-module-${selectedLabIdx}`}
+                          durationMs={480}
+                          animateOnMount
+                        />
+                      </span>
+                    </div>
+                    <p
+                      className={`mt-2 text-sm sm:text-[15px] leading-relaxed ${
+                        light ? 'text-slate-700' : 'text-slate-200/90'
+                      }`}
+                    >
+                      {activeLabModule.summary}
+                    </p>
+                  </div>
                 </div>
 
                 <div className="mt-6 flex flex-wrap items-center gap-3">
@@ -1527,7 +1954,7 @@ export default function LandingPage() {
               return (
                 <article
                   key={feature.id}
-                  className={`liquid-glass-card group flex flex-col justify-between rounded-2xl p-6 transition-transform duration-200 hover:-translate-y-0.5 hover:border-cyan-500/40 dark:hover:border-cyan-300/40 ${feature.spanClass}`}
+                  className={`liquid-glass-card group flex flex-col justify-between rounded-2xl p-6 sm:p-7 transition-all duration-200 hover:-translate-y-0.5 hover:border-cyan-500/45 dark:hover:border-cyan-300/45 ${feature.spanClass}`}
                 >
                   <div>
                     <div className="flex items-center gap-3">
@@ -1569,20 +1996,55 @@ export default function LandingPage() {
                           light ? 'border-slate-900/10' : 'border-white/10'
                         }`}
                       >
-                        {WORLD_DESK_CITIES.map((entry) => (
-                          <div key={entry.city} className="flex items-baseline justify-between gap-2">
-                            <span className={light ? 'text-slate-600' : 'text-slate-400'}>
-                              {entry.city}
-                            </span>
-                            <span
-                              className={`font-mono font-semibold tabular-nums ${
-                                light ? 'text-slate-950' : 'text-emerald-300'
+                        {WORLD_DESK_CITIES.map((entry) => {
+                          const daytime = isCityDaytime(clockNow, entry.tz);
+                          return (
+                            <button
+                              key={entry.city}
+                              type="button"
+                              onMouseEnter={() =>
+                                setHoveredCountry({ label: entry.city, lonLat: entry.lonLat })
+                              }
+                              onMouseLeave={() => setHoveredCountry(null)}
+                              onFocus={() =>
+                                setHoveredCountry({ label: entry.city, lonLat: entry.lonLat })
+                              }
+                              onBlur={() => setHoveredCountry(null)}
+                              onClick={() => launchRoute(deskHref)}
+                              className={`flex items-center justify-between gap-2 rounded-md px-1.5 py-1 -mx-1.5 text-left transition-colors ${
+                                light ? 'hover:bg-cyan-500/10' : 'hover:bg-white/[0.06]'
                               }`}
                             >
-                              {formatCityClock(clockNow, entry.tz)}
-                            </span>
-                          </div>
-                        ))}
+                              <span className="inline-flex items-center gap-1.5 min-w-0">
+                                {daytime ? (
+                                  <Sun
+                                    className={`h-3 w-3 shrink-0 ${
+                                      light ? 'text-amber-600' : 'text-amber-300/90'
+                                    }`}
+                                    aria-label="Daytime"
+                                  />
+                                ) : (
+                                  <Moon
+                                    className={`h-3 w-3 shrink-0 ${
+                                      light ? 'text-slate-500' : 'text-sky-300/75'
+                                    }`}
+                                    aria-label="Nighttime"
+                                  />
+                                )}
+                                <span className={`truncate ${light ? 'text-slate-700' : 'text-slate-300'}`}>
+                                  {entry.city}
+                                </span>
+                              </span>
+                              <span
+                                className={`font-mono font-semibold tabular-nums ${
+                                  light ? 'text-slate-950' : 'text-emerald-300'
+                                }`}
+                              >
+                                {formatCityClock(clockNow, entry.tz)}
+                              </span>
+                            </button>
+                          );
+                        })}
                       </div>
                     )}
 
@@ -1709,7 +2171,13 @@ export default function LandingPage() {
                         light ? 'text-slate-950' : 'text-cyan-100'
                       }`}
                     >
-                      {formatCount(pulse.population.value)}
+                      <AnimatedMetricValue
+                        value={pulse.population.value}
+                        scopeKey={`landing-pulse-pop:${pulse.population.year}`}
+                        format={(v) => formatCount(v)}
+                        durationMs={700}
+                        animateOnMount
+                      />
                     </p>
                     <p className={`mt-1.5 text-xs ${light ? 'text-slate-600' : 'text-slate-400'}`}>
                       Latest World Bank global total ({pulse.population.year})
@@ -1736,7 +2204,13 @@ export default function LandingPage() {
                         light ? 'text-slate-950' : 'text-cyan-100'
                       }`}
                     >
-                      {formatCount(pulse.gdp.value, true)}
+                      <AnimatedMetricValue
+                        value={pulse.gdp.value}
+                        scopeKey={`landing-pulse-gdp:${pulse.gdp.year}`}
+                        format={(v) => formatCount(v, true)}
+                        durationMs={740}
+                        animateOnMount
+                      />
                     </p>
                     <p className={`mt-1.5 text-xs ${light ? 'text-slate-600' : 'text-slate-400'}`}>
                       Combined global GDP in US dollars ({pulse.gdp.year})
@@ -1781,7 +2255,22 @@ export default function LandingPage() {
             </div>
 
             {pulseError && (
-              <p className={`mt-4 text-sm ${light ? 'text-amber-800' : 'text-amber-200'}`}>{pulseError}</p>
+              <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
+                <p className={`text-sm ${light ? 'text-amber-800' : 'text-amber-200'}`}>{pulseError}</p>
+                <button
+                  type="button"
+                  onClick={() => fetchPublicPulse()}
+                  disabled={pulseLoading}
+                  className={`inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-semibold transition-colors disabled:opacity-50 ${
+                    light
+                      ? 'border-slate-900/15 bg-white/80 text-slate-900 hover:border-cyan-600/50'
+                      : 'border-white/15 bg-white/[0.06] text-slate-100 hover:border-cyan-300/50'
+                  }`}
+                >
+                  <RefreshCw className={`h-3.5 w-3.5 ${pulseLoading ? 'animate-spin' : ''}`} aria-hidden="true" />
+                  <span>{pulseLoading ? 'Refreshing...' : 'Retry'}</span>
+                </button>
+              </div>
             )}
 
             {pulse && pulse.headlines.length > 0 && (
@@ -1905,40 +2394,47 @@ export default function LandingPage() {
                 light ? 'border-slate-900/10' : 'border-white/12'
               }`}
             >
-              {SOURCES.map((source, idx) => (
-                <div
-                  key={source.name}
-                  className={`py-5 sm:px-5 first:sm:pl-0 ${
-                    idx % 3 === 0 ? 'lg:pl-0' : 'lg:border-l'
-                  } ${idx >= 3 ? 'lg:border-t' : ''} ${
-                    idx >= 2 ? 'sm:border-t lg:border-t-0' : ''
-                  } ${idx >= 3 ? 'lg:border-t' : ''} ${
-                    idx > 0 ? 'border-t sm:border-t-0' : ''
-                  } ${light ? 'border-slate-900/10' : 'border-white/10'}`}
-                >
+              {SOURCES.map((source, idx) => {
+                const borderColor = light ? 'border-slate-900/10' : 'border-white/10';
+                const mobileTop = idx > 0 ? 'border-t' : '';
+                const smTop = idx < 2 ? 'sm:border-t-0' : 'sm:border-t';
+                const lgTop = idx < 3 ? 'lg:border-t-0' : 'lg:border-t';
+                const smLeft = idx % 2 === 1 ? 'sm:border-l sm:pl-6' : 'sm:pr-6';
+                const lgLeft =
+                  idx % 3 === 0
+                    ? 'lg:border-l-0 lg:pl-0 lg:pr-6'
+                    : idx % 3 === 2
+                      ? 'lg:border-l lg:pl-6 lg:pr-0'
+                      : 'lg:border-l lg:px-6';
+                return (
                   <div
-                    className={`font-display text-sm font-bold ${
-                      light ? 'text-slate-950' : 'text-white'
-                    }`}
+                    key={source.name}
+                    className={`py-5 ${mobileTop} ${smTop} ${lgTop} ${smLeft} ${lgLeft} ${borderColor}`}
                   >
-                    {source.name}
+                    <div
+                      className={`font-display text-sm font-bold ${
+                        light ? 'text-slate-950' : 'text-white'
+                      }`}
+                    >
+                      {source.name}
+                    </div>
+                    <div
+                      className={`mt-1 text-xs font-semibold ${
+                        light ? 'text-cyan-800' : 'text-cyan-300'
+                      }`}
+                    >
+                      {source.role}
+                    </div>
+                    <p
+                      className={`mt-2 text-xs leading-relaxed ${
+                        light ? 'text-slate-700' : 'text-slate-300'
+                      }`}
+                    >
+                      {source.cadence}
+                    </p>
                   </div>
-                  <div
-                    className={`mt-0.5 text-xs font-semibold ${
-                      light ? 'text-cyan-800' : 'text-cyan-300'
-                    }`}
-                  >
-                    {source.role}
-                  </div>
-                  <p
-                    className={`mt-2 text-xs leading-relaxed ${
-                      light ? 'text-slate-700' : 'text-slate-300'
-                    }`}
-                  >
-                    {source.cadence}
-                  </p>
-                </div>
-              ))}
+                );
+              })}
             </div>
           </div>
         </section>
