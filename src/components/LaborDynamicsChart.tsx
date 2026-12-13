@@ -1,5 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import * as d3 from 'd3';
+import { select } from 'd3-selection';
+import { ensureSelectionTransition } from '../utils/d3SelectionTransition';
 import { BarChart3, Info, Sparkles } from 'lucide-react';
 import type {
   CountryFullIndicators,
@@ -120,7 +122,8 @@ export function LaborDynamicsChart({
   useEffect(() => {
     if (!dynamics.hasData || sortedSectors.length === 0 || !svgRef.current) return;
 
-    const svg = d3.select(svgRef.current);
+    const svg = select(svgRef.current);
+    ensureSelectionTransition(svg);
     const width = containerWidth;
     const isNarrow = width < 440;
     const rowHeight = 46;
@@ -427,7 +430,7 @@ export function LaborDynamicsChart({
       .attr('stroke', isLight ? 'rgba(255,255,255,0.65)' : 'rgba(15,23,42,0.55)')
       .attr('stroke-width', 1)
       .on('mouseenter', function (_event: MouseEvent, d) {
-        d3.select(this).attr('filter', 'brightness(1.14)');
+        select(this).attr('filter', 'brightness(1.14)');
         const segMidX = margin.left + (xScale(d.x0) + xScale(d.x1)) / 2;
         const rowTopY = margin.top + (yScale(d.row.sectorId) ?? 0);
         setHovered({
@@ -449,7 +452,7 @@ export function LaborDynamicsChart({
         });
       })
       .on('mouseleave', function () {
-        d3.select(this).attr('filter', null);
+        select(this).attr('filter', null);
         setHovered(null);
       })
       .on('click', (_event, d) => {
