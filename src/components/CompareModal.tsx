@@ -11,6 +11,7 @@ import {
 import { ArrowLeftRight, GitCompareArrows, Layers, RefreshCw, RotateCcw, X } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
 import { INDUSTRY_SECTOR_CATALOG } from '../data/africaConstants';
+import { tradePartnersFor } from '../data/tradePartners';
 import { AI_READINESS_BASELINES } from '../data/globalFlows';
 import type {
   CountryFullIndicators,
@@ -284,6 +285,29 @@ export function CompareModal({
         rawInf.map((p) => p?.value ?? null),
         true
       ),
+    },
+    {
+      label: 'Gov. debt (% of GDP)',
+      vals: [indA, indB, indC].map((ind) => {
+        const point = ind?.['GC.DOD.TOTL.GD.ZS']?.latest;
+        return { text: formatPercent(point?.value, 1), year: point?.year };
+      }),
+      lead: pickLead(
+        [indA, indB, indC].map((ind) => ind?.['GC.DOD.TOTL.GD.ZS']?.latest?.value ?? null),
+        true
+      ),
+    },
+    {
+      label: 'Top export partners',
+      vals: [countryA, countryB, countryC].map((country) => {
+        const rows = country ? tradePartnersFor(country.cca3) : [];
+        return {
+          text: rows.length
+            ? rows.map((row) => `${row.iso3} ${row.sharePct}%`).join(', ')
+            : DATA_NA_LABEL,
+        };
+      }),
+      lead: null,
     },
     {
       label: 'Total Unemployment',

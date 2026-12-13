@@ -1651,6 +1651,36 @@ export function CountryDrawer({
             })()}
 
             {/* 4 Headline KPI Cards (Layout-animated; click any KPI to inspect its visual breakdown flow) */}
+            <div
+              className="grid grid-cols-2 gap-2 sm:grid-cols-3"
+              data-testid="economy-snapshot"
+            >
+              {[
+                ['GDP', formatCompactCurrency(latestGdp?.value)],
+                ['Growth', overview?.gdpGrowth ? formatPercent(overview.gdpGrowth.value, 1) : DATA_NA_LABEL],
+                ['Inflation', overview?.inflation ? formatPercent(overview.inflation.value, 1) : DATA_NA_LABEL],
+                ['Unemployment', latestUnemp ? formatPercent(latestUnemp.value, 1) : DATA_NA_LABEL],
+                ['Population', formatCompactNumber(latestPop?.value)],
+                [
+                  'Gov. debt',
+                  indicators?.['GC.DOD.TOTL.GD.ZS']?.latest
+                    ? formatPercent(indicators['GC.DOD.TOTL.GD.ZS'].latest.value, 1)
+                    : DATA_NA_LABEL,
+                ],
+              ].map(([label, value]) => (
+                <div key={label} className="rounded-xl border border-slate-900/10 bg-white/70 px-2.5 py-2 dark:border-white/10 dark:bg-slate-950/40">
+                  <div className="text-[10px] font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
+                    {label}
+                  </div>
+                  <div className="mt-0.5 truncate font-mono text-xs font-bold tabular-nums text-slate-950 dark:text-white">
+                    {value}
+                  </div>
+                </div>
+              ))}
+            </div>
+            <p className="text-[10px] text-slate-500 dark:text-slate-400">
+              World Bank and IMF-reported series. Debt is central government debt as a share of GDP.
+            </p>
             <motion.div
               layout
               transition={METRIC_CARD_LAYOUT_TRANSITION}

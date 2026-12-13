@@ -4,15 +4,22 @@ interface BuiltByCreditProps {
   onLight?: boolean;
 }
 
-/** Plain-text credit for Earnformation. */
+/** Credit linking to Earnformation on X. Layout matches the previous plain paragraph. */
 export function BuiltByCredit({ className = '', onLight = false }: BuiltByCreditProps) {
   return (
-    <p
-      className={`text-[11px] font-medium leading-snug ${
-        onLight ? 'text-slate-700' : 'text-slate-500 dark:text-slate-400'
+    <a
+      href="https://x.com/EarnFormation"
+      target="_blank"
+      rel="noopener noreferrer"
+      data-testid="built-by-credit"
+      className={`block w-fit text-[11px] font-medium leading-snug transition-colors ${
+        onLight
+          ? 'text-slate-700 hover:text-slate-950'
+          : 'text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-100'
       } ${className}`}
     >
       Built by Earnformation
-    </p>
+      <span className="sr-only"> (opens in a new tab)</span>
+    </a>
   );
 }

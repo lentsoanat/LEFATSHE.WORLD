@@ -356,6 +356,7 @@ export const ALL_WORLD_BANK_INDICATORS: IndicatorDefinition[] = [
   { code: 'BX.KLT.DINV.WD.GD.ZS', label: 'Foreign Direct Investment Net Inflows (% of GDP)', category: 'Fiscal & Trade', unit: 'percent' },
   { code: 'NE.GDI.FTOT.ZS', label: 'Gross Fixed Capital Formation (% of GDP)', category: 'Fiscal & Trade', unit: 'percent' },
   { code: 'GC.TAX.TOTL.GD.ZS', label: 'Tax Revenue (% of GDP)', category: 'Fiscal & Trade', unit: 'percent' },
+  { code: 'GC.DOD.TOTL.GD.ZS', label: 'Central Government Debt (% of GDP)', category: 'Fiscal & Trade', unit: 'percent' },
   { code: 'MS.MIL.XPND.GD.ZS', label: 'Military Expenditure (% of GDP)', category: 'Fiscal & Trade', unit: 'percent' },
   { code: 'NY.GDP.TOTL.RT.ZS', label: 'Total Natural Resources Rents (% of GDP)', category: 'Fiscal & Trade', unit: 'percent' },
   { code: 'NY.GDP.MINR.RT.ZS', label: 'Mineral Rents (% of GDP)', category: 'Fiscal & Trade', unit: 'percent' },

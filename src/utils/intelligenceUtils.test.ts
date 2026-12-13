@@ -197,6 +197,11 @@ test('deep-link serialization and allowlist parsing preserve valid state and dro
   const restored = parseDeepLinkSearchParams(view);
   assert.equal(restored.country, 'KEN');
   assert.equal(restored.metric, 'population');
+
+  const flat = buildDeepLinkSearchParams({ country: 'COD', projection: '2d', theme: 'dark' });
+  assert.match(flat, /projection=2d/);
+  assert.equal(parseDeepLinkSearchParams(flat).projection, '2d');
+  assert.equal(parseDeepLinkSearchParams(flat).country, 'COD');
   assert.equal(restored.projection, '3d');
   assert.equal(restored.subregion, 'Eastern Africa');
   assert.equal(restored.zoom3d, 1.6);

@@ -421,8 +421,8 @@ export function buildDeepLinkSearchParams(state: DeepLinkState): string {
   if (state.region && state.region !== 'global') {
     params.set('region', state.region);
   }
-  if (state.projection === '3d') {
-    params.set('projection', '3d');
+  if (state.projection === '2d' || state.projection === '3d') {
+    params.set('projection', state.projection);
   }
   if (state.theme === 'light') params.set('theme', 'light');
   else if (state.theme === 'photoreal') params.set('theme', 'satellite');

@@ -683,19 +683,20 @@ export function PlanetLabThreeStage({
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 1.12;
     renderer.outputColorSpace = THREE.SRGBColorSpace;
-    renderer.setClearColor('#060d1b', 1);
+    renderer.setClearColor('#07111f', 0);
 
     const width = Math.max(300, container.clientWidth);
     const height = Math.max(260, container.clientHeight);
     renderer.setSize(width, height, false);
 
     const scene = new THREE.Scene();
-    scene.background = new THREE.Color('#060d1b');
+    scene.background = null;
+    scene.fog = new THREE.FogExp2('#0b1730', 0.012);
     let envRT: THREE.WebGLRenderTarget | null = null;
     try {
       envRT = createSmoothStudioEnvTexture(renderer, false);
       scene.environment = envRT.texture;
-      scene.environmentIntensity = 0.72;
+      scene.environmentIntensity = 1.05;
     } catch {
       envRT = null;
     }
@@ -717,15 +718,19 @@ export function PlanetLabThreeStage({
     controls.update();
 
     // Shared 3-point warm/cool scientific studio lighting
-    const hemiLight = new THREE.HemisphereLight('#bae6fd', '#0f172a', 0.66);
+    const hemiLight = new THREE.HemisphereLight('#e0f2fe', '#1e1b4b', 0.92);
     scene.add(hemiLight);
 
-    const keyLight = new THREE.DirectionalLight('#fff7ed', 2.25);
-    keyLight.position.set(5, 4, 6);
+    const keyLight = new THREE.DirectionalLight('#fff7ed', 2.55);
+    keyLight.position.set(5, 4.5, 6);
     scene.add(keyLight);
 
-    const rimLight = new THREE.DirectionalLight('#38bdf8', 0.98);
-    rimLight.position.set(-5, -2, -5);
+    const fillLight = new THREE.DirectionalLight('#c4b5fd', 0.62);
+    fillLight.position.set(-3.2, 2.4, 4.2);
+    scene.add(fillLight);
+
+    const rimLight = new THREE.DirectionalLight('#22d3ee', 1.25);
+    rimLight.position.set(-5, -1.5, -5);
     scene.add(rimLight);
 
     // Adaptive procedural PBR textures (half-res on mobile to stay cool & fast)
@@ -947,7 +952,7 @@ export function PlanetLabThreeStage({
       roughness: 0.22,
       metalness: 0.72,
       emissive: '#fde047',
-      emissiveIntensity: 1.65,
+      emissiveIntensity: 2.15,
     });
     const innerCoreMesh = new THREE.Mesh(new THREE.SphereGeometry(0.52, 40, 32), innerCoreMat);
     registerLayerMesh(innerCoreMesh, 'inner-core', innerCoreMat);
@@ -2636,12 +2641,12 @@ export function PlanetLabThreeStage({
 
       // Smooth damped camera preset transitions (cancelled on user drag)
       if (isTransitioningCamera) {
-        camera.position.x = THREE.MathUtils.damp(camera.position.x, desiredCamPos.x, 6.5, dt);
-        camera.position.y = THREE.MathUtils.damp(camera.position.y, desiredCamPos.y, 6.5, dt);
-        camera.position.z = THREE.MathUtils.damp(camera.position.z, desiredCamPos.z, 6.5, dt);
-        controls.target.x = THREE.MathUtils.damp(controls.target.x, desiredTarget.x, 6.5, dt);
-        controls.target.y = THREE.MathUtils.damp(controls.target.y, desiredTarget.y, 6.5, dt);
-        controls.target.z = THREE.MathUtils.damp(controls.target.z, desiredTarget.z, 6.5, dt);
+        camera.position.x = THREE.MathUtils.damp(camera.position.x, desiredCamPos.x, 3.4, dt);
+        camera.position.y = THREE.MathUtils.damp(camera.position.y, desiredCamPos.y, 3.4, dt);
+        camera.position.z = THREE.MathUtils.damp(camera.position.z, desiredCamPos.z, 3.4, dt);
+        controls.target.x = THREE.MathUtils.damp(controls.target.x, desiredTarget.x, 3.4, dt);
+        controls.target.y = THREE.MathUtils.damp(controls.target.y, desiredTarget.y, 3.4, dt);
+        controls.target.z = THREE.MathUtils.damp(controls.target.z, desiredTarget.z, 3.4, dt);
 
         if (
           camera.position.distanceTo(desiredCamPos) < 0.025 &&
@@ -2724,6 +2729,53 @@ export function PlanetLabThreeStage({
                 ? '3D Great-Circle Flight & Solar Clock'
                 : '3D Living Biosphere Earth';
 
+  const stageLegend: Array<{ color: string; label: string }> =
+    activeTab === 'inside'
+      ? [
+          { color: '#38bdf8', label: 'Crust' },
+          { color: '#fb923c', label: 'Mantle' },
+          { color: '#f59e0b', label: 'Outer core' },
+          { color: '#fef08a', label: 'Inner core' },
+        ]
+      : activeTab === 'day-climate'
+        ? [
+            { color: '#fde68a', label: 'Day' },
+            { color: '#1e3a8a', label: 'Night' },
+            { color: '#fb7185', label: 'Tropics' },
+            { color: '#7dd3fc', label: 'Polar' },
+          ]
+        : activeTab === 'tectonics'
+          ? [
+              { color: '#38bdf8', label: 'Ocean plate' },
+              { color: '#4ade80', label: 'Continent' },
+              { color: '#fb923c', label: 'Volcanoes' },
+              { color: '#ef4444', label: 'Mantle' },
+            ]
+          : activeTab === 'atmosphere'
+            ? [
+                { color: '#7dd3fc', label: 'Air' },
+                { color: '#e2e8f0', label: 'Clouds' },
+                { color: '#38bdf8', label: 'Rain' },
+                { color: '#fbbf24', label: 'Sun' },
+              ]
+            : activeTab === 'oceans'
+              ? [
+                  { color: '#0284c7', label: 'Ocean' },
+                  { color: '#22c55e', label: 'Land' },
+                  { color: '#f8fafc', label: 'Ice' },
+                ]
+              : activeTab === 'distance-time'
+                ? [
+                    { color: '#38bdf8', label: 'Route' },
+                    { color: '#fbbf24', label: 'Sunlit' },
+                    { color: '#64748b', label: 'Night' },
+                  ]
+                : [
+                    { color: '#22c55e', label: 'Life' },
+                    { color: '#38bdf8', label: 'Water' },
+                    { color: '#f59e0b', label: 'Climate' },
+                  ];
+
   const cameraAngles = getCameraAngleOptions(activeTab, dayClimateView);
   const speedSteps = [0.5, 1, 2] as const;
 
@@ -2736,7 +2788,7 @@ export function PlanetLabThreeStage({
 
   return (
     <div
-      className={`relative flex h-full w-full flex-col overflow-hidden rounded-2xl border border-slate-700/75 bg-[#060d1b] shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] transition-[min-height] duration-300 ${
+      className={`relative flex h-full w-full flex-col overflow-hidden rounded-2xl border border-cyan-900/50 bg-[#07111f] bg-[radial-gradient(ellipse_at_50%_38%,#1d4e89_0%,#12203c_42%,#070b16_78%)] shadow-[inset_0_1px_0_rgba(255,255,255,0.08),0_18px_40px_-24px_rgba(8,47,73,0.85)] transition-[min-height] duration-300 ${
         isStageExpanded
           ? 'min-h-[420px] sm:min-h-[540px] lg:min-h-[620px]'
           : 'min-h-[300px] sm:min-h-[360px] lg:min-h-[500px]'
@@ -2883,6 +2935,21 @@ export function PlanetLabThreeStage({
           </div>
         </>
       )}
+
+      <div
+        data-testid="planet-lab-stage-legend"
+        className="pointer-events-none absolute bottom-12 left-1/2 z-10 flex max-w-[calc(100%-1.5rem)] -translate-x-1/2 flex-wrap items-center justify-center gap-1.5"
+      >
+        {stageLegend.map((item) => (
+          <span
+            key={item.label}
+            className="inline-flex items-center gap-1.5 rounded-full border border-white/15 bg-slate-950/80 px-2 py-0.5 text-[10px] font-medium text-slate-100"
+          >
+            <span className="h-2 w-2 rounded-full" style={{ backgroundColor: item.color }} />
+            {item.label}
+          </span>
+        ))}
+      </div>
 
       {/* Bottom minimalist studio controls bar (zero backdrop-blur over WebGL) */}
       <div className="pointer-events-none absolute bottom-2.5 left-3 right-3 z-10 flex items-center justify-between gap-2">

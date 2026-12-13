@@ -29,11 +29,11 @@ import { fetchPublicPlacesForCountry } from './src/server/publicPlaces.ts';
 import {
   countDisruptionsByCategory,
   deduplicateDisruptions,
+  filterFreshDisruptions,
   normalizeEonetEvents,
-  normalizeGdacsEvents,
+  normalizeGdacsRss,
   normalizeUsgsEvents,
   type RawEonetPayload,
-  type RawGdacsPayload,
   type RawUsgsPayload,
 } from './src/utils/weatherDisruptions.ts';
 import {
@@ -696,8 +696,7 @@ let weatherDisruptionsCache: { data: unknown; ts: number } | null = null;
 
 async function fetchLiveWeatherDisruptions() {
   const eonetUrl = 'https://eonet.gsfc.nasa.gov/api/v3/events?status=open&limit=65';
-  const gdacsUrl =
-    'https://www.gdacs.org/gdacsapi/api/events/geteventlist/SEARCH?eventlist=TC;TS;FL;DR;WF;VO&alertlevel=Green;Orange;Red&limit=40';
+  const gdacsRssUrl = 'https://www.gdacs.org/xml/rss.xml';
   const usgsUrl =
     'https://earthquake.usgs.gov/earthquakes/feed/v1.0/summary/4.5_week.geojson';
 
@@ -710,8 +709,14 @@ async function fetchLiveWeatherDisruptions() {
     fetch(eonetUrl, { signal: AbortSignal.timeout(7000), headers }).then((r) =>
       r.ok ? (r.json() as Promise<RawEonetPayload>) : Promise.reject(new Error(`EONET ${r.status}`))
     ),
-    fetch(gdacsUrl, { signal: AbortSignal.timeout(7000), headers }).then((r) =>
-      r.ok ? (r.json() as Promise<RawGdacsPayload>) : Promise.reject(new Error(`GDACS ${r.status}`))
+    fetch(gdacsRssUrl, {
+      signal: AbortSignal.timeout(8000),
+      headers: {
+        'User-Agent': headers['User-Agent'],
+        Accept: 'application/rss+xml, application/xml, text/xml, */*',
+      },
+    }).then((r) =>
+      r.ok ? r.text() : Promise.reject(new Error(`GDACS ${r.status}`))
     ),
     fetch(usgsUrl, { signal: AbortSignal.timeout(7000), headers }).then((r) =>
       r.ok ? (r.json() as Promise<RawUsgsPayload>) : Promise.reject(new Error(`USGS ${r.status}`))
@@ -727,7 +732,7 @@ async function fetchLiveWeatherDisruptions() {
     combined.push(...parsed);
   }
   if (gdacsRes.status === 'fulfilled') {
-    const parsed = normalizeGdacsEvents(gdacsRes.value);
+    const parsed = normalizeGdacsRss(gdacsRes.value);
     if (parsed.length > 0) sourcesUsed.push('GDACS (UN / European Commission)');
     combined.push(...parsed);
   }
@@ -737,7 +742,7 @@ async function fetchLiveWeatherDisruptions() {
     combined.push(...parsed);
   }
 
-  const events = deduplicateDisruptions(combined, 56);
+  const events = deduplicateDisruptions(filterFreshDisruptions(combined), 56);
   const countsByCategory = countDisruptionsByCategory(events);
 
   return {

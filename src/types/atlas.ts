@@ -115,6 +115,7 @@ export type WorldBankIndicatorCode =
   | 'NE.IMP.GNFS.ZS'
   | 'BX.KLT.DINV.WD.GD.ZS'
   | 'GC.TAX.TOTL.GD.ZS'
+  | 'GC.DOD.TOTL.GD.ZS'
   | 'MS.MIL.XPND.GD.ZS'
   | 'NV.AGR.TOTL.ZS'
   | 'NV.IND.TOTL.ZS'
@@ -734,6 +735,8 @@ export interface OceanTurmoilEvent {
   summary: string;
   region: string;
   occurredAt: string; // ISO timestamp within last 24–48h
+  /** Same instant as occurredAt, exposed so ocean rows can be aged like hazard alerts. */
+  updatedAt: string;
   hoursAgo: number;
   sourceName: string;
   sourceUrl: string | null;

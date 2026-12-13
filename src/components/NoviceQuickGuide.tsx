@@ -36,9 +36,9 @@ export function NoviceQuickGuide({
           data-testid="novice-quick-guide"
           role="region"
           aria-label="Quick start guide"
-          className="pointer-events-none fixed left-1/2 top-[var(--atlas-hud-top)] z-20 hidden -translate-x-1/2 md:flex justify-center px-4"
+          className="pointer-events-none fixed left-1/2 top-[var(--atlas-hud-top)] z-20 hidden max-w-[min(42rem,calc(100vw-22rem))] -translate-x-1/2 md:flex justify-center px-4"
         >
-          <div className="pointer-events-auto flex items-center gap-2.5 rounded-2xl liquid-glass border border-cyan-500/25 px-3.5 py-2 shadow-lg">
+          <div className="pointer-events-auto flex max-w-full flex-wrap items-center justify-center gap-2.5 rounded-2xl liquid-glass border border-cyan-500/25 px-3.5 py-2 shadow-lg">
             <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-lg bg-cyan-500/15 text-cyan-600 dark:text-cyan-300">
               <Compass className="h-3.5 w-3.5" aria-hidden="true" />
             </span>

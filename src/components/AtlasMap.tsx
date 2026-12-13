@@ -28,6 +28,8 @@ import {
   computeIslandHorizonAttenuation,
   getSmallNationPinsForRegion,
 } from '../data/africaConstants';
+import { tradePartnersFor } from '../data/tradePartners';
+import { TradePartnerArcs } from './TradePartnerArcs';
 import {
   CONTINENT_BY_ID,
   getCountryCanonicalSubregion,
@@ -663,6 +665,10 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
     let timerId = 0;
     let lastTime = performance.now();
     const tick = (now: number) => {
+      if (typeof document !== 'undefined' && document.hidden) {
+        rafId = requestAnimationFrame(tick);
+        return;
+      }
       const dt = Math.min(maxDtMs, Math.max(4, now - lastTime));
       lastTime = now;
       setRotation3d(([lambda, phi, gamma]) => [
@@ -716,6 +722,10 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
     smoothLastTsRef.current = performance.now();
 
     const tick = (now: number) => {
+      if (typeof document !== 'undefined' && document.hidden) {
+        smoothLoopRafRef.current = requestAnimationFrame(tick);
+        return;
+      }
       const dt = Math.min(48, Math.max(4, now - smoothLastTsRef.current));
       smoothLastTsRef.current = now;
       const zoomAlpha = 1 - Math.exp(-dt * 0.0165);
@@ -4029,6 +4039,38 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
               })}
             </g>
           )}
+
+          {selectedIso3 && !solarIntroActive && !assemblyActive && (() => {
+            const origin = countriesByIso3[selectedIso3];
+            const originLatLng = origin?.latlng;
+            if (!origin || !originLatLng) return null;
+            const partners = tradePartnersFor(selectedIso3)
+              .map((row) => {
+                const meta = countriesByIso3[row.iso3];
+                if (!meta?.latlng) return null;
+                return {
+                  iso3: row.iso3,
+                  name: meta.name,
+                  sharePct: row.sharePct,
+                  lon: meta.latlng[1],
+                  lat: meta.latlng[0],
+                };
+              })
+              .filter((row): row is NonNullable<typeof row> => row !== null);
+            if (partners.length === 0) return null;
+            return (
+              <TradePartnerArcs
+                originName={origin.name}
+                originLon={originLatLng[1]}
+                originLat={originLatLng[0]}
+                partners={partners}
+                project={(lonLat) => {
+                  const point = projection(lonLat);
+                  return point ? [point[0], point[1]] : null;
+                }}
+              />
+            );
+          })()}
 
           {/* Live Global Weather Disruptions & Natural Hazard Radar Markers (NASA EONET · GDACS · USGS) */}
           {showWeatherDisruptions && viewVisibility.hazards && weatherDisruptions.length > 0 && (

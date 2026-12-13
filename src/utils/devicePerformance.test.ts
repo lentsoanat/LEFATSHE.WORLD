@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   computeThermalPerformanceProfile,
+  prefersLiteMap,
   scaleSegments,
 } from './devicePerformance.ts';
 
@@ -70,6 +71,50 @@ test('low-spec mobile phone or software GL drops to eco tier', () => {
   });
   assert.equal(softwareGl.tier, 'eco');
   assert.equal(softwareGl.maxDpr, 1);
+});
+
+test('weak phones and reduced motion prefer the flat map', () => {
+  assert.equal(
+    prefersLiteMap({
+      viewportWidth: 390,
+      isCoarsePointer: true,
+      devicePixelRatio: 3,
+      hardwareConcurrency: 8,
+      deviceMemoryGb: 8,
+    }),
+    true
+  );
+  assert.equal(
+    prefersLiteMap({
+      viewportWidth: 1440,
+      isCoarsePointer: false,
+      devicePixelRatio: 2,
+      hardwareConcurrency: 4,
+      deviceMemoryGb: 16,
+    }),
+    true
+  );
+  assert.equal(
+    prefersLiteMap({
+      viewportWidth: 1440,
+      isCoarsePointer: false,
+      devicePixelRatio: 2,
+      hardwareConcurrency: 8,
+      deviceMemoryGb: 16,
+      prefersReducedMotion: true,
+    }),
+    true
+  );
+  assert.equal(
+    prefersLiteMap({
+      viewportWidth: 1440,
+      isCoarsePointer: false,
+      devicePixelRatio: 2,
+      hardwareConcurrency: 8,
+      deviceMemoryGb: 16,
+    }),
+    false
+  );
 });
 
 test('scaleSegments respects minimum floor', () => {

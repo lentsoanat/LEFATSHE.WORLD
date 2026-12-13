@@ -199,6 +199,35 @@ export function detectThermalPerformanceProfile(
 /**
  * Scales a sphere/geometry segment count safely with a minimum floor.
  */
+/** Phones and weak devices start on the flat map instead of the WebGL globe. */
+export function prefersLiteMap(signals: DeviceThermalSignals): boolean {
+  const small = signals.viewportWidth < 768;
+  const cores =
+    typeof signals.hardwareConcurrency === 'number' && signals.hardwareConcurrency > 0
+      ? signals.hardwareConcurrency
+      : 8;
+  const memory =
+    typeof signals.deviceMemoryGb === 'number' && signals.deviceMemoryGb > 0
+      ? signals.deviceMemoryGb
+      : 8;
+  return Boolean(signals.prefersReducedMotion || small || cores <= 4 || memory <= 4);
+}
+
+export function shouldPreferLiteMap(): boolean {
+  if (typeof window === 'undefined') return false;
+  const nav = navigator as Navigator & { deviceMemory?: number };
+  return prefersLiteMap({
+    viewportWidth: window.innerWidth || 1280,
+    isCoarsePointer: false,
+    devicePixelRatio: window.devicePixelRatio || 1,
+    hardwareConcurrency: nav.hardwareConcurrency,
+    deviceMemoryGb: nav.deviceMemory,
+    prefersReducedMotion:
+      typeof window.matchMedia === 'function' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches,
+  });
+}
+
 export function scaleSegments(base: number, scale: number, min: number = 8): number {
   return Math.max(min, Math.round(base * scale));
 }

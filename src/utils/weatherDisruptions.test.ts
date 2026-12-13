@@ -4,10 +4,12 @@ import {
   countDisruptionsByCategory,
   deduplicateDisruptions,
   deriveOpenMeteoAlert,
+  filterFreshDisruptions,
   findNearbyDisruptions,
   haversineKm,
   normalizeEonetEvents,
   normalizeGdacsEvents,
+  normalizeGdacsRss,
   normalizeUsgsEvents,
 } from './weatherDisruptions';
 
@@ -48,6 +50,7 @@ test('normalizeGdacsEvents and normalizeUsgsEvents classify alerts and deduplica
           name: 'Mozambique Coastal Floods',
           alertlevel: 'Orange',
           country: 'Mozambique',
+          todate: '2026-12-12T00:00:00Z',
           htmldescription: '<p>Orange flood alert near Beira</p>',
           url: { report: 'https://www.gdacs.org/report.aspx?eventid=101' },
         },
@@ -100,6 +103,7 @@ test('findNearbyDisruptions matches by proximity and country name', () => {
           name: 'Cyclone Near Mozambique Channel',
           alertlevel: 'Red',
           country: 'Mozambique',
+          todate: '2026-12-12T00:00:00Z',
           url: { report: 'https://www.gdacs.org/report.aspx?eventid=500' },
         },
       },
@@ -136,4 +140,41 @@ test('deriveOpenMeteoAlert flags severe wind gusts, heavy precipitation, and ext
   });
   assert.equal(severe.level, 'warning');
   assert.ok(severe.details.length >= 2);
+});
+
+test('GDACS RSS keeps current alerts and the 14-day filter drops stale ones', () => {
+  const rss = `<?xml version="1.0"?><rss><channel>
+    <item>
+      <title>Orange tropical cyclone alert</title>
+      <description>Cyclone near Madagascar</description>
+      <link>https://www.gdacs.org/report.aspx?eventtype=TC&amp;eventid=9</link>
+      <pubDate>Sat, 12 Dec 2026 08:00:00 GMT</pubDate>
+      <gdacs:datemodified>Sat, 12 Dec 2026 10:00:00 GMT</gdacs:datemodified>
+      <gdacs:eventtype>TC</gdacs:eventtype>
+      <gdacs:alertlevel>Orange</gdacs:alertlevel>
+      <guid>TC9</guid>
+      <geo:lat>-16.2</geo:lat>
+      <geo:long>48.1</geo:long>
+    </item>
+    <item>
+      <title>Old drought</title>
+      <description>Ended last season</description>
+      <link>https://www.gdacs.org/report.aspx?eventtype=DR&amp;eventid=3</link>
+      <pubDate>Mon, 01 Jun 2026 00:00:00 GMT</pubDate>
+      <gdacs:eventtype>DR</gdacs:eventtype>
+      <gdacs:alertlevel>Green</gdacs:alertlevel>
+      <guid>DR3</guid>
+      <geo:lat>0</geo:lat>
+      <geo:long>20</geo:long>
+    </item>
+  </channel></rss>`;
+  const events = normalizeGdacsRss(rss);
+  assert.equal(events.length, 2);
+  assert.equal(events[0].category, 'storm');
+  assert.equal(events[0].severity, 'orange');
+  assert.equal(events[0].sourceName, 'GDACS (UN/EC)');
+  assert.equal(events[0].updatedAt, new Date('Sat, 12 Dec 2026 10:00:00 GMT').toISOString());
+  const fresh = filterFreshDisruptions(events, Date.parse('2026-12-13T12:00:00Z'));
+  assert.equal(fresh.length, 1);
+  assert.equal(fresh[0].id, 'gdacs_TC9');
 });

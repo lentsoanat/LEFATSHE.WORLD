@@ -21,6 +21,7 @@ import { buildExtrudedCountryGeometryData } from '../utils/countryExtrusion3D';
 import { interpolateGreatCircleWaypoints } from '../utils/intelligenceUtils';
 import { OCEAN_TURMOIL_META } from '../utils/oceanTurmoil';
 import { WEATHER_CATEGORY_META } from '../utils/weatherDisruptions';
+import { detectThermalPerformanceProfile } from '../utils/devicePerformance';
 import { acquireWebGL2Context, detectWebGLCapability } from '../utils/webglSupport';
 
 const BLUE_MARBLE_URL =
@@ -382,7 +383,8 @@ export function ThreeEarthCanvas({
       (typeof window !== 'undefined' && window.matchMedia?.('(max-width: 800px)').matches) ||
       (typeof navigator !== 'undefined' && (navigator.hardwareConcurrency || 8) <= 4);
 
-    const antialias = !isSoftwareGl && !coarseDevice;
+    const thermal = detectThermalPerformanceProfile(isSoftwareGl);
+    const antialias = thermal.antialias && !coarseDevice;
     const canvas = document.createElement('canvas');
     const context = acquireWebGL2Context(canvas, {
       alpha: true,
@@ -402,7 +404,7 @@ export function ThreeEarthCanvas({
         context,
         antialias,
         alpha: true,
-        powerPreference: 'high-performance',
+        powerPreference: thermal.powerPreference,
       });
     } catch {
       setStatus('error');
@@ -413,8 +415,7 @@ export function ThreeEarthCanvas({
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 1.04;
-    const dprCap = coarseDevice ? 1.25 : 1.5;
-    renderer.setPixelRatio(isSoftwareGl ? 0.75 : Math.min(window.devicePixelRatio || 1, dprCap));
+    renderer.setPixelRatio(thermal.effectiveDpr);
     renderer.setClearColor(0x000000, 0);
     renderer.domElement.style.display = 'block';
     renderer.domElement.style.width = '100%';
@@ -1787,6 +1788,7 @@ export function ThreeEarthCanvas({
     }
 
     let reportedFirstFrame = false;
+    let lastDrawMs = 0;
     function requestRender() {
       if (disposed || !stateRef.current.active) return;
       if (renderBusy) {
@@ -1794,18 +1796,33 @@ export function ThreeEarthCanvas({
         return;
       }
       renderBusy = true;
-      frameId = window.requestAnimationFrame(() => {
+      frameId = window.requestAnimationFrame((now) => {
         if (disposed || !stateRef.current.active) {
           renderBusy = false;
           return;
         }
+        if (typeof document !== 'undefined' && document.hidden) {
+          renderBusy = false;
+          return;
+        }
+        if (
+          thermal.minFrameIntervalMs > 0 &&
+          lastDrawMs > 0 &&
+          now - lastDrawMs < thermal.minFrameIntervalMs
+        ) {
+          renderBusy = false;
+          requestRender();
+          return;
+        }
+        lastDrawMs = now;
         renderDirty = false;
         renderOnce();
         const done = () => {
           renderBusy = false;
           if (disposed || !stateRef.current.active) return;
           const hidden = typeof document !== 'undefined' && document.hidden;
-          const ambientOcean = !coarseDevice && stateRef.current.showOceanWaves;
+          const ambientOcean =
+            thermal.tier !== 'eco' && !coarseDevice && stateRef.current.showOceanWaves;
           const activeFlowsAnimating =
             !stateRef.current.suppressFlows &&
             (stateRef.current.particleLayers.shippingLanes ||
