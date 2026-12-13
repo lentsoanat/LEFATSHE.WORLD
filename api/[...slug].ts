@@ -1,4 +1,5 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
+import { atlasPathToPreviewUrl } from '../src/server/linkPreview.ts';
 import { createExpressApp } from '../server.ts';
 
 /**
@@ -17,6 +18,14 @@ function getApp() {
 function restoreApiUrl(req: IncomingMessage): void {
   const url = req.url || '/';
   if (url.startsWith('/api/')) return;
+  // The crawler rewrite invokes this function with the public `/atlas?...`
+  // URL still in req.url and without a slug, which Express answers as
+  // "Cannot GET /atlas".
+  const previewUrl = atlasPathToPreviewUrl(url);
+  if (previewUrl) {
+    req.url = previewUrl;
+    return;
+  }
   const query = req as IncomingMessage & { query?: { slug?: string | string[] } };
   const slug = query.query?.slug;
   if (!slug) return;
