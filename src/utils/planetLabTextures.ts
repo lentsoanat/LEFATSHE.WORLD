@@ -1,12 +1,26 @@
 /**
- * Procedural CanvasTexture PBR asset generator for the Planet Lab Three.js simulators.
+ * High-resolution Earth, Cloud, Geological & Solar Texture Engine for Planet Lab.
  *
- * Produces zero-404, geographically recognizable equirectangular Earth maps
- * (day biome albedo, roughness/ocean-specular mask, elevation bump, night city lights,
- * swirling cloud cover) plus molten magma convection, tectonic rock strata, solar
- * granulation, and soft radial glow sprites.
+ * 1. Instant zero-404 smooth procedural fallback textures (per-pixel ImageData FBM noise,
+ *    zero blocky fillRect artifacts) so WebGL renders immediately on frame 1.
+ * 2. Asynchronous upgrade to real NASA Blue Marble satellite photography, NASA Black Marble
+ *    night city lights, NASA SRTM topography, and NASA ocean specular mask (matching the
+ *    main LEFATSHE 3D globe), plus Natural Earth TopoJSON cartographic fallback offline.
  */
 import * as THREE from 'three';
+import { geoEquirectangular, geoPath } from 'd3-geo';
+import { createNoise2D, createNoise3D } from 'simplex-noise';
+import { feature } from 'topojson-client';
+import type { Topology } from 'topojson-specification';
+
+const NASA_EARTH_DAY_URL =
+  'https://cdn.jsdelivr.net/npm/three-globe/example/img/earth-blue-marble.jpg';
+const NASA_EARTH_NIGHT_URL =
+  'https://cdn.jsdelivr.net/npm/three-globe/example/img/earth-night.jpg';
+const NASA_EARTH_TOPOLOGY_URL =
+  'https://cdn.jsdelivr.net/npm/three-globe/example/img/earth-topology.png';
+const NASA_EARTH_WATER_URL =
+  'https://cdn.jsdelivr.net/npm/three-globe/example/img/earth-water.png';
 
 export interface PlanetLabTextureBundle {
   earthDayMap: THREE.CanvasTexture;
@@ -18,729 +32,786 @@ export interface PlanetLabTextureBundle {
   strataMap: THREE.CanvasTexture;
   sunMap: THREE.CanvasTexture;
   glowSprite: THREE.CanvasTexture;
+  /** Upgrades textures to NASA Blue Marble satellite maps with Natural Earth offline fallback. */
+  upgradeWithNaturalEarth: (signal?: AbortSignal) => Promise<boolean>;
   dispose: () => void;
 }
 
-export interface PlanetLabTextureOptions {
-  /** Resolution multiplier (e.g. 0.5 on mobile/eco, 1 on desktop). */
-  textureScale?: number;
-  /** Maximum anisotropic filtering cap. */
-  maxAnisotropy?: number;
+/** Deterministic PRNG (Mulberry32) so textures never flicker between reloads. */
+function mulberry32(seed: number): () => number {
+  let t = seed >>> 0;
+  return () => {
+    t += 0x6d2b79f5;
+    let r = Math.imul(t ^ (t >>> 15), 1 | t);
+    r ^= r + Math.imul(r ^ (r >>> 7), 61 | r);
+    return ((r ^ (r >>> 14)) >>> 0) / 4294967296;
+  };
 }
 
-// Hand-crafted equirectangular coastline polygons ([lon, lat]) for crisp, recognizable continents
-// with zero external network dependencies.
-export const CONTINENT_POLYGONS: ReadonlyArray<{
-  biome: 'temperate' | 'tropical' | 'arid' | 'polar' | 'mixed';
-  coords: ReadonlyArray<readonly [number, number]>;
-}> = [
+export interface ContinentPolygonSpec {
+  readonly biome: 'polar' | 'arid' | 'tropical' | 'mixed' | 'temperate';
+  readonly coords: ReadonlyArray<readonly [number, number]>;
+}
+
+/**
+ * Fallback continent outlines in [lon, lat] degrees (also shared with 2D CanvasFallback).
+ */
+export const CONTINENT_POLYGONS: ReadonlyArray<ContinentPolygonSpec> = [
   // North America
   {
     biome: 'temperate',
     coords: [
-      [-168, 66], [-161, 70], [-140, 70], [-124, 70], [-110, 68], [-94, 68], [-82, 63],
-      [-78, 53], [-64, 59], [-55, 52], [-66, 44], [-71, 41], [-76, 35], [-81, 30],
-      [-80, 25], [-83, 29], [-90, 29], [-97, 26], [-96, 19], [-88, 21], [-83, 15],
-      [-78, 8], [-84, 9], [-92, 14], [-104, 19], [-110, 24], [-115, 31], [-121, 34],
-      [-124, 41], [-125, 49], [-135, 57], [-148, 61], [-160, 56], [-166, 60],
+      [-168, 66], [-152, 70], [-134, 69], [-115, 68], [-94, 63], [-82, 62], [-64, 59],
+      [-55, 52], [-66, 44], [-75, 36], [-81, 25], [-89, 21], [-97, 25], [-105, 20],
+      [-115, 30], [-124, 41], [-128, 52], [-146, 60], [-162, 58],
     ],
   },
   // Greenland
   {
     biome: 'polar',
-    coords: [
-      [-52, 60], [-42, 60], [-32, 68], [-20, 74], [-18, 81], [-36, 83], [-56, 81],
-      [-68, 76], [-56, 70], [-52, 64],
-    ],
+    coords: [[-52, 60], [-42, 62], [-22, 71], [-18, 81], [-45, 83], [-68, 76], [-56, 68]],
   },
   // South America
   {
     biome: 'tropical',
     coords: [
-      [-78, 9], [-72, 12], [-62, 10], [-51, 2], [-44, -2], [-35, -6], [-39, -15],
-      [-41, -22], [-48, -27], [-53, -34], [-63, -41], [-66, -48], [-68, -55], [-73, -53],
-      [-74, -44], [-71, -32], [-70, -18], [-81, -5], [-79, 2],
+      [-79, 9], [-72, 12], [-60, 8], [-50, 1], [-35, -6], [-38, -14], [-41, -22],
+      [-52, -33], [-65, -43], [-68, -55], [-74, -52], [-72, -38], [-71, -18], [-81, -5],
+    ],
+  },
+  // Europe
+  {
+    biome: 'temperate',
+    coords: [
+      [-9, 37], [-9, 43], [-2, 43], [-4, 48], [2, 51], [8, 55], [10, 58], [5, 62],
+      [16, 69], [28, 71], [42, 67], [52, 60], [45, 48], [32, 46], [26, 41], [22, 37],
+      [15, 38], [12, 44], [5, 43], [-4, 36],
     ],
   },
   // Africa
   {
     biome: 'mixed',
     coords: [
-      [-17, 15], [-16, 22], [-10, 32], [-5, 36], [10, 37], [15, 32], [25, 32],
-      [33, 31], [38, 21], [43, 12], [51, 11], [49, 4], [41, -3], [40, -14],
-      [35, -24], [28, -33], [19, -35], [15, -26], [12, -16], [12, -6], [9, 4],
-      [2, 6], [-8, 5], [-15, 11],
+      [-17, 15], [-13, 28], [-6, 36], [10, 37], [25, 32], [33, 31], [43, 12], [51, 11],
+      [41, -2], [40, -15], [33, -26], [20, -35], [14, -22], [11, -6], [9, 4], [-8, 5],
     ],
   },
   // Madagascar
   {
     biome: 'tropical',
-    coords: [[49, -12], [50, -18], [47, -25], [44, -24], [45, -17]],
-  },
-  // Europe + Scandinavia
-  {
-    biome: 'temperate',
-    coords: [
-      [-9, 37], [-9, 43], [-2, 43], [-4, 48], [2, 51], [8, 54], [10, 58],
-      [6, 61], [14, 68], [28, 71], [38, 68], [46, 66], [56, 68], [60, 58],
-      [48, 47], [40, 44], [30, 46], [28, 41], [23, 37], [19, 41], [14, 45],
-      [16, 40], [11, 44], [5, 43], [0, 39], [-5, 36],
-    ],
-  },
-  // UK & Ireland
-  {
-    biome: 'temperate',
-    coords: [[-6, 50], [1, 51], [1, 55], [-3, 58], [-6, 56]],
-  },
-  // Arabia
-  {
-    biome: 'arid',
-    coords: [
-      [35, 30], [42, 31], [49, 30], [56, 25], [59, 22], [54, 16], [44, 13], [40, 20],
-    ],
+    coords: [[49, -12], [50, -19], [46, -25], [44, -22], [45, -15]],
   },
   // Asia
   {
     biome: 'mixed',
     coords: [
-      [27, 41], [38, 42], [48, 46], [58, 56], [66, 68], [84, 73], [106, 76],
-      [136, 73], [166, 69], [176, 65], [162, 58], [156, 51], [142, 53], [136, 44],
-      [129, 36], [122, 39], [122, 31], [120, 23], [109, 20], [109, 12], [103, 2],
-      [99, 8], [97, 16], [90, 22], [82, 16], [77, 8], [72, 20], [66, 25],
-      [56, 26], [49, 30], [36, 36],
+      [27, 41], [42, 42], [52, 60], [68, 73], [105, 77], [142, 73], [176, 66], [162, 59],
+      [142, 53], [134, 43], [122, 38], [121, 31], [115, 22], [108, 15], [102, 10],
+      [98, 17], [90, 22], [80, 8], [72, 20], [66, 25], [56, 26], [50, 29], [44, 13],
+      [35, 31], [34, 37],
     ],
   },
-  // Japan
+  // Japan & Maritime SE Asia
   {
     biome: 'temperate',
-    coords: [[130, 32], [136, 34], [141, 38], [145, 44], [141, 43], [136, 37], [130, 34]],
-  },
-  // Indonesia / Borneo / New Guinea
-  {
-    biome: 'tropical',
-    coords: [[96, 5], [105, -6], [116, -8], [114, -5], [102, 1]],
+    coords: [[130, 31], [137, 35], [141, 41], [145, 44], [140, 39], [132, 34]],
   },
   {
     biome: 'tropical',
-    coords: [[109, 2], [118, 5], [117, -3], [111, -3]],
+    coords: [[96, 5], [106, -6], [118, -8], [114, -2], [104, 1]],
   },
   {
     biome: 'tropical',
-    coords: [[132, -2], [142, -3], [150, -9], [142, -8], [135, -5]],
+    coords: [[109, 2], [118, 6], [117, -3], [111, -3]],
+  },
+  {
+    biome: 'tropical',
+    coords: [[131, -2], [141, -3], [150, -9], [143, -9], [134, -5]],
   },
   // Australia
   {
     biome: 'arid',
     coords: [
-      [114, -22], [122, -17], [131, -12], [137, -12], [142, -11], [146, -18],
-      [153, -27], [150, -37], [141, -38], [134, -33], [125, -33], [115, -34], [113, -26],
+      [114, -22], [122, -17], [131, -12], [136, -12], [142, -11], [149, -20],
+      [153, -28], [150, -37], [141, -38], [131, -32], [115, -34], [113, -26],
     ],
   },
   // New Zealand
   {
     biome: 'temperate',
-    coords: [[173, -35], [178, -38], [173, -43], [167, -46], [171, -41]],
+    coords: [[173, -35], [178, -38], [174, -42], [167, -46], [170, -41]],
   },
   // Antarctica
   {
     biome: 'polar',
     coords: [
-      [-180, -72], [-150, -75], [-115, -73], [-80, -72], [-62, -64], [-55, -69],
-      [-30, -74], [0, -70], [35, -69], [72, -68], [110, -67], [145, -68], [175, -73],
-      [180, -72], [180, -90], [-180, -90],
+      [-180, -72], [-145, -74], [-100, -73], [-60, -64], [-25, -72], [10, -70],
+      [55, -67], [100, -66], [145, -67], [180, -72], [180, -90], [-180, -90],
     ],
   },
 ];
 
-// Real-world major metropolitan regions for warm night-side city lights ([lon, lat, radiusPx, intensity])
-const CITY_LIGHT_CLUSTERS: ReadonlyArray<readonly [number, number, number, number]> = [
-  [-74, 41, 18, 1.0], [-87, 42, 15, 0.85], [-118, 34, 15, 0.9], [-99, 19, 12, 0.85],
-  [-46, -23, 14, 0.85], [-58, -34, 11, 0.75], [-74, 5, 9, 0.6],
-  [0, 51, 16, 1.0], [3, 48, 16, 0.95], [10, 50, 18, 0.95], [12, 43, 14, 0.85],
-  [-3, 40, 12, 0.8], [21, 52, 13, 0.78], [37, 56, 15, 0.85], [29, 41, 12, 0.85],
-  [31, 30, 14, 0.95], [3, 36, 9, 0.65], [3, 6, 11, 0.75], [28, -26, 12, 0.85],
-  [37, -1, 9, 0.62], [55, 25, 13, 0.9], [51, 35, 11, 0.75],
-  [77, 28, 22, 1.0], [73, 19, 16, 0.9], [88, 22, 16, 0.85], [80, 13, 13, 0.8],
-  [116, 40, 20, 1.0], [121, 31, 22, 1.0], [114, 23, 18, 0.95], [104, 30, 14, 0.8],
-  [127, 37, 13, 0.95], [139, 36, 18, 1.0], [107, -6, 13, 0.8], [104, 1, 10, 0.85],
-  [100, 14, 11, 0.78], [151, -34, 11, 0.8], [145, -38, 10, 0.75],
+const CITY_CLUSTERS: ReadonlyArray<readonly [number, number, number]> = [
+  [-74, 40.7, 1.0], [-87.6, 41.8, 0.78], [-118.2, 34.0, 0.85], [-122.4, 37.7, 0.7],
+  [-99.1, 19.4, 0.85], [-46.6, -23.5, 0.9], [-58.4, -34.6, 0.78], [-77.0, -12.0, 0.55],
+  [-0.1, 51.5, 0.95], [2.3, 48.8, 0.92], [13.4, 52.5, 0.85], [12.5, 41.9, 0.8],
+  [-3.7, 40.4, 0.8], [37.6, 55.7, 0.85], [28.9, 41.0, 0.82],
+  [31.2, 30.0, 0.92], [3.4, 6.5, 0.82], [28.0, -26.2, 0.82], [36.8, -1.3, 0.65],
+  [55.3, 25.2, 0.88], [72.8, 19.0, 0.98], [77.2, 28.6, 1.0], [88.3, 22.5, 0.86],
+  [100.5, 13.7, 0.78], [103.8, 1.3, 0.85], [106.8, -6.2, 0.85],
+  [114.2, 22.3, 0.98], [121.5, 31.2, 1.0], [116.4, 39.9, 0.98], [126.9, 37.5, 0.95],
+  [139.7, 35.7, 1.0], [151.2, -33.9, 0.78], [144.9, -37.8, 0.68],
 ];
 
-function lonToX(lon: number, width: number): number {
-  return ((lon + 180) / 360) * width;
+function lonLatToXY(lon: number, lat: number, w: number, h: number): [number, number] {
+  return [((lon + 180) / 360) * w, ((90 - lat) / 180) * h];
 }
 
-function latToY(lat: number, height: number): number {
-  return ((90 - lat) / 180) * height;
-}
-
-function traceContinentPath(
-  ctx: CanvasRenderingContext2D,
-  coords: ReadonlyArray<readonly [number, number]>,
-  w: number,
-  h: number
-): void {
-  if (coords.length === 0) return;
-  ctx.beginPath();
-  ctx.moveTo(lonToX(coords[0][0], w), latToY(coords[0][1], h));
-  for (let i = 1; i < coords.length; i++) {
-    ctx.lineTo(lonToX(coords[i][0], w), latToY(coords[i][1], h));
-  }
-  ctx.closePath();
-}
-
-/** Deterministic fast pseudo-random for repeatable surface detail. */
-function hash2(x: number, y: number): number {
-  const s = Math.sin(x * 127.1 + y * 311.7) * 43758.5453123;
-  return s - Math.floor(s);
-}
-
-function createEarthDayTexture(maxAniso: number, scale: number): THREE.CanvasTexture {
-  const w = Math.round(1024 * scale);
-  const h = Math.round(512 * scale);
+function createCanvas(w: number, h: number): [HTMLCanvasElement, CanvasRenderingContext2D] {
   const canvas = document.createElement('canvas');
   canvas.width = w;
   canvas.height = h;
-  const ctx = canvas.getContext('2d')!;
-
-  // 1. Deep oceanic bathymetry base gradient (pole-to-equator rich marine blues)
-  const oceanGrad = ctx.createLinearGradient(0, 0, 0, h);
-  oceanGrad.addColorStop(0.0, '#184b7a');
-  oceanGrad.addColorStop(0.14, '#0c325e');
-  oceanGrad.addColorStop(0.35, '#072752');
-  oceanGrad.addColorStop(0.5, '#093468');
-  oceanGrad.addColorStop(0.65, '#072752');
-  oceanGrad.addColorStop(0.86, '#0d3666');
-  oceanGrad.addColorStop(1.0, '#194d7a');
-  ctx.fillStyle = oceanGrad;
-  ctx.fillRect(0, 0, w, h);
-
-  // Subtle abyssal ocean texture & mid-ocean ridge bathymetry shimmer
-  ctx.save();
-  ctx.strokeStyle = 'rgba(42, 138, 204, 0.16)';
-  ctx.lineWidth = Math.max(2, 7 * scale);
-  ctx.lineCap = 'round';
-  ctx.beginPath();
-  // Mid-Atlantic Ridge S-curve
-  const marPoints: Array<[number, number]> = [
-    [-20, 64], [-31, 48], [-38, 32], [-44, 16], [-30, 0], [-14, -15], [-14, -35], [-10, -52],
-  ];
-  marPoints.forEach(([lon, lat], idx) => {
-    const x = lonToX(lon, w);
-    const y = latToY(lat, h);
-    if (idx === 0) ctx.moveTo(x, y);
-    else ctx.lineTo(x, y);
-  });
-  ctx.stroke();
-
-  // Soft ocean current & depth variations
-  const currentBlobs = Math.round(60 * Math.max(0.5, scale));
-  for (let i = 0; i < currentBlobs; i++) {
-    const cx = hash2(i, 1.3) * w;
-    const cy = (0.12 + hash2(i, 2.7) * 0.76) * h;
-    const rx = (34 + hash2(i, 4.1) * 90) * scale;
-    const ry = (14 + hash2(i, 5.9) * 34) * scale;
-    const g = ctx.createRadialGradient(cx, cy, Math.max(1, 2 * scale), cx, cy, rx);
-    g.addColorStop(0, i % 2 === 0 ? 'rgba(28, 118, 186, 0.11)' : 'rgba(3, 18, 42, 0.18)');
-    g.addColorStop(1, 'rgba(0, 0, 0, 0)');
-    ctx.fillStyle = g;
-    ctx.beginPath();
-    ctx.ellipse(cx, cy, rx, ry, 0, 0, Math.PI * 2);
-    ctx.fill();
+  const ctx = canvas.getContext('2d');
+  if (!ctx) {
+    throw new Error('2D canvas unavailable for Planet Lab textures');
   }
-  ctx.restore();
+  return [canvas, ctx];
+}
 
-  // 2. Turquoise continental shelf halo around all landmasses
-  ctx.save();
-  ctx.lineJoin = 'round';
-  ctx.lineCap = 'round';
-  for (const poly of CONTINENT_POLYGONS) {
-    traceContinentPath(ctx, poly.coords, w, h);
-    ctx.strokeStyle = 'rgba(34, 184, 214, 0.24)';
-    ctx.lineWidth = Math.max(3, 10 * scale);
-    ctx.stroke();
-    ctx.strokeStyle = 'rgba(56, 212, 232, 0.28)';
-    ctx.lineWidth = Math.max(1.5, 4 * scale);
-    ctx.stroke();
+function fbm3D(
+  noise3: (x: number, y: number, z: number) => number,
+  x: number,
+  y: number,
+  z: number,
+  octaves: number = 4
+): number {
+  let value = 0;
+  let amp = 0.5;
+  let freq = 1;
+  for (let i = 0; i < octaves; i += 1) {
+    value += amp * noise3(x * freq, y * freq, z * freq);
+    freq *= 2.08;
+    amp *= 0.5;
   }
-  ctx.restore();
+  return value;
+}
 
-  // 3. Draw clipped land biome painting
-  ctx.save();
-  ctx.beginPath();
-  for (const poly of CONTINENT_POLYGONS) {
-    if (poly.coords.length === 0) continue;
-    ctx.moveTo(lonToX(poly.coords[0][0], w), latToY(poly.coords[0][1], h));
-    for (let i = 1; i < poly.coords.length; i++) {
-      ctx.lineTo(lonToX(poly.coords[i][0], w), latToY(poly.coords[i][1], h));
+/**
+ * Generates an ultra-smooth, per-pixel spherical noise canvas (zero blocky squares!).
+ * Computes at `genW x genH` directly into ImageData and bilinearly upscales cleanly.
+ */
+function buildSmoothCloudsCanvas(w: number, h: number): HTMLCanvasElement {
+  const genW = 512;
+  const genH = 256;
+  const [small, sCtx] = createCanvas(genW, genH);
+  const img = sCtx.createImageData(genW, genH);
+  const data = img.data;
+  const noise3 = createNoise3D(mulberry32(90210));
+
+  for (let py = 0; py < genH; py += 1) {
+    const v = py / genH;
+    const lat = (0.5 - v) * Math.PI;
+    const cosLat = Math.cos(lat);
+    const sinLat = Math.sin(lat);
+    const absLatDeg = Math.abs((0.5 - v) * 180);
+
+    // Realistic ITCZ equatorial + mid-latitude storm track cloud weighting
+    const itcz = Math.exp(-Math.pow(absLatDeg / 13, 2)) * 0.22;
+    const stormBelt = Math.exp(-Math.pow((absLatDeg - 48) / 16, 2)) * 0.28;
+    const polarBand = absLatDeg > 66 ? 0.16 : 0;
+
+    for (let px = 0; px < genW; px += 1) {
+      const lon = (px / genW) * Math.PI * 2 - Math.PI;
+      const sx = cosLat * Math.cos(lon);
+      const sy = sinLat;
+      const sz = cosLat * Math.sin(lon);
+
+      // Gentle Coriolis domain warp for authentic wispy cyclone spirals
+      const warpX = fbm3D(noise3, sx * 2.1 + 3.1, sy * 2.1, sz * 2.1, 3) * 0.42;
+      const warpZ = fbm3D(noise3, sx * 2.1, sy * 2.1 + 5.7, sz * 2.1, 3) * 0.42;
+
+      const base = fbm3D(
+        noise3,
+        (sx + warpX) * 3.1,
+        sy * 3.8,
+        (sz + warpZ) * 3.1,
+        4
+      );
+      const fine = fbm3D(
+        noise3,
+        (sx - warpZ * 0.5) * 7.4,
+        sy * 8.0,
+        (sz + warpX * 0.5) * 7.4,
+        3
+      );
+
+      const density = base * 0.72 + fine * 0.28 + itcz + stormBelt + polarBand;
+      const alpha = Math.max(0, Math.min(1, (density - 0.19) * 2.35));
+      // Softly feather opacity so Earth continents remain crisp underneath
+      const finalAlpha = Math.round(Math.pow(alpha, 1.3) * 195);
+
+      const idx = (py * genW + px) * 4;
+      data[idx] = 248;
+      data[idx + 1] = 252;
+      data[idx + 2] = 255;
+      data[idx + 3] = finalAlpha;
     }
-    ctx.closePath();
   }
-  ctx.clip();
 
-  // Base latitudinal vegetation & biome band across clipped continents
-  const landGrad = ctx.createLinearGradient(0, 0, 0, h);
-  landGrad.addColorStop(0.0, '#e8f1f8');   // Arctic ice
-  landGrad.addColorStop(0.12, '#627d62');  // Tundra / boreal
-  landGrad.addColorStop(0.24, '#2f6b3e');  // Boreal forest
-  landGrad.addColorStop(0.34, '#6d8a47');  // Temperate / steppe
-  landGrad.addColorStop(0.43, '#b89f69');  // Subtropical dry belt
-  landGrad.addColorStop(0.5, '#1d6938');   // Equatorial rainforest
-  landGrad.addColorStop(0.58, '#558742');  // Southern savanna
-  landGrad.addColorStop(0.68, '#a68b58');  // Southern arid belt
-  landGrad.addColorStop(0.78, '#4e7d47');  // Southern temperate
-  landGrad.addColorStop(0.87, '#d5e4f0');  // Antarctic fringe
-  landGrad.addColorStop(1.0, '#f0f6fc');   // Antarctic ice sheet
-  ctx.fillStyle = landGrad;
-  ctx.fillRect(0, 0, w, h);
+  sCtx.putImageData(img, 0, 0);
 
-  // Paint iconic regional biomes (Sahara, Amazon, Congo, Arabia, Australia Outback, Himalayas, Greenland)
-  const paintBiomeBlob = (
-    lon: number,
-    lat: number,
-    rxDeg: number,
-    ryDeg: number,
-    color: string
-  ) => {
-    const cx = lonToX(lon, w);
-    const cy = latToY(lat, h);
-    const rx = (rxDeg / 360) * w;
-    const ry = (ryDeg / 180) * h;
-    ctx.save();
-    ctx.translate(cx, cy);
-    ctx.scale(1, ry / Math.max(1, rx));
-    const g = ctx.createRadialGradient(0, 0, rx * 0.1, 0, 0, rx);
-    g.addColorStop(0, color);
-    g.addColorStop(1, 'rgba(0,0,0,0)');
-    ctx.fillStyle = g;
+  const [out, outCtx] = createCanvas(w, h);
+  outCtx.imageSmoothingEnabled = true;
+  outCtx.imageSmoothingQuality = 'high';
+  outCtx.drawImage(small, 0, 0, w, h);
+  return out;
+}
+
+/**
+ * Generates smooth per-pixel fallback Earth maps (day, roughness, bump, night)
+ * from either fallback polygons or Natural Earth GeoJSON.
+ */
+function paintProceduralEarthMaps(
+  dayCanvas: HTMLCanvasElement,
+  roughCanvas: HTMLCanvasElement,
+  bumpCanvas: HTMLCanvasElement,
+  nightCanvas: HTMLCanvasElement,
+  geoLandFeature?: Parameters<ReturnType<typeof geoPath>>[0]
+): void {
+  const w = dayCanvas.width;
+  const h = dayCanvas.height;
+  const dCtx = dayCanvas.getContext('2d')!;
+  const rCtx = roughCanvas.getContext('2d')!;
+  const bCtx = bumpCanvas.getContext('2d')!;
+  const nCtx = nightCanvas.getContext('2d')!;
+
+  const traceLand = (ctx: CanvasRenderingContext2D) => {
+    if (geoLandFeature) {
+      const projection = geoEquirectangular()
+        .scale(w / (2 * Math.PI))
+        .translate([w / 2, h / 2]);
+      const pathGen = geoPath(projection, ctx);
+      ctx.beginPath();
+      pathGen(geoLandFeature);
+      return;
+    }
     ctx.beginPath();
-    ctx.arc(0, 0, rx, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.restore();
+    CONTINENT_POLYGONS.forEach((poly) => {
+      poly.coords.forEach(([lon, lat], idx) => {
+        const [x, y] = lonLatToXY(lon, lat, w, h);
+        if (idx === 0) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
+      });
+      ctx.closePath();
+    });
   };
 
-  // Sahara & Sahel golden ochre
-  paintBiomeBlob(12, 23, 34, 14, 'rgba(214, 181, 118, 0.95)');
-  paintBiomeBlob(45, 22, 16, 10, 'rgba(208, 173, 112, 0.92)');
-  // Gobi & Central Asian desert
-  paintBiomeBlob(96, 42, 22, 9, 'rgba(189, 162, 109, 0.78)');
-  // Australian Outback red-ochre
-  paintBiomeBlob(133, -25, 19, 10, 'rgba(196, 128, 74, 0.88)');
-  // Kalahari / Namib
-  paintBiomeBlob(20, -23, 10, 9, 'rgba(194, 159, 98, 0.75)');
-  // Amazon, Congo & SE Asia lush emerald rainforests
-  paintBiomeBlob(-62, -5, 19, 12, 'rgba(22, 107, 52, 0.92)');
-  paintBiomeBlob(21, 0, 14, 10, 'rgba(24, 110, 54, 0.92)');
-  paintBiomeBlob(112, 0, 18, 11, 'rgba(22, 114, 58, 0.9)');
-  // European & North American vibrant greens
-  paintBiomeBlob(14, 50, 22, 10, 'rgba(56, 124, 68, 0.75)');
-  paintBiomeBlob(-92, 42, 26, 12, 'rgba(52, 122, 66, 0.75)');
-  // Snow-capped major mountain ranges (Himalayas, Andes, Rockies)
-  paintBiomeBlob(86, 30, 14, 5, 'rgba(232, 240, 248, 0.82)');
-  paintBiomeBlob(-70, -20, 4, 24, 'rgba(218, 226, 235, 0.58)');
-  paintBiomeBlob(-112, 46, 6, 16, 'rgba(210, 222, 232, 0.52)');
-  // Greenland ice cap
-  paintBiomeBlob(-42, 73, 18, 13, 'rgba(238, 246, 252, 0.95)');
+  // 1. Deep smooth ocean gradient
+  const oceanGrad = dCtx.createLinearGradient(0, 0, 0, h);
+  oceanGrad.addColorStop(0, '#0c2747');
+  oceanGrad.addColorStop(0.22, '#0a3360');
+  oceanGrad.addColorStop(0.5, '#0c4276');
+  oceanGrad.addColorStop(0.78, '#0a3360');
+  oceanGrad.addColorStop(1, '#0d2642');
+  dCtx.fillStyle = oceanGrad;
+  dCtx.fillRect(0, 0, w, h);
 
-  // Fine organic terrain grain speckles for tactile realism
-  const grainCount = Math.round(900 * Math.max(0.45, scale));
-  for (let i = 0; i < grainCount; i++) {
-    const gx = hash2(i, 9.1) * w;
-    const gy = hash2(i, 13.7) * h;
-    const r = Math.max(1, (1.5 + hash2(i, 17.3) * 5) * scale);
-    ctx.fillStyle =
-      i % 2 === 0 ? 'rgba(255, 255, 255, 0.06)' : 'rgba(12, 34, 18, 0.08)';
-    ctx.beginPath();
-    ctx.arc(gx, gy, r, 0, Math.PI * 2);
-    ctx.fill();
-  }
-  ctx.restore();
+  // Subtle shallow turquoise continental shelf glow
+  dCtx.save();
+  traceLand(dCtx);
+  dCtx.strokeStyle = 'rgba(34, 148, 196, 0.24)';
+  dCtx.lineWidth = Math.max(3, w / 220);
+  dCtx.lineJoin = 'round';
+  dCtx.stroke();
+  dCtx.restore();
 
-  // Crisp subtle shoreline stroke
-  ctx.save();
-  ctx.lineJoin = 'round';
-  ctx.strokeStyle = 'rgba(220, 244, 255, 0.22)';
-  ctx.lineWidth = 1.1;
-  for (const poly of CONTINENT_POLYGONS) {
-    traceContinentPath(ctx, poly.coords, w, h);
-    ctx.stroke();
-  }
-  ctx.restore();
+  // Smooth biome overlay painted inside land clip (per-pixel ImageData at 512x256 -> upscaled)
+  const bioW = 512;
+  const bioH = 256;
+  const [bioCanvas, bioCtx] = createCanvas(bioW, bioH);
+  const bioImg = bioCtx.createImageData(bioW, bioH);
+  const bd = bioImg.data;
+  const landNoise = createNoise3D(mulberry32(4219));
 
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  tex.wrapS = THREE.RepeatWrapping;
-  tex.wrapT = THREE.ClampToEdgeWrapping;
-  tex.anisotropy = maxAniso;
-  tex.needsUpdate = true;
-  return tex;
-}
+  const smoothstep = (e0: number, e1: number, x: number) => {
+    const t = Math.max(0, Math.min(1, (x - e0) / (e1 - e0)));
+    return t * t * (3 - 2 * t);
+  };
+  const mix = (a: number, b: number, t: number) => a + (b - a) * t;
 
-function createEarthRoughnessTexture(maxAniso: number, scale: number): THREE.CanvasTexture {
-  const w = Math.round(512 * scale);
-  const h = Math.round(256 * scale);
-  const canvas = document.createElement('canvas');
-  canvas.width = w;
-  canvas.height = h;
-  const ctx = canvas.getContext('2d')!;
-
-  // Smooth specular ocean (~0.24 roughness)
-  ctx.fillStyle = '#3d3d3d';
-  ctx.fillRect(0, 0, w, h);
-
-  // Matte continental terrain (~0.84 roughness)
-  for (const poly of CONTINENT_POLYGONS) {
-    traceContinentPath(ctx, poly.coords, w, h);
-    ctx.fillStyle = poly.biome === 'polar' ? '#9e9e9e' : '#d6d6d6';
-    ctx.fill();
-  }
-
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.colorSpace = THREE.NoColorSpace;
-  tex.wrapS = THREE.RepeatWrapping;
-  tex.wrapT = THREE.ClampToEdgeWrapping;
-  tex.anisotropy = maxAniso;
-  tex.needsUpdate = true;
-  return tex;
-}
-
-function createEarthBumpTexture(maxAniso: number, scale: number): THREE.CanvasTexture {
-  const w = Math.round(512 * scale);
-  const h = Math.round(256 * scale);
-  const canvas = document.createElement('canvas');
-  canvas.width = w;
-  canvas.height = h;
-  const ctx = canvas.getContext('2d')!;
-
-  // Ocean basin low height
-  ctx.fillStyle = '#242424';
-  ctx.fillRect(0, 0, w, h);
-
-  // Raised continental platforms
-  for (const poly of CONTINENT_POLYGONS) {
-    traceContinentPath(ctx, poly.coords, w, h);
-    ctx.fillStyle = '#888888';
-    ctx.fill();
-  }
-
-  // Mountain ranges highest bump
-  const mountainRidges: Array<[number, number, number, number]> = [
-    [86, 30, 16, 6],   // Himalayas
-    [-70, -20, 5, 26], // Andes
-    [-112, 46, 7, 18], // Rockies
-    [12, 46, 8, 4],    // Alps
-    [36, -2, 5, 14],   // East African Highlands
+  // Real-world arid desert centers [lonDeg, latDeg, lonRadius, latRadius, strength]
+  const desertZones: ReadonlyArray<readonly [number, number, number, number, number]> = [
+    [14, 23, 28, 10, 1.0],   // Sahara
+    [46, 23, 14, 9, 0.95],   // Arabian
+    [66, 40, 16, 8, 0.72],   // Kyzylkum / Taklamakan
+    [102, 42, 14, 6, 0.65],  // Gobi
+    [132, -25, 16, 9, 0.92], // Australian Outback
+    [-111, 31, 10, 7, 0.72], // Sonoran / Mojave
+    [18, -24, 7, 7, 0.68],   // Namib / Kalahari
+    [-69, -23, 4, 8, 0.65],  // Atacama
   ];
-  for (const [lon, lat, rxDeg, ryDeg] of mountainRidges) {
-    const cx = lonToX(lon, w);
-    const cy = latToY(lat, h);
-    const rx = (rxDeg / 360) * w;
-    const ry = (ryDeg / 180) * h;
-    const g = ctx.createRadialGradient(cx, cy, 1, cx, cy, Math.max(rx, ry));
-    g.addColorStop(0, '#ffffff');
-    g.addColorStop(1, 'rgba(136,136,136,0)');
-    ctx.fillStyle = g;
-    ctx.beginPath();
-    ctx.ellipse(cx, cy, rx, ry, 0, 0, Math.PI * 2);
-    ctx.fill();
-  }
 
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.colorSpace = THREE.NoColorSpace;
-  tex.wrapS = THREE.RepeatWrapping;
-  tex.wrapT = THREE.ClampToEdgeWrapping;
-  tex.anisotropy = maxAniso;
-  tex.needsUpdate = true;
-  return tex;
-}
+  for (let py = 0; py < bioH; py += 1) {
+    const v = py / bioH;
+    const latDeg = (0.5 - v) * 180;
+    const absLat = Math.abs(latDeg);
+    const latRad = (latDeg * Math.PI) / 180;
+    const cosL = Math.cos(latRad);
+    const sinL = Math.sin(latRad);
 
-function createEarthNightLightsTexture(maxAniso: number, scale: number): THREE.CanvasTexture {
-  const w = Math.round(1024 * scale);
-  const h = Math.round(512 * scale);
-  const canvas = document.createElement('canvas');
-  canvas.width = w;
-  canvas.height = h;
-  const ctx = canvas.getContext('2d')!;
+    for (let px = 0; px < bioW; px += 1) {
+      const lonDeg = (px / bioW) * 360 - 180;
+      const lonRad = (lonDeg * Math.PI) / 180;
+      const sx = cosL * Math.cos(lonRad);
+      const sy = sinL;
+      const sz = cosL * Math.sin(lonRad);
 
-  ctx.fillStyle = '#000000';
-  ctx.fillRect(0, 0, w, h);
+      const elev = Math.max(
+        0,
+        Math.min(1, 0.5 + fbm3D(landNoise, sx * 4.5, sy * 4.5, sz * 4.5, 4) * 0.72)
+      );
+      const humid = Math.max(
+        0,
+        Math.min(1, 0.5 + fbm3D(landNoise, sx * 2.6 + 9.2, sy * 2.6, sz * 2.6, 3) * 0.68)
+      );
+      const warp = fbm3D(landNoise, sx * 5.2, sy * 5.2, sz * 5.2, 3) * 0.22;
 
-  // Clip city lights to continents so lights stay cleanly on land
-  ctx.save();
-  ctx.beginPath();
-  for (const poly of CONTINENT_POLYGONS) {
-    if (poly.coords.length === 0) continue;
-    ctx.moveTo(lonToX(poly.coords[0][0], w), latToY(poly.coords[0][1], h));
-    for (let i = 1; i < poly.coords.length; i++) {
-      ctx.lineTo(lonToX(poly.coords[i][0], w), latToY(poly.coords[i][1], h));
-    }
-    ctx.closePath();
-  }
-  ctx.clip();
+      // Smooth latitude-driven base biome (rainforest -> temperate forest -> boreal -> tundra)
+      const tropMix = 1 - smoothstep(8, 28, absLat + warp * 14);
+      const borealMix = smoothstep(46, 63, absLat + warp * 12);
+      const iceMix = smoothstep(64, 75, absLat + warp * 9);
 
-  const sparksPerCluster = Math.max(6, Math.round(14 * scale));
-  for (let idx = 0; idx < CITY_LIGHT_CLUSTERS.length; idx++) {
-    const [lon, lat, rawRad, intensity] = CITY_LIGHT_CLUSTERS[idx];
-    const rad = Math.max(3, rawRad * scale);
-    const cx = lonToX(lon, w);
-    const cy = latToY(lat, h);
+      // Temperate forest / grassland base
+      let r = mix(46, 86, 1 - humid) + elev * 18;
+      let g = mix(92, 114, humid) + elev * 16;
+      let b = mix(44, 62, 1 - humid) + elev * 10;
 
-    // Warm urban metro halo
-    const g = ctx.createRadialGradient(cx, cy, 0.5, cx, cy, rad);
-    g.addColorStop(0, `rgba(255, 224, 148, ${0.9 * intensity})`);
-    g.addColorStop(0.42, `rgba(255, 168, 66, ${0.46 * intensity})`);
-    g.addColorStop(1, 'rgba(255, 130, 30, 0)');
-    ctx.fillStyle = g;
-    ctx.beginPath();
-    ctx.arc(cx, cy, rad, 0, Math.PI * 2);
-    ctx.fill();
+      // Blend rich emerald tropical rainforest near equator
+      r = mix(r, 24 + elev * 20, tropMix * (0.55 + humid * 0.45));
+      g = mix(g, 82 + elev * 24, tropMix * (0.55 + humid * 0.45));
+      b = mix(b, 38 + elev * 12, tropMix * (0.55 + humid * 0.45));
 
-    // Crisp city pinpoint sparks around each metro corridor
-    for (let j = 0; j < sparksPerCluster; j++) {
-      const ang = hash2(idx * 17 + j, 3.1) * Math.PI * 2;
-      const dist = hash2(idx * 23 + j, 7.7) * rad * 0.82;
-      const sx = cx + Math.cos(ang) * dist;
-      const sy = cy + Math.sin(ang) * dist * 0.72;
-      ctx.fillStyle = `rgba(255, 238, 186, ${0.65 + hash2(idx, j) * 0.35})`;
-      const dotSize = Math.max(1.2, 1.8 * scale);
-      ctx.fillRect(sx, sy, dotSize, dotSize);
-    }
-  }
-  ctx.restore();
+      // Blend deeper pine-taiga & mossy tundra at high latitudes
+      r = mix(r, 56 + elev * 26, borealMix);
+      g = mix(g, 82 + elev * 24, borealMix);
+      b = mix(b, 58 + elev * 22, borealMix);
 
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  tex.wrapS = THREE.RepeatWrapping;
-  tex.wrapT = THREE.ClampToEdgeWrapping;
-  tex.anisotropy = maxAniso;
-  tex.needsUpdate = true;
-  return tex;
-}
-
-function createEarthCloudsTexture(maxAniso: number, scale: number): THREE.CanvasTexture {
-  const w = Math.round(1024 * scale);
-  const h = Math.round(512 * scale);
-  const canvas = document.createElement('canvas');
-  canvas.width = w;
-  canvas.height = h;
-  const ctx = canvas.getContext('2d')!;
-
-  ctx.clearRect(0, 0, w, h);
-
-  // Equatorial ITCZ cloud wisps & mid-latitude cyclone swirls
-  const cloudCount = Math.round(190 * Math.max(0.55, scale));
-  for (let i = 0; i < cloudCount; i++) {
-    const cx = hash2(i, 1.7) * w;
-    // Favor equatorial band & mid-latitude storm tracks
-    const bandChoice = i % 3;
-    const baseY =
-      bandChoice === 0
-        ? h * (0.44 + hash2(i, 2.3) * 0.12)
-        : bandChoice === 1
-          ? h * (0.14 + hash2(i, 2.9) * 0.18)
-          : h * (0.68 + hash2(i, 3.7) * 0.18);
-    const rx = (18 + hash2(i, 4.9) * 58) * scale;
-    const ry = (6 + hash2(i, 6.1) * 18) * scale;
-    const alpha = 0.14 + hash2(i, 7.3) * 0.28;
-    const rot = (hash2(i, 8.9) - 0.5) * 0.45;
-
-    ctx.save();
-    ctx.translate(cx, baseY);
-    ctx.rotate(rot);
-    const g = ctx.createRadialGradient(0, 0, rx * 0.08, 0, 0, rx);
-    g.addColorStop(0, `rgba(255, 255, 255, ${alpha})`);
-    g.addColorStop(0.55, `rgba(240, 248, 255, ${alpha * 0.55})`);
-    g.addColorStop(1, 'rgba(255, 255, 255, 0)');
-    ctx.fillStyle = g;
-    ctx.beginPath();
-    ctx.ellipse(0, 0, rx, ry, 0, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.restore();
-  }
-
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  tex.wrapS = THREE.RepeatWrapping;
-  tex.wrapT = THREE.ClampToEdgeWrapping;
-  tex.anisotropy = maxAniso;
-  tex.needsUpdate = true;
-  return tex;
-}
-
-function createMagmaTexture(maxAniso: number, scale: number): THREE.CanvasTexture {
-  const size = Math.round(512 * scale);
-  const canvas = document.createElement('canvas');
-  canvas.width = size;
-  canvas.height = size;
-  const ctx = canvas.getContext('2d')!;
-
-  ctx.fillStyle = '#5c1406';
-  ctx.fillRect(0, 0, size, size);
-
-  // Convective glowing magma cells (tiled smoothly across edges)
-  const cellCount = Math.round(85 * Math.max(0.55, scale));
-  for (let i = 0; i < cellCount; i++) {
-    const cx = hash2(i, 11.2) * size;
-    const cy = hash2(i, 19.8) * size;
-    const r = (22 + hash2(i, 29.4) * 56) * scale;
-
-    for (const ox of [-size, 0, size]) {
-      for (const oy of [-size, 0, size]) {
-        const px = cx + ox;
-        const py = cy + oy;
-        if (px + r < 0 || px - r > size || py + r < 0 || py - r > size) continue;
-        const g = ctx.createRadialGradient(px, py, r * 0.06, px, py, r);
-        g.addColorStop(0, i % 3 === 0 ? 'rgba(255, 244, 168, 0.94)' : 'rgba(255, 164, 46, 0.88)');
-        g.addColorStop(0.45, 'rgba(234, 88, 12, 0.65)');
-        g.addColorStop(0.8, 'rgba(124, 24, 8, 0.28)');
-        g.addColorStop(1, 'rgba(60, 10, 4, 0)');
-        ctx.fillStyle = g;
-        ctx.beginPath();
-        ctx.arc(px, py, r, 0, Math.PI * 2);
-        ctx.fill();
+      // Smooth geographic arid/desert blending (no sharp horizontal bands!)
+      let arid = 0;
+      for (let dz = 0; dz < desertZones.length; dz += 1) {
+        const [dlon, dlat, rx, ry, str] = desertZones[dz];
+        const dx = (lonDeg - dlon) / rx;
+        const dy = (latDeg - dlat) / ry;
+        const d2 = dx * dx + dy * dy;
+        if (d2 < 3.6) {
+          arid = Math.max(arid, Math.exp(-d2 * 1.15) * str);
+        }
       }
+      const desertFactor = smoothstep(0.16, 0.78, arid + (0.5 - humid) * 0.35 + warp * 0.45);
+      const desertR = 178 + elev * 34;
+      const desertG = 152 + elev * 28;
+      const desertB = 108 + elev * 20;
+      r = mix(r, desertR, desertFactor);
+      g = mix(g, desertG, desertFactor);
+      b = mix(b, desertB, desertFactor);
+
+      // Mountain granite & alpine snow ridges
+      if (elev > 0.68) {
+        const mMix = smoothstep(0.68, 0.92, elev);
+        r = mix(r, 152 + mMix * 48, mMix * 0.75);
+        g = mix(g, 148 + mMix * 50, mMix * 0.75);
+        b = mix(b, 142 + mMix * 56, mMix * 0.75);
+      }
+
+      // Polar ice sheet blending
+      r = mix(r, 232, iceMix);
+      g = mix(g, 240, iceMix);
+      b = mix(b, 248, iceMix);
+
+      const idx = (py * bioW + px) * 4;
+      bd[idx] = Math.max(0, Math.min(255, Math.round(r)));
+      bd[idx + 1] = Math.max(0, Math.min(255, Math.round(g)));
+      bd[idx + 2] = Math.max(0, Math.min(255, Math.round(b)));
+      bd[idx + 3] = 255;
     }
   }
+  bioCtx.putImageData(bioImg, 0, 0);
 
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  tex.wrapS = THREE.RepeatWrapping;
-  tex.wrapT = THREE.RepeatWrapping;
-  tex.anisotropy = maxAniso;
-  tex.needsUpdate = true;
-  return tex;
+  dCtx.save();
+  traceLand(dCtx);
+  dCtx.clip();
+  dCtx.imageSmoothingEnabled = true;
+  dCtx.imageSmoothingQuality = 'high';
+  dCtx.drawImage(bioCanvas, 0, 0, w, h);
+  dCtx.restore();
+
+  // Crisp polar ice caps
+  const northCap = dCtx.createLinearGradient(0, 0, 0, h * 0.12);
+  northCap.addColorStop(0, 'rgba(236, 245, 255, 0.95)');
+  northCap.addColorStop(0.65, 'rgba(222, 236, 250, 0.55)');
+  northCap.addColorStop(1, 'rgba(222, 236, 250, 0)');
+  dCtx.fillStyle = northCap;
+  dCtx.fillRect(0, 0, w, h * 0.12);
+
+  const southCap = dCtx.createLinearGradient(0, h * 0.87, 0, h);
+  southCap.addColorStop(0, 'rgba(226, 238, 252, 0)');
+  southCap.addColorStop(0.4, 'rgba(232, 242, 252, 0.78)');
+  southCap.addColorStop(1, 'rgba(242, 248, 255, 0.98)');
+  dCtx.fillStyle = southCap;
+  dCtx.fillRect(0, h * 0.87, w, h * 0.13);
+
+  // 2. Roughness map: shiny ocean (0.14), matte land (0.86)
+  rCtx.fillStyle = '#242424';
+  rCtx.fillRect(0, 0, w, h);
+  rCtx.save();
+  traceLand(rCtx);
+  rCtx.fillStyle = '#dcdcdc';
+  rCtx.fill();
+  rCtx.restore();
+
+  // 3. Smooth bump/elevation map
+  bCtx.fillStyle = '#181818';
+  bCtx.fillRect(0, 0, w, h);
+  bCtx.save();
+  traceLand(bCtx);
+  bCtx.fillStyle = '#808080';
+  bCtx.fill();
+  bCtx.restore();
+
+  // 4. Night city lights map
+  nCtx.fillStyle = '#010308';
+  nCtx.fillRect(0, 0, w, h);
+  nCtx.save();
+  traceLand(nCtx);
+  nCtx.fillStyle = '#060c18';
+  nCtx.fill();
+  nCtx.clip();
+
+  const cityRand = mulberry32(2026);
+  CITY_CLUSTERS.forEach(([lon, lat, intensity]) => {
+    const [cx, cy] = lonLatToXY(lon, lat, w, h);
+    const radius = (w / 62) * (0.65 + intensity * 0.65);
+    const glow = nCtx.createRadialGradient(cx, cy, 0, cx, cy, radius);
+    glow.addColorStop(0, `rgba(255, 226, 152, ${Math.min(0.95, 0.62 + intensity * 0.34)})`);
+    glow.addColorStop(0.4, `rgba(255, 178, 72, ${0.32 * intensity})`);
+    glow.addColorStop(1, 'rgba(255, 130, 30, 0)');
+    nCtx.fillStyle = glow;
+    nCtx.beginPath();
+    nCtx.arc(cx, cy, radius, 0, Math.PI * 2);
+    nCtx.fill();
+
+    const satellites = Math.round(6 + intensity * 10);
+    for (let i = 0; i < satellites; i += 1) {
+      const ang = cityRand() * Math.PI * 2;
+      const dist = (0.2 + cityRand() * 0.95) * radius;
+      nCtx.fillStyle = `rgba(255, 212, 128, ${0.38 + cityRand() * 0.45})`;
+      nCtx.beginPath();
+      nCtx.arc(cx + Math.cos(ang) * dist, cy + Math.sin(ang) * dist, 0.9 + cityRand() * 1.1, 0, Math.PI * 2);
+      nCtx.fill();
+    }
+  });
+  nCtx.restore();
 }
 
-function createRockStrataTexture(maxAniso: number, scale: number): THREE.CanvasTexture {
-  const w = Math.round(512 * scale);
-  const h = Math.round(256 * scale);
-  const canvas = document.createElement('canvas');
-  canvas.width = w;
-  canvas.height = h;
-  const ctx = canvas.getContext('2d')!;
+/** Smooth per-pixel tileable magma convection texture (zero blocky artifacts). */
+function buildMagmaCanvas(size: number): HTMLCanvasElement {
+  const gen = 256;
+  const [small, sCtx] = createCanvas(gen, gen);
+  const img = sCtx.createImageData(gen, gen);
+  const d = img.data;
+  const noise3 = createNoise3D(mulberry32(777));
+
+  for (let py = 0; py < gen; py += 1) {
+    const v = (py / gen) * Math.PI * 2;
+    const cy = Math.cos(v);
+    const sy = Math.sin(v);
+    for (let px = 0; px < gen; px += 1) {
+      const u = (px / gen) * Math.PI * 2;
+      const cx = Math.cos(u);
+      const sx = Math.sin(u);
+      const n1 = fbm3D(noise3, cx * 1.8 + 1.2, sx * 1.8, cy * 1.8 + sy * 0.7, 4);
+      const n2 = fbm3D(noise3, cx * 3.2 - sy * 1.4, cy * 3.2, sx * 3.2, 3);
+      const ridge = 1 - Math.min(1, Math.abs(n1 * 1.55 + n2 * 0.45));
+      const heat = Math.pow(Math.max(0, Math.min(1, ridge)), 1.9);
+
+      const idx = (py * gen + px) * 4;
+      d[idx] = Math.round(96 + heat * 159);
+      d[idx + 1] = Math.round(18 + Math.pow(heat, 1.35) * 186);
+      d[idx + 2] = Math.round(8 + Math.pow(heat, 2.7) * 112);
+      d[idx + 3] = 255;
+    }
+  }
+  sCtx.putImageData(img, 0, 0);
+
+  const [out, outCtx] = createCanvas(size, size);
+  outCtx.imageSmoothingEnabled = true;
+  outCtx.imageSmoothingQuality = 'high';
+  outCtx.drawImage(small, 0, 0, size, size);
+  return out;
+}
+
+/** Crisp layered sedimentary & basaltic strata for 3D tectonic lithospheric slabs. */
+function buildStrataCanvas(w: number, h: number): HTMLCanvasElement {
+  const [canvas, ctx] = createCanvas(w, h);
+  const noise2 = createNoise2D(mulberry32(31415));
 
   const bands = [
-    { stop: 0.0, color: '#4d7c4f' },   // Surface topsoil / vegetation
-    { stop: 0.14, color: '#8f6c4a' },  // Upper sedimentary sandstone
-    { stop: 0.34, color: '#785a43' },  // Reddish siltstone
-    { stop: 0.56, color: '#5c534c' },  // Compressed limestone/shale
-    { stop: 0.78, color: '#424752' },  // Deep basaltic/granitic lower crust
-    { stop: 1.0, color: '#2b2f38' },   // Lithospheric base
+    { y0: 0.0, y1: 0.14, color: '#3b6a48' },
+    { y0: 0.14, y1: 0.30, color: '#78624d' },
+    { y0: 0.30, y1: 0.50, color: '#5c524b' },
+    { y0: 0.50, y1: 0.72, color: '#453e3b' },
+    { y0: 0.72, y1: 1.0, color: '#2c292b' },
   ];
-  const grad = ctx.createLinearGradient(0, 0, 0, h);
-  bands.forEach((b) => grad.addColorStop(b.stop, b.color));
-  ctx.fillStyle = grad;
-  ctx.fillRect(0, 0, w, h);
 
-  // Subtle wavy geological bedding lines
-  for (let row = 0; row < 16; row++) {
-    const baseY = (row / 16) * h;
-    ctx.strokeStyle = row % 2 === 0 ? 'rgba(255, 242, 224, 0.12)' : 'rgba(12, 16, 24, 0.18)';
-    ctx.lineWidth = Math.max(1, (2 + (row % 3)) * scale);
+  bands.forEach((b) => {
+    ctx.fillStyle = b.color;
+    ctx.fillRect(0, b.y0 * h, w, (b.y1 - b.y0) * h + 2);
+  });
+
+  // Natural undulating geological bedding lines
+  for (let i = 0; i < 24; i += 1) {
+    const baseY = (i / 24) * h;
+    ctx.strokeStyle = i % 2 === 0 ? 'rgba(255,235,205,0.09)' : 'rgba(10,12,18,0.22)';
+    ctx.lineWidth = 1.6;
     ctx.beginPath();
-    const step = Math.max(8, Math.round(16 * scale));
-    for (let x = 0; x <= w; x += step) {
-      const wave = Math.sin((x / w) * Math.PI * 4 + row) * 3.5 * scale;
+    for (let x = 0; x <= w; x += 6) {
+      const wave = noise2(x * 0.015, i * 0.42) * 7;
       if (x === 0) ctx.moveTo(x, baseY + wave);
       else ctx.lineTo(x, baseY + wave);
     }
     ctx.stroke();
   }
-
-  // Mineral speckle grain
-  const specks = Math.round(600 * Math.max(0.45, scale));
-  for (let i = 0; i < specks; i++) {
-    const x = hash2(i, 4.4) * w;
-    const y = hash2(i, 8.8) * h;
-    ctx.fillStyle = i % 2 === 0 ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.12)';
-    ctx.fillRect(x, y, Math.max(1, 2.2 * scale), Math.max(1, 1.5 * scale));
-  }
-
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  tex.wrapS = THREE.RepeatWrapping;
-  tex.wrapT = THREE.ClampToEdgeWrapping;
-  tex.anisotropy = maxAniso;
-  tex.needsUpdate = true;
-  return tex;
+  return canvas;
 }
 
-function createSunSurfaceTexture(maxAniso: number, scale: number): THREE.CanvasTexture {
-  const size = Math.round(512 * scale);
-  const canvas = document.createElement('canvas');
-  canvas.width = size;
-  canvas.height = size;
-  const ctx = canvas.getContext('2d')!;
+/** Smooth per-pixel solar photosphere granulation texture. */
+function buildSunCanvas(size: number): HTMLCanvasElement {
+  const gen = 256;
+  const [small, sCtx] = createCanvas(gen, gen);
+  const img = sCtx.createImageData(gen, gen);
+  const d = img.data;
+  const noise3 = createNoise3D(mulberry32(9999));
 
-  ctx.fillStyle = '#f59e0b';
-  ctx.fillRect(0, 0, size, size);
+  for (let py = 0; py < gen; py += 1) {
+    const v = (py / gen) * Math.PI * 2;
+    const cy = Math.cos(v);
+    const sy = Math.sin(v);
+    for (let px = 0; px < gen; px += 1) {
+      const u = (px / gen) * Math.PI * 2;
+      const cx = Math.cos(u);
+      const sx = Math.sin(u);
+      const gran = 0.5 + 0.5 * fbm3D(noise3, cx * 2.8, sx * 2.8, cy * 2.8 + sy * 0.8, 4);
+      const flare = Math.pow(Math.max(0, gran), 1.3);
 
-  const granules = Math.round(140 * Math.max(0.5, scale));
-  for (let i = 0; i < granules; i++) {
-    const cx = hash2(i, 31.1) * size;
-    const cy = hash2(i, 41.7) * size;
-    const r = (12 + hash2(i, 53.3) * 38) * scale;
-    const g = ctx.createRadialGradient(cx, cy, 1, cx, cy, r);
-    if (i % 4 === 0) {
-      g.addColorStop(0, 'rgba(255, 253, 224, 0.95)');
-      g.addColorStop(0.5, 'rgba(253, 224, 71, 0.55)');
-      g.addColorStop(1, 'rgba(245, 158, 11, 0)');
-    } else {
-      g.addColorStop(0, 'rgba(234, 88, 12, 0.62)');
-      g.addColorStop(1, 'rgba(245, 158, 11, 0)');
+      const idx = (py * gen + px) * 4;
+      d[idx] = Math.round(235 + flare * 20);
+      d[idx + 1] = Math.round(125 + flare * 120);
+      d[idx + 2] = Math.round(22 + Math.pow(flare, 2.2) * 165);
+      d[idx + 3] = 255;
     }
-    ctx.fillStyle = g;
-    ctx.beginPath();
-    ctx.arc(cx, cy, r, 0, Math.PI * 2);
-    ctx.fill();
   }
+  sCtx.putImageData(img, 0, 0);
 
+  const [out, outCtx] = createCanvas(size, size);
+  outCtx.imageSmoothingEnabled = true;
+  outCtx.imageSmoothingQuality = 'high';
+  outCtx.drawImage(small, 0, 0, size, size);
+  return out;
+}
+
+function configureTexture(
+  canvas: HTMLCanvasElement,
+  isColor: boolean,
+  repeat: boolean = false
+): THREE.CanvasTexture {
   const tex = new THREE.CanvasTexture(canvas);
-  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.colorSpace = isColor ? THREE.SRGBColorSpace : THREE.NoColorSpace;
   tex.wrapS = THREE.RepeatWrapping;
-  tex.wrapT = THREE.RepeatWrapping;
-  tex.anisotropy = maxAniso;
+  tex.wrapT = repeat ? THREE.RepeatWrapping : THREE.ClampToEdgeWrapping;
+  tex.anisotropy = 8;
+  tex.minFilter = THREE.LinearMipmapLinearFilter;
+  tex.magFilter = THREE.LinearFilter;
+  tex.generateMipmaps = true;
   tex.needsUpdate = true;
   return tex;
 }
 
-function createGlowSpriteTexture(): THREE.CanvasTexture {
-  const size = 128;
-  const canvas = document.createElement('canvas');
-  canvas.width = size;
-  canvas.height = size;
-  const ctx = canvas.getContext('2d')!;
+function loadImageWithCors(url: string, signal?: AbortSignal): Promise<HTMLImageElement | null> {
+  return new Promise((resolve) => {
+    if (signal?.aborted) {
+      resolve(null);
+      return;
+    }
+    const img = new Image();
+    img.crossOrigin = 'anonymous';
+    const onAbort = () => {
+      img.onload = null;
+      img.onerror = null;
+      resolve(null);
+    };
+    signal?.addEventListener('abort', onAbort, { once: true });
+    img.onload = () => {
+      signal?.removeEventListener('abort', onAbort);
+      resolve(img);
+    };
+    img.onerror = () => {
+      signal?.removeEventListener('abort', onAbort);
+      resolve(null);
+    };
+    img.src = url;
+  });
+}
 
-  const g = ctx.createRadialGradient(size / 2, size / 2, 0, size / 2, size / 2, size / 2);
-  g.addColorStop(0.0, 'rgba(255, 255, 255, 1)');
-  g.addColorStop(0.22, 'rgba(255, 255, 255, 0.72)');
-  g.addColorStop(0.55, 'rgba(255, 255, 255, 0.18)');
-  g.addColorStop(1.0, 'rgba(255, 255, 255, 0)');
-  ctx.fillStyle = g;
-  ctx.fillRect(0, 0, size, size);
+function drawImageToCanvasTexture(
+  tex: THREE.CanvasTexture,
+  img: HTMLImageElement,
+  targetW: number,
+  targetH: number,
+  invertGrayscale: boolean = false
+): void {
+  const canvas = tex.image as HTMLCanvasElement;
+  canvas.width = targetW;
+  canvas.height = targetH;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return;
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = 'high';
+  ctx.drawImage(img, 0, 0, targetW, targetH);
 
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.colorSpace = THREE.SRGBColorSpace;
+  if (invertGrayscale) {
+    // NASA earth-water.png is bright on water & dark on land; invert into roughness (low on ocean, high on land)
+    try {
+      const imgData = ctx.getImageData(0, 0, targetW, targetH);
+      const data = imgData.data;
+      for (let i = 0; i < data.length; i += 4) {
+        const water = data[i]; // 255 = ocean, 0 = land
+        // Map ocean -> ~34 (0.13 glossy), land -> ~222 (0.87 matte)
+        const rough = Math.round(222 - (water / 255) * 188);
+        data[i] = rough;
+        data[i + 1] = rough;
+        data[i + 2] = rough;
+        data[i + 3] = 255;
+      }
+      ctx.putImageData(imgData, 0, 0);
+    } catch {
+      // Cross-origin readback blocked; keep existing procedural roughness map
+      return;
+    }
+  }
   tex.needsUpdate = true;
-  return tex;
+}
+
+function buildGlowSpriteCanvas(size: number): HTMLCanvasElement {
+  const [canvas, ctx] = createCanvas(size, size);
+  const half = size / 2;
+  const grad = ctx.createRadialGradient(half, half, 0, half, half, half);
+  grad.addColorStop(0, 'rgba(255, 255, 255, 1)');
+  grad.addColorStop(0.22, 'rgba(255, 255, 255, 0.72)');
+  grad.addColorStop(0.55, 'rgba(255, 255, 255, 0.18)');
+  grad.addColorStop(1, 'rgba(255, 255, 255, 0)');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, size, size);
+  return canvas;
 }
 
 export function createPlanetLabTextures(
-  renderer: THREE.WebGLRenderer,
-  options?: PlanetLabTextureOptions
+  renderer?: THREE.WebGLRenderer,
+  options?: { textureScale?: number; maxAnisotropy?: number }
 ): PlanetLabTextureBundle {
-  const scale = Math.max(0.35, Math.min(1, options?.textureScale ?? 1));
-  const capAniso = options?.maxAnisotropy ?? 8;
-  const maxAniso = Math.min(capAniso, renderer.capabilities.getMaxAnisotropy() || 1);
-  const earthDayMap = createEarthDayTexture(maxAniso, scale);
-  const earthRoughnessMap = createEarthRoughnessTexture(maxAniso, scale);
-  const earthBumpMap = createEarthBumpTexture(maxAniso, scale);
-  const earthNightMap = createEarthNightLightsTexture(maxAniso, scale);
-  const earthCloudsMap = createEarthCloudsTexture(maxAniso, scale);
-  const magmaMap = createMagmaTexture(maxAniso, scale);
-  const strataMap = createRockStrataTexture(maxAniso, scale);
-  const sunMap = createSunSurfaceTexture(maxAniso, scale);
-  const glowSprite = createGlowSpriteTexture();
+  const texScale = Math.max(0.5, Math.min(1, options?.textureScale ?? 1));
+  const maxAniso = Math.max(
+    1,
+    Math.min(
+      options?.maxAnisotropy ?? 8,
+      renderer?.capabilities?.getMaxAnisotropy?.() ?? 8
+    )
+  );
+  const initW = Math.round(1024 * texScale);
+  const initH = Math.round(512 * texScale);
+  const hiW = Math.round(2048 * texScale);
+  const hiH = Math.round(1024 * texScale);
+
+  const [dayCanvas] = createCanvas(initW, initH);
+  const [roughCanvas] = createCanvas(initW, initH);
+  const [bumpCanvas] = createCanvas(initW, initH);
+  const [nightCanvas] = createCanvas(initW, initH);
+
+  paintProceduralEarthMaps(dayCanvas, roughCanvas, bumpCanvas, nightCanvas);
+
+  const earthDayMap = configureTexture(dayCanvas, true);
+  earthDayMap.anisotropy = maxAniso;
+  const earthRoughnessMap = configureTexture(roughCanvas, false);
+  earthRoughnessMap.anisotropy = maxAniso;
+  const earthBumpMap = configureTexture(bumpCanvas, false);
+  earthBumpMap.anisotropy = maxAniso;
+  const earthNightMap = configureTexture(nightCanvas, true);
+  earthNightMap.anisotropy = maxAniso;
+  const earthCloudsMap = configureTexture(buildSmoothCloudsCanvas(initW, initH), true);
+  earthCloudsMap.anisotropy = maxAniso;
+  const magmaMap = configureTexture(buildMagmaCanvas(Math.round(512 * texScale)), true, true);
+  const strataMap = configureTexture(buildStrataCanvas(Math.round(512 * texScale), Math.round(256 * texScale)), true, true);
+  const sunMap = configureTexture(buildSunCanvas(Math.round(512 * texScale)), true, true);
+  const glowSprite = configureTexture(buildGlowSpriteCanvas(128), true, false);
+
+  let upgraded = false;
+
+  const upgradeWithNaturalEarth = async (signal?: AbortSignal): Promise<boolean> => {
+    if (upgraded) return false;
+    upgraded = true;
+    let changed = false;
+
+    // 1. Try real NASA Blue Marble + Black Marble + SRTM + Water satellite photography first
+    try {
+      const [dayImg, nightImg, topoImg, waterImg] = await Promise.all([
+        loadImageWithCors(NASA_EARTH_DAY_URL, signal),
+        loadImageWithCors(NASA_EARTH_NIGHT_URL, signal),
+        loadImageWithCors(NASA_EARTH_TOPOLOGY_URL, signal),
+        loadImageWithCors(NASA_EARTH_WATER_URL, signal),
+      ]);
+      if (signal?.aborted) return false;
+
+      if (dayImg) {
+        drawImageToCanvasTexture(earthDayMap, dayImg, hiW, hiH);
+        changed = true;
+      }
+      if (nightImg) {
+        drawImageToCanvasTexture(earthNightMap, nightImg, hiW, hiH);
+        changed = true;
+      }
+      if (topoImg) {
+        drawImageToCanvasTexture(earthBumpMap, topoImg, initW, initH);
+        changed = true;
+      }
+      if (waterImg) {
+        drawImageToCanvasTexture(earthRoughnessMap, waterImg, initW, initH, true);
+        changed = true;
+      }
+      if (dayImg) {
+        return changed;
+      }
+    } catch {
+      // Fall through to local Natural Earth vector upgrade
+    }
+
+    // 2. Offline / fallback: repaint with crisp Natural Earth TopoJSON from local server
+    try {
+      const res = await fetch('/api/world-atlas-lite', { signal });
+      if (!res.ok || signal?.aborted) return changed;
+      const topo = (await res.json()) as Topology;
+      if (signal?.aborted || !topo?.objects) return changed;
+      const objKey = topo.objects.land ? 'land' : Object.keys(topo.objects)[0];
+      if (!objKey) return changed;
+      const geo = feature(topo, topo.objects[objKey]);
+      paintProceduralEarthMaps(dayCanvas, roughCanvas, bumpCanvas, nightCanvas, geo);
+      earthDayMap.needsUpdate = true;
+      earthRoughnessMap.needsUpdate = true;
+      earthBumpMap.needsUpdate = true;
+      earthNightMap.needsUpdate = true;
+      return true;
+    } catch {
+      return changed;
+    }
+  };
 
   return {
     earthDayMap,
@@ -752,6 +823,7 @@ export function createPlanetLabTextures(
     strataMap,
     sunMap,
     glowSprite,
+    upgradeWithNaturalEarth,
     dispose: () => {
       earthDayMap.dispose();
       earthRoughnessMap.dispose();
