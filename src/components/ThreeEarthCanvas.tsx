@@ -232,6 +232,7 @@ interface EarthShaderUniforms {
   uWaterReady: { value: number };
   uCoastSdfMap: { value: THREE.Texture };
   uCoastSdfReady: { value: number };
+  uCoastSdfSize: { value: THREE.Vector2 };
   uTopoMap: { value: THREE.Texture };
   uTopoReady: { value: number };
   uWavesEnabled: { value: number };
@@ -531,6 +532,7 @@ export function ThreeEarthCanvas({
       uWaterReady: { value: 0 },
       uCoastSdfMap: { value: fallbackCoastSdf },
       uCoastSdfReady: { value: 0 },
+      uCoastSdfSize: { value: new THREE.Vector2(1024, 512) },
       uTopoMap: { value: fallbackTopoMap },
       uTopoReady: { value: 0 },
       uWavesEnabled: { value: stateRef.current.showOceanWaves ? 1 : 0 },
@@ -565,6 +567,7 @@ export function ThreeEarthCanvas({
       shader.uniforms.uWaterReady = earthUniforms.uWaterReady;
       shader.uniforms.uCoastSdfMap = earthUniforms.uCoastSdfMap;
       shader.uniforms.uCoastSdfReady = earthUniforms.uCoastSdfReady;
+      shader.uniforms.uCoastSdfSize = earthUniforms.uCoastSdfSize;
       shader.uniforms.uTopoMap = earthUniforms.uTopoMap;
       shader.uniforms.uTopoReady = earthUniforms.uTopoReady;
       shader.uniforms.uWavesEnabled = earthUniforms.uWavesEnabled;
@@ -618,6 +621,7 @@ export function ThreeEarthCanvas({
         uniform float uWaterReady;
         uniform sampler2D uCoastSdfMap;
         uniform float uCoastSdfReady;
+        uniform vec2 uCoastSdfSize;
         uniform sampler2D uTopoMap;
         uniform float uTopoReady;
         uniform float uWavesEnabled;
@@ -627,53 +631,112 @@ export function ThreeEarthCanvas({
         uniform int uTurmoilCount;
         varying vec2 vEarthUv;
         varying vec3 vObjPos;
+
+        // 4-tap hardware-accelerated uniform Cubic B-Spline texture lookup.
+        // Guarantees C2-continuous curvature so ocean wave contours remain completely smooth and rounded
+        // with zero sharp corners, polygonal edges, or texel grid artifacts at any zoom level.
+        vec4 sampleCoastSdfCubic(sampler2D tex, vec2 uv, vec2 texSize) {
+          vec2 tc = uv * texSize - 0.5;
+          vec2 f = fract(tc);
+          vec2 i = floor(tc);
+          vec2 f2 = f * f;
+          vec2 f3 = f2 * f;
+
+          vec2 w0 = (1.0 - 3.0 * f + 3.0 * f2 - f3) / 6.0;
+          vec2 w1 = (4.0 - 6.0 * f2 + 3.0 * f3) / 6.0;
+          vec2 w2 = (1.0 + 3.0 * f + 3.0 * f2 - 3.0 * f3) / 6.0;
+          vec2 w3 = f3 / 6.0;
+
+          vec2 s0 = w0 + w1;
+          vec2 s1 = w2 + w3;
+          vec2 t0 = (i - 0.5 + w1 / s0) / texSize;
+          vec2 t1 = (i + 1.5 + w3 / s1) / texSize;
+
+          return (texture2D(tex, vec2(t0.x, t0.y)) * s0.x +
+                  texture2D(tex, vec2(t1.x, t0.y)) * s1.x) * s0.y +
+                 (texture2D(tex, vec2(t0.x, t1.y)) * s0.x +
+                  texture2D(tex, vec2(t1.x, t1.y)) * s1.x) * s1.y;
+        }
         ` + shader.fragmentShader;
 
       shader.fragmentShader = shader.fragmentShader.replace(
         '#include <color_fragment>',
         `
         #include <color_fragment>
-        vec4 coastSdf = uCoastSdfReady > 0.5
+        // Crisp bilinear ocean mask preserves exact shoreline termination;
+        // C2 cubic B-spline distance & shoaling channels make every wave line silky and rounded.
+        vec4 coastSdfCrisp = uCoastSdfReady > 0.5
           ? texture2D(uCoastSdfMap, vEarthUv)
           : vec4(0.5, 1.0, 0.0, 1.0);
-        float coastDist = coastSdf.r;
-        float sdfOcean = coastSdf.g;
-        float shoalEnv = coastSdf.b;
+        vec4 coastSdfSmooth = uCoastSdfReady > 0.5
+          ? sampleCoastSdfCubic(uCoastSdfMap, vEarthUv, uCoastSdfSize)
+          : coastSdfCrisp;
+        float coastDist = coastSdfSmooth.r;
+        float sdfOcean = coastSdfCrisp.g;
+        float shoalEnv = coastSdfSmooth.b;
         float wMask = uWaterReady > 0.5 ? texture2D(uWaterMap, vEarthUv).r : 1.0;
         float isOcean = uCoastSdfReady > 0.5
           ? smoothstep(0.38, 0.72, sdfOcean)
           : smoothstep(0.32, 0.68, wMask);
 
-        // 1. Faint Topographical Bathymetric Wave Contours Moving Towards Every Shoreline
-        //    Strictly terminates at beaches, islands, and borders — zero ocean blobs.
+        // 1. Smooth, Rounded Flowing Ocean Wave Contours Gliding Toward Every Coastline
+        //    Strictly terminates cleanly at beaches, islands, and borders — zero sharp corners.
         if (uWavesEnabled > 0.5 && isOcean > 0.02) {
           vec3 unitPos = normalize(vObjPos);
-          // Strict coastal termination mask (vanishes cleanly at the beach line)
+          // Soft coastal termination mask (vanishes fluidly right along the beach line)
           float shoreTermination = uCoastSdfReady > 0.5
-            ? smoothstep(0.002, 0.015, coastDist) * isOcean
+            ? smoothstep(0.002, 0.020, coastDist) * isOcean
             : isOcean;
 
-          // Seamless 3D spherical harmonic perturbation that decays to zero at the beach
-          // so coastal contours faithfully trace real shorelines while deep-water contours undulate gently
-          float warpHarmonic =
-            sin(unitPos.x * 11.0 + unitPos.y * 7.0 + unitPos.z * 9.0) * 0.55 +
-            cos(unitPos.x * 19.0 - unitPos.z * 16.0 + unitPos.y * 13.0) * 0.30 +
-            sin(unitPos.y * 27.0 + unitPos.x * 15.0 - unitPos.z * 21.0) * 0.15;
-          float organicWarp = warpHarmonic * 0.016 * smoothstep(0.014, 0.24, coastDist);
+          // Low-frequency, gently animated 3D spherical swell drift:
+          // breathes fluidly in open water and aligns smoothly parallel to every shoreline near coast.
+          float swellA = sin(unitPos.x * 5.2 + unitPos.y * 3.8 + unitPos.z * 4.6 - uTime * 0.14);
+          float swellB = cos(unitPos.x * 8.4 - unitPos.z * 7.2 + unitPos.y * 5.6 + uTime * 0.11);
+          float swellC = sin(unitPos.y * 11.2 - unitPos.x * 6.8 + unitPos.z * 7.9 - uTime * 0.09);
+          float organicWarp = (swellA * 0.56 + swellB * 0.30 + swellC * 0.14)
+            * 0.013 * smoothstep(0.024, 0.30, coastDist);
 
-          // Concave shoaling curve: wave contour spacing compresses naturally as waves approach beaches
-          float shoalDist = pow(max(coastDist, 0.0001), 0.70);
-          float calmPhase = (shoalDist + organicWarp) * 28.0 + uTime * 0.26;
+          // Singularity-free concave shoaling curve: wavelength compresses naturally as water
+          // shallows toward beaches while keeping a finite, smooth gradient all the way to shore.
+          float shoalDist = pow(coastDist + 0.018, 0.74) - pow(0.018, 0.74);
 
-          float fwCalm = max(fwidth(calmPhase), 0.02);
-          float minorContour = 1.0 - smoothstep(0.0, fwCalm * 1.15, abs(fract(calmPhase) - 0.5));
+          // Fluid shoreward flow with gentle ocean-swell surge cadence (always advancing smoothly)
+          float flowTime = uTime * 0.21 + sin(uTime * 0.42 - shoalDist * 7.5) * 0.042;
+          float calmPhase = (shoalDist + organicWarp) * 23.0 + flowTime;
 
+          // Asymmetric flowing-water crest profile:
+          // soft rounded shoreward leading edge + silky trailing water sheen behind each wave.
+          float fwCalm = max(fwidth(calmPhase), 0.018);
+          float aliasFade = 1.0 - smoothstep(0.24, 0.52, fwCalm);
+          float dMinor = fract(calmPhase) - 0.5;
+          float aaLead = clamp(fwCalm * 1.55, 0.048, 0.22);
+          float aaTrail = clamp(fwCalm * 2.35, 0.115, 0.34);
+          float minorCrest = pow(
+            clamp(smoothstep(-aaLead, 0.0, dMinor) * (1.0 - smoothstep(0.0, aaTrail, dMinor)), 0.0, 1.0),
+            0.85
+          ) * aliasFade;
+          float flowSheen = smoothstep(-0.02, 0.06, dMinor) * (1.0 - smoothstep(0.06, 0.36, dMinor)) * 0.24 * aliasFade;
+
+          // Broad primary ocean swell (1 in 3 waves carries a deeper harmonic highlight)
           float majorPhase = calmPhase * 0.333333;
           float fwMajor = max(fwidth(majorPhase), 0.012);
-          float majorContour = 1.0 - smoothstep(0.0, fwMajor * 1.15, abs(fract(majorPhase) - 0.5));
+          float majorAliasFade = 1.0 - smoothstep(0.24, 0.52, fwMajor);
+          float dMajor = fract(majorPhase) - 0.5;
+          float aaMajorLead = clamp(fwMajor * 1.60, 0.042, 0.20);
+          float aaMajorTrail = clamp(fwMajor * 2.45, 0.105, 0.32);
+          float majorCrest = smoothstep(-aaMajorLead, 0.0, dMajor)
+            * (1.0 - smoothstep(0.0, aaMajorTrail, dMajor))
+            * majorAliasFade;
+
+          // Whisper-soft coastal lap glow where incoming swells gently dissolve onto beaches
+          float shoreLap = smoothstep(0.042, 0.005, coastDist)
+            * smoothstep(0.0, 0.009, coastDist)
+            * (0.26 + 0.12 * sin(uTime * 1.15 + swellA * 2.2));
 
           // Delicate near-shore bathymetric emphasis tapering softly offshore
-          float calmLine = (minorContour * 0.55 + majorContour * 0.45) * mix(0.42, 1.0, shoalEnv);
+          float calmLine = (minorCrest * 0.58 + flowSheen + majorCrest * 0.38)
+            * mix(0.42, 1.0, shoalEnv)
+            + shoreLap * 0.42;
 
           // 24–48h Real-World News & Telemetry Ocean Turmoil Perturbations
           float turmoilCalmSuppress = 0.0;
@@ -702,11 +765,13 @@ export function ThreeEarthCanvas({
             turmoilCalmSuppress = max(turmoilCalmSuppress, envelope * 0.65);
 
             if (typeCode < 1.5) {
-              // TSUNAMI / OFFSHORE SEISMIC SEA: outward-propagating concentric shockwave rings
+              // TSUNAMI / OFFSHORE SEISMIC SEA: smooth outward-propagating concentric shockwave rings
               // that compress near shorelines and stop cleanly at the coast
-              float shockPhase = normR * 11.5 - uTime * 1.15 + shoalEnv * 2.0 + phaseOff;
+              float shockPhase = normR * 10.5 - uTime * 0.95 + shoalEnv * 1.85 + phaseOff;
               float fwShock = max(fwidth(shockPhase), 0.025);
-              float shockLine = 1.0 - smoothstep(0.0, fwShock * 1.3, abs(fract(shockPhase) - 0.5));
+              float dShock = fract(shockPhase) - 0.5;
+              float aaShock = clamp(fwShock * 1.65, 0.052, 0.28);
+              float shockLine = smoothstep(-aaShock, 0.0, dShock) * (1.0 - smoothstep(0.0, aaShock * 1.45, dShock));
               float epiFade = smoothstep(0.03, 0.14, normR);
               float w = shockLine * envelope * epiFade;
               turmoilLineAccum += w * 1.15;
@@ -715,16 +780,18 @@ export function ThreeEarthCanvas({
                 : vec3(0.22, 0.88, 0.96);
               turmoilTintAccum += tsunamiColor * w * 1.15;
             } else if (typeCode < 2.5) {
-              // CYCLONE / TYPHOON / HURRICANE: Coriolis logarithmic spiral vortex contours
+              // CYCLONE / TYPHOON / HURRICANE: smooth Coriolis logarithmic spiral vortex contours
               vec3 refUp = abs(centerDir.y) > 0.92 ? vec3(1.0, 0.0, 0.0) : vec3(0.0, 1.0, 0.0);
               vec3 e1 = normalize(cross(refUp, centerDir));
               vec3 e2 = cross(centerDir, e1);
               vec3 rel = unitPos - centerDir * cosAng;
               float theta = atan(dot(rel, e2), dot(rel, e1));
               float eyeMask = smoothstep(0.05, 0.18, normR);
-              float spiralPhase = normR * 9.0 - spinDir * (theta / 6.2831853) * 3.0 - uTime * 0.62 + phaseOff;
+              float spiralPhase = normR * 8.5 - spinDir * (theta / 6.2831853) * 3.0 - uTime * 0.54 + phaseOff;
               float fwSpiral = max(fwidth(spiralPhase), 0.028);
-              float spiralLine = 1.0 - smoothstep(0.0, fwSpiral * 1.28, abs(fract(spiralPhase) - 0.5));
+              float dSpiral = fract(spiralPhase) - 0.5;
+              float aaSpiral = clamp(fwSpiral * 1.65, 0.055, 0.28);
+              float spiralLine = smoothstep(-aaSpiral, 0.0, dSpiral) * (1.0 - smoothstep(0.0, aaSpiral * 1.45, dSpiral));
               float w = spiralLine * envelope * eyeMask;
               turmoilLineAccum += w * 1.05;
               vec3 cycloneColor = uThemeMode > 0.5 && uThemeMode < 1.5
@@ -732,10 +799,13 @@ export function ThreeEarthCanvas({
                 : vec3(0.98, 0.68, 0.28);
               turmoilTintAccum += cycloneColor * w * 1.05;
             } else {
-              // STORM SURGE / MARINE GALE: amplified, faster-approaching compressed coastal wave trains
-              float surgePhase = (shoalDist + organicWarp * 1.35) * 44.0 + uTime * 0.92 + phaseOff;
+              // STORM SURGE / MARINE GALE: amplified, smoother faster-approaching coastal wave trains
+              float surgePhase = (shoalDist + organicWarp * 1.25) * 36.0 + uTime * 0.72 + phaseOff;
               float fwSurge = max(fwidth(surgePhase), 0.024);
-              float surgeLine = 1.0 - smoothstep(0.0, fwSurge * 1.25, abs(fract(surgePhase) - 0.5));
+              float dSurge = fract(surgePhase) - 0.5;
+              float aaSurgeLead = clamp(fwSurge * 1.55, 0.048, 0.24);
+              float aaSurgeTrail = clamp(fwSurge * 2.25, 0.105, 0.34);
+              float surgeLine = smoothstep(-aaSurgeLead, 0.0, dSurge) * (1.0 - smoothstep(0.0, aaSurgeTrail, dSurge));
               float w = surgeLine * envelope * mix(0.65, 1.15, shoalEnv);
               turmoilLineAccum += w * 0.95;
               vec3 surgeColor = uThemeMode > 0.5 && uThemeMode < 1.5
@@ -749,7 +819,7 @@ export function ThreeEarthCanvas({
           vec3 calmLineColor = uThemeMode > 1.5
             ? vec3(0.68, 0.88, 0.98)
             : (uThemeMode > 0.5 ? vec3(0.09, 0.38, 0.56) : vec3(0.38, 0.78, 0.96));
-          float calmOpacity = uThemeMode > 1.5 ? 0.24 : (uThemeMode > 0.5 ? 0.22 : 0.25);
+          float calmOpacity = uThemeMode > 1.5 ? 0.26 : (uThemeMode > 0.5 ? 0.23 : 0.27);
 
           float finalCalmStrength = calmLine * (1.0 - turmoilCalmSuppress) * calmOpacity * shoreTermination;
           diffuseColor.rgb = mix(diffuseColor.rgb, calmLineColor, clamp(finalCalmStrength, 0.0, 0.42));
@@ -1164,6 +1234,7 @@ export function ThreeEarthCanvas({
         }
         coastSdfTex = nextTex;
         earthUniforms.uCoastSdfMap.value = coastSdfTex;
+        earthUniforms.uCoastSdfSize.value.set(sdfW, sdfH);
         earthUniforms.uCoastSdfReady.value = 1;
         requestRender();
       };

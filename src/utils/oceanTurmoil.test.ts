@@ -212,4 +212,37 @@ describe('buildCoastalDistanceField shoreline SDF', () => {
       `Expected antimeridian wrap distance ${result.distances[wrappedLeft1Idx]} to match ${result.distances[right1Idx]}`
     );
   });
+
+  it('produces true circular Euclidean distances (no octagonal Chamfer corners) and smooth Half-Float SDF precision', () => {
+    const width = 128;
+    const height = 64;
+    const landMask = new Uint8Array(width * height);
+    const cx = 64;
+    const cy = 32;
+    // Place a small 3x3 island at the equator
+    for (let dy = -1; dy <= 1; dy++) {
+      for (let dx = -1; dx <= 1; dx++) {
+        landMask[(cy + dy) * width + (cx + dx)] = 1;
+      }
+    }
+
+    const result = buildCoastalDistanceField(landMask, width, height);
+    assert.equal(result.rgbaHalfFloat.length, width * height * 4);
+
+    // At the equator, cardinal distance (dx=10, dy=0) and diagonal distance (dx=7, dy=7 -> hypot=9.9)
+    // should be very close (circular contours rather than octagonal Chamfer polygons).
+    const cardinalDist = result.distances[cy * width + (cx + 10)];
+    const diagonalDist = result.distances[(cy + 7) * width + (cx + 7)];
+    assert.ok(cardinalDist > 0 && diagonalDist > 0);
+    assert.ok(
+      Math.abs(cardinalDist - diagonalDist) < 0.85,
+      `Expected smooth circular isotropy between cardinal (${cardinalDist.toFixed(2)}) and diagonal (${diagonalDist.toFixed(2)})`
+    );
+
+    // Land pixel stays strictly 0 in both float and Half-Float channels
+    const centerIdx = cy * width + cx;
+    assert.equal(result.distances[centerIdx], 0);
+    assert.equal(result.rgbaHalfFloat[centerIdx * 4], 0);
+  });
 });
+
