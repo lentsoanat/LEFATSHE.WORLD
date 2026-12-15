@@ -23,13 +23,19 @@ export function TradePartnerArcs({
   project,
 }: TradePartnerArcsProps) {
   const start = project([originLon, originLat]);
-  if (!start || partners.length === 0) return null;
+  if (!start || !Number.isFinite(start[0]) || !Number.isFinite(start[1]) || partners.length === 0) {
+    return null;
+  }
 
   return (
-    <g data-testid="trade-partner-arcs" aria-label={`Top export partners of ${originName}`}>
+    <g
+      data-testid="trade-partner-arcs"
+      aria-label={`Top export partners of ${originName}`}
+      pointerEvents="none"
+    >
       {partners.map((partner) => {
         const end = project([partner.lon, partner.lat]);
-        if (!end) return null;
+        if (!end || !Number.isFinite(end[0]) || !Number.isFinite(end[1])) return null;
         const midX = (start[0] + end[0]) / 2;
         const midY = Math.min(start[1], end[1]) - 28 - partner.sharePct * 0.35;
         return (

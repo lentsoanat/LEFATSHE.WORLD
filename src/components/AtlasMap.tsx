@@ -4065,6 +4065,12 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
                 originLat={originLatLng[0]}
                 partners={partners}
                 project={(lonLat) => {
+                  if (projectionMode === '3d') {
+                    const centerLonLat: [number, number] = [-rotation3d[0], -rotation3d[1]];
+                    if (geoDistance(lonLat, centerLonLat) > Math.PI / 2 - 0.04) {
+                      return null;
+                    }
+                  }
                   const point = projection(lonLat);
                   return point ? [point[0], point[1]] : null;
                 }}

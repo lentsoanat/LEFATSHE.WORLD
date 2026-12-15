@@ -1030,7 +1030,7 @@ export async function createExpressApp(options?: {
   const COUNTRY_INDICATORS_TTL = 1000 * 60 * 60 * 6; // 6 hours
 
   app.get('/api/country-indicators/:iso3', async (req, res) => {
-    const upper = sanitizeShortString(req.params.iso3, 3).toUpperCase();
+    const upper = sanitizeShortString(req.params.iso3, 16).toUpperCase();
     if (!/^[A-Z]{3}$/.test(upper)) {
       res.status(400).json({ error: 'Valid 3-letter ISO3 country code is required.' });
       return;
@@ -1137,11 +1137,11 @@ export async function createExpressApp(options?: {
     res.setHeader('Cache-Control', 'public, max-age=60, s-maxage=300');
 
     if (!hasAtlasParams) {
-      const landingUrl = `${origin}/`;
+      const landingUrl = escapeHtml(`${origin}/`);
       const title = 'LEFATSHE.WORLD — Interactive World Data Atlas';
       const description =
         'Explore economies, populations, trade routes, weather hazards, and local news on one interactive 2D & 3D world map.';
-      const image = `${origin}/og.png`;
+      const image = escapeHtml(`${origin}/og.png`);
       res.send(`<!doctype html><html><head>
 <meta charset="utf-8"/>
 <title>${title}</title>
@@ -1701,11 +1701,20 @@ export async function createExpressApp(options?: {
   });
 
   app.get('/api/country-dossier/:iso3', async (req, res) => {
-    const iso3 = sanitizeShortString(req.params.iso3, 8).toUpperCase();
+    const iso3 = sanitizeShortString(req.params.iso3, 16).toUpperCase();
     const countryName = sanitizeShortString(req.query.name, 100);
     const officialName = sanitizeShortString(req.query.officialName, 140);
-    const lat = Number(req.query.lat);
-    const lon = Number(req.query.lon);
+    const rawLat = typeof req.query.lat === 'string' ? req.query.lat.trim() : '';
+    const rawLon = typeof req.query.lon === 'string' ? req.query.lon.trim() : '';
+    const lat = rawLat !== '' ? Number(rawLat) : NaN;
+    const lon = rawLon !== '' ? Number(rawLon) : NaN;
+    const hasCoords =
+      Number.isFinite(lat) &&
+      Number.isFinite(lon) &&
+      lat >= -90 &&
+      lat <= 90 &&
+      lon >= -180 &&
+      lon <= 180;
     const force = req.query.refresh === '1';
 
     if (!/^[A-Z]{2,3}$/.test(iso3) || !countryName) {
@@ -1713,7 +1722,10 @@ export async function createExpressApp(options?: {
       return;
     }
 
-    const cached = dossierCache.get(iso3);
+    const cacheKey = hasCoords
+      ? `${iso3}:${lat.toFixed(1)},${lon.toFixed(1)}`
+      : `${iso3}:no-weather`;
+    const cached = dossierCache.get(cacheKey);
     if (!force && cached && Date.now() - cached.ts < DOSSIER_CACHE_TTL) {
       res.json(cached.data);
       return;
@@ -1721,9 +1733,7 @@ export async function createExpressApp(options?: {
 
     const [wikiRes, weatherRes] = await Promise.allSettled([
       fetchWikipediaSummary(countryName, officialName || undefined),
-      Number.isFinite(lat) && Number.isFinite(lon)
-        ? fetchOpenMeteoWeather(lat, lon)
-        : Promise.resolve(null),
+      hasCoords ? fetchOpenMeteoWeather(lat, lon) : Promise.resolve(null),
     ]);
 
     const payload = {
@@ -1733,8 +1743,8 @@ export async function createExpressApp(options?: {
       fetchedAt: new Date().toISOString(),
     };
 
-    dossierCache.delete(iso3);
-    setBoundedCache(dossierCache, iso3, { data: payload, ts: Date.now() }, 260);
+    dossierCache.delete(cacheKey);
+    setBoundedCache(dossierCache, cacheKey, { data: payload, ts: Date.now() }, 260);
     res.json(payload);
   });
 
@@ -2676,12 +2686,20 @@ export async function createExpressApp(options?: {
   }
 
   app.get('/api/official-stats/:iso3', async (req, res) => {
-    const rawIso3 = sanitizeShortString(req.params.iso3, 3).toUpperCase();
+    const rawIso3 = sanitizeShortString(req.params.iso3, 16).toUpperCase();
     if (!/^[A-Z]{3}$/.test(rawIso3)) {
       res.status(400).json({ error: 'Valid 3-letter ISO country code is required.' });
       return;
     }
-    const rawCcn3 = sanitizeShortString(req.query.ccn3, 4);
+    const forceRefresh = req.query.refresh === '1';
+
+    const cached = officialStatsCache.get(rawIso3);
+    if (!forceRefresh && cached && Date.now() - cached.ts < OFFICIAL_STATS_TTL_MS) {
+      res.json(cached.data);
+      return;
+    }
+
+    const rawCcn3 = sanitizeShortString(req.query.ccn3, 8);
     let m49Code = /^\d{1,3}$/.test(rawCcn3) ? String(Number(rawCcn3)) : null;
     if (!m49Code) {
       try {
@@ -2696,13 +2714,6 @@ export async function createExpressApp(options?: {
       } catch {
         // UNSD stays empty when no numeric area code can be resolved.
       }
-    }
-    const forceRefresh = req.query.refresh === '1';
-
-    const cached = officialStatsCache.get(rawIso3);
-    if (!forceRefresh && cached && Date.now() - cached.ts < OFFICIAL_STATS_TTL_MS) {
-      res.json(cached.data);
-      return;
     }
 
     try {
@@ -2939,7 +2950,7 @@ export async function createExpressApp(options?: {
   }
 
   app.get('/api/country-live-feed', async (req, res) => {
-    const rawIso3 = sanitizeShortString(req.query.iso3, 3).toUpperCase();
+    const rawIso3 = sanitizeShortString(req.query.iso3, 16).toUpperCase();
     const countryName = sanitizeShortString(req.query.name, 70);
     const forceRefresh = req.query.refresh === '1';
 
@@ -3724,12 +3735,14 @@ export async function createExpressApp(options?: {
   }
 
   app.get('/api/radio/stations', async (req, res) => {
-    const iso2 = sanitizeShortString(req.query.iso2, 2).toUpperCase();
-    const iso3 = sanitizeShortString(req.query.iso3, 3).toUpperCase();
+    const rawIso2 = sanitizeShortString(req.query.iso2, 16).toUpperCase();
+    const rawIso3 = sanitizeShortString(req.query.iso3, 16).toUpperCase();
+    const iso2 = /^[A-Z]{2}$/.test(rawIso2) ? rawIso2 : '';
+    const iso3 = /^[A-Z]{3}$/.test(rawIso3) ? rawIso3 : '';
     const countryName = sanitizeShortString(req.query.name, 80) || iso2 || iso3;
     const force = req.query.refresh === '1';
 
-    if (!/^[A-Z]{2}$/.test(iso2) && !countryName) {
+    if (!iso2 && !countryName) {
       res.status(400).json({ error: 'Valid country ISO2 code or name is required.' });
       return;
     }
@@ -3860,10 +3873,14 @@ export async function createExpressApp(options?: {
     const controller = new AbortController();
     const connectTimer = setTimeout(() => controller.abort(), 11_000);
     let clientClosed = false;
-    req.on('close', () => {
-      clientClosed = true;
-      clearTimeout(connectTimer);
-      controller.abort();
+    let activeNodeStream: Readable | null = null;
+    res.on('close', () => {
+      if (!res.writableEnded) {
+        clientClosed = true;
+        clearTimeout(connectTimer);
+        controller.abort();
+        activeNodeStream?.destroy();
+      }
     });
 
     try {
@@ -3935,11 +3952,9 @@ export async function createExpressApp(options?: {
       res.flushHeaders?.();
 
       const nodeStream = Readable.fromWeb(upstream.body as unknown as NodeWebReadableStream);
+      activeNodeStream = nodeStream;
       nodeStream.on('error', () => {
         if (!res.writableEnded) res.end();
-      });
-      req.on('close', () => {
-        nodeStream.destroy();
       });
       nodeStream.pipe(res);
     } catch (err) {
@@ -4279,7 +4294,7 @@ export async function createExpressApp(options?: {
     const topic = sanitizeShortString(req.query.topic, 32) || 'landmarks';
     const customQuery = sanitizeShortString(req.query.q, 120);
     const latitude = clampNumber(req.query.lat, -90, 90);
-    const longitude = clampNumber(req.query.lng, -180, 180);
+    const longitude = clampNumber(req.query.lng ?? req.query.lon, -180, 180);
 
     if (!countryName) {
       res.status(400).json({ error: 'Country name is required.' });

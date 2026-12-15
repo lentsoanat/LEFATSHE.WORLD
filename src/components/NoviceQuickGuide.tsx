@@ -1,3 +1,4 @@
+import { useEffect } from 'react';
 import { Compass, Globe2, HelpCircle, Layers, MapPin, Radio, Search, X } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
 import type { CountryMetadata } from '../types/atlas';
@@ -132,6 +133,17 @@ export function QuickHelpDialog({
   onPickCountry,
   onClose,
 }: QuickHelpDialogProps) {
+  useEffect(() => {
+    if (!open) return;
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [open, onClose]);
+
   return (
     <AnimatePresence>
       {open && (
