@@ -610,32 +610,51 @@ function readIndicatorPoints(
   return { byCode, lastupdated: null };
 }
 
+/** Look back far enough to skip a trailing null year (e.g. IT.NET.USER.ZS 2025). */
+const OVERVIEW_MRV = 8;
+const OVERVIEW_BUNDLE_PER_PAGE = 10000;
+
 /**
  * One World Development Indicators call for every overview series.
  * Thirteen separate country/all requests, each allowed to retry for ~11s,
  * were the cold-load path that ran past a minute.
+ * mrv>1 lets us keep the latest non-null year when the newest observation is empty.
  */
 async function fetchOverviewIndicatorBundle(): Promise<{
   byCode: Partial<Record<WorldBankIndicatorCode, Record<string, IndicatorPoint>>>;
   lastupdated: string | null;
 } | null> {
   const codes = OVERVIEW_BATCH_CODES;
-  const url = `${WORLD_BANK_BASE}/country/all/indicator/${codes.join(';')}?source=2&format=json&mrv=1&per_page=8000`;
-  const res = await fetch(url, { signal: AbortSignal.timeout(6_000) });
-  if (!res.ok) return null;
-  const payload = (await res.json()) as [
-    (WorldBankPageMeta & { message?: unknown }) | undefined,
-    WorldBankIndicatorRow[] | undefined,
-  ];
-  if (!Array.isArray(payload) || !Array.isArray(payload[1])) return null;
-  if (payload[0] && 'message' in (payload[0] as object) && (payload[0] as { message?: unknown }).message) {
-    return null;
-  }
   const allowed = new Set<string>(codes);
-  const parsed = readIndicatorPoints(payload[1], allowed);
+  const rows: WorldBankIndicatorRow[] = [];
+  let lastupdated: string | null = null;
+  let page = 1;
+  let pages = 1;
+
+  while (page <= pages && page <= 6) {
+    const url = `${WORLD_BANK_BASE}/country/all/indicator/${codes.join(';')}?source=2&format=json&mrv=${OVERVIEW_MRV}&per_page=${OVERVIEW_BUNDLE_PER_PAGE}&page=${page}`;
+    const res = await fetch(url, { signal: AbortSignal.timeout(12_000) });
+    if (!res.ok) return null;
+    const payload = (await res.json()) as [
+      (WorldBankPageMeta & { message?: unknown }) | undefined,
+      WorldBankIndicatorRow[] | undefined,
+    ];
+    if (!Array.isArray(payload) || !Array.isArray(payload[1])) return null;
+    if (payload[0] && 'message' in (payload[0] as object) && (payload[0] as { message?: unknown }).message) {
+      return null;
+    }
+    if (payload[0]?.lastupdated) lastupdated = payload[0].lastupdated;
+    const reportedPages = typeof payload[0]?.pages === 'number' && payload[0].pages > 0 ? payload[0].pages : 1;
+    pages = reportedPages;
+    rows.push(...payload[1]);
+    if (payload[1].length === 0) break;
+    page += 1;
+  }
+
+  const parsed = readIndicatorPoints(rows, allowed);
   const populated = codes.filter((code) => Object.keys(parsed.byCode[code] ?? {}).length > 0);
   if (populated.length < codes.length - 2) return null;
-  return { byCode: parsed.byCode, lastupdated: payload[0]?.lastupdated ?? null };
+  return { byCode: parsed.byCode, lastupdated };
 }
 
 async function fetchLatestIndicatorPoints(
@@ -644,18 +663,31 @@ async function fetchLatestIndicatorPoints(
 ): Promise<Partial<Record<WorldBankIndicatorCode, Record<string, IndicatorPoint>>>> {
   const byCode: Partial<Record<WorldBankIndicatorCode, Record<string, IndicatorPoint>>> = {};
   await runWithConcurrency(codes, codes.length, async (code) => {
-    const cacheKey = `${code}:1`;
+    const cacheKey = `${code}:${OVERVIEW_MRV}`;
     const cached = wbIndicatorSeriesCache.get(cacheKey);
     if (!bypassCache && cached && Date.now() - cached.ts < WB_INDICATOR_CACHE_TTL_MS) {
       byCode[code] = cached.points;
       return;
     }
-    const url = `${WORLD_BANK_BASE}/country/all/indicator/${code}?format=json&mrv=1&per_page=500`;
     try {
-      const res = await fetch(url, { signal: AbortSignal.timeout(4_000) });
-      if (!res.ok) return;
-      const payload = (await res.json()) as [WorldBankPageMeta?, WorldBankIndicatorRow[]?];
-      const rows = Array.isArray(payload?.[1]) ? payload[1] : [];
+      const rows: WorldBankIndicatorRow[] = [];
+      let lastupdated: string | null = null;
+      let page = 1;
+      let pages = 1;
+      while (page <= pages && page <= 8) {
+        const url = `${WORLD_BANK_BASE}/country/all/indicator/${code}?format=json&mrv=${OVERVIEW_MRV}&per_page=1000&page=${page}`;
+        const res = await fetch(url, { signal: AbortSignal.timeout(8_000) });
+        if (!res.ok) return;
+        const payload = (await res.json()) as [WorldBankPageMeta?, WorldBankIndicatorRow[]?];
+        const pageRows = Array.isArray(payload?.[1]) ? payload[1] : [];
+        if (payload?.[0]?.lastupdated) lastupdated = payload[0].lastupdated;
+        const reportedPages =
+          typeof payload?.[0]?.pages === 'number' && payload[0].pages > 0 ? payload[0].pages : 1;
+        pages = reportedPages;
+        rows.push(...pageRows);
+        if (pageRows.length === 0) break;
+        page += 1;
+      }
       const parsed = readIndicatorPoints(
         rows.map((row) => ({ ...row, indicator: row.indicator ?? { id: code } })),
         new Set([code])
@@ -665,7 +697,7 @@ async function fetchLatestIndicatorPoints(
       byCode[code] = points;
       wbIndicatorSeriesCache.set(cacheKey, {
         points,
-        lastupdated: payload?.[0]?.lastupdated ?? null,
+        lastupdated,
         ts: Date.now(),
       });
     } catch {
@@ -725,7 +757,7 @@ export async function fetchOverviewMetricsBatch(
   catalogUpdated: string | null;
   failedCodes: WorldBankIndicatorCode[];
 }> {
-  const cacheKey = 'wb_overview_batch_v6';
+  const cacheKey = 'wb_overview_batch_v7';
   if (!forceRefresh) {
     const cached = readCache<{
       metricsByIso3: Record<string, CountryOverviewMetrics>;
@@ -1562,7 +1594,7 @@ export async function fetchCountryRadioStations(
 ): Promise<CountryRadioPayload> {
   const iso2 = country.cca2.toUpperCase();
   const iso3 = country.cca3.toUpperCase();
-  const cacheKey = `radio_stations_v4_${iso3 || iso2}`;
+  const cacheKey = `radio_stations_v5_${iso3 || iso2}`;
 
   if (!forceRefresh) {
     const cached = readCache<CountryRadioPayload>(cacheKey, RADIO_STATIONS_CLIENT_TTL_MS);

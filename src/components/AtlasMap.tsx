@@ -347,6 +347,8 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
         }
       : { width: 1440, height: 860 }
   );
+  const [viewportReady, setViewportReady] = useState(false);
+  const [polygonLayerVisible, setPolygonLayerVisible] = useState(false);
 
   // 2D camera state (pan in px relative to default centered projection + zoom multiplier)
   const [zoom2d, setZoom2d] = useState(1);
@@ -617,6 +619,7 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
     const measure = () => {
       const rect = el.getBoundingClientRect();
       if (rect.width > 0 && rect.height > 0) {
+        setViewportReady(true);
         setSize((prev) =>
           Math.abs(prev.width - rect.width) < 0.5 && Math.abs(prev.height - rect.height) < 0.5
             ? prev
@@ -1950,9 +1953,22 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
       assemblyActive ||
       solarIntroActive);
 
+  const mapGeometryReady = Boolean(features) && viewportReady && size.width > 0 && size.height > 0;
+  const projectionReady =
+    mapGeometryReady && (projectionMode !== '3d' || webglFallback || threeReady || solarIntroActive);
+
+  useEffect(() => {
+    if (!projectionReady) {
+      setPolygonLayerVisible(false);
+      return;
+    }
+    const frame = window.requestAnimationFrame(() => setPolygonLayerVisible(true));
+    return () => window.cancelAnimationFrame(frame);
+  }, [projectionReady]);
+
   // Precompute SVG paths for countries
   const renderedFeatures = useMemo(() => {
-    if (!features) return [];
+    if (!features || !viewportReady) return [];
     const sourceList = useMotionLod3d ? simplifiedMorphFeatures : features.features;
     return sourceList
       .map((f) => {
@@ -1968,7 +1984,7 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
         };
       })
       .filter((item): item is NonNullable<typeof item> => item !== null);
-  }, [features, simplifiedMorphFeatures, useMotionLod3d, pathGen]);
+  }, [features, simplifiedMorphFeatures, useMotionLod3d, pathGen, viewportReady]);
 
   // Project global & regional small/island nation pins with C² smooth 3D horizon attenuation
   const renderedPins = useMemo(() => {
@@ -2973,7 +2989,10 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
   const countryPolygonsLayer = useMemo(() => {
     const hasSelection = Boolean(selectedIso3);
     return (
-      <g>
+      <g
+        opacity={polygonLayerVisible ? 1 : 0}
+        style={{ transition: 'opacity 280ms ease-out' }}
+      >
         {renderedFeatures.map((feat) => {
           const country = countriesByCcn3[feat.ccn3];
           const isInteractive = Boolean(country && matchesRegionFocus(country, regionFocus, 'All'));
@@ -3188,6 +3207,7 @@ export const AtlasMap = forwardRef<AtlasMapHandle, AtlasMapProps>(function Atlas
     updateCountryHover,
     handleCountryClick,
     useThreeGlobe,
+    polygonLayerVisible,
   ]);
 
   const mapStyleProfile = useMemo(

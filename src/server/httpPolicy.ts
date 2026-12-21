@@ -73,5 +73,6 @@ export function publicCacheSeconds(pathname: string): number {
   if (pathname.startsWith('/api/radio/stations')) return 15 * 60;
   if (pathname.startsWith('/api/public-places')) return 30 * 60;
   if (pathname.startsWith('/api/encyclopedia-reader')) return 6 * 60 * 60;
+  if (pathname.startsWith('/api/fx-rates')) return 30 * 60;
   return 0;
 }
