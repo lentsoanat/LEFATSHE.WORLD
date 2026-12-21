@@ -1,4 +1,5 @@
 import type { RadioStation } from '../types/atlas.ts';
+import { selectedCountryAliases, stationIndicatesForeignCountry } from './radioCountryFilter.ts';
 
 export interface RawRadioBrowserStation {
   stationuuid?: string;
@@ -130,6 +131,123 @@ function cleanTags(rawTags: string | undefined): string[] {
   return out;
 }
 
+const GEO_OR_GENERIC_TAGS = new Set([
+  'music',
+  'radio',
+  'fm',
+  'am',
+  'online',
+  'live',
+  'various',
+  'misc',
+  'general',
+  'africa',
+  'african',
+]);
+
+function classicalSupportedByStation(name: string, tags: string[]): boolean {
+  const supportHay = `${name} ${tags.filter((tag) => !/^classical$/i.test(tag)).join(' ')}`.toLowerCase();
+  return /\b(classical|orchestra|symphony|opera|baroque|philharmonic|chamber music|concerto|classic fm)\b/.test(
+    supportHay
+  );
+}
+
+/**
+ * Keep genre tags only when the station name or remaining tags actually support them.
+ * Radio Browser often stamps unrelated streams as "Classical".
+ */
+export function sanitizeRadioGenreTags(
+  name: string,
+  tags: string[],
+  iso2 = '',
+  countryName = ''
+): string[] {
+  const aliases = new Set(selectedCountryAliases(iso2, countryName));
+  const kept: string[] = [];
+  for (const tag of tags) {
+    const key = tag.trim().toLowerCase();
+    if (!key || GEO_OR_GENERIC_TAGS.has(key) || aliases.has(key)) continue;
+    if (key === 'classical' && !classicalSupportedByStation(name, tags)) continue;
+    kept.push(tag);
+  }
+  return kept;
+}
+
+export function compactStationNameKey(rawName: string, countryName = ''): string {
+  let key = normalizeStationNameKey(rawName);
+  const country = countryName.trim().toLowerCase();
+  if (country) {
+    key = key.replace(new RegExp(`\\b${country.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'g'), ' ');
+  }
+  return key
+    .replace(/\b(fm|am|radio|station)\b/g, ' ')
+    .replace(/\s+/g, '')
+    .trim();
+}
+
+export function streamHostKey(streamUrl: string): string {
+  try {
+    return new URL(streamUrl).hostname.toLowerCase().replace(/^www\./, '');
+  } catch {
+    return '';
+  }
+}
+
+function levenshteinDistance(a: string, b: string): number {
+  if (a === b) return 0;
+  if (!a.length) return b.length;
+  if (!b.length) return a.length;
+  const prev = Array.from({ length: b.length + 1 }, (_, i) => i);
+  for (let i = 1; i <= a.length; i++) {
+    let last = i - 1;
+    prev[0] = i;
+    for (let j = 1; j <= b.length; j++) {
+      const next = a[i - 1] === b[j - 1] ? last : Math.min(last, prev[j], prev[j - 1]) + 1;
+      last = prev[j];
+      prev[j] = next;
+    }
+  }
+  return prev[b.length];
+}
+
+export function stationsAreNearDuplicates(
+  a: Pick<RadioStation, 'name' | 'streamUrl'>,
+  b: Pick<RadioStation, 'name' | 'streamUrl'>,
+  countryName = ''
+): boolean {
+  const nameA = normalizeStationNameKey(a.name);
+  const nameB = normalizeStationNameKey(b.name);
+  if (nameA && nameA === nameB) return true;
+
+  const compactA = compactStationNameKey(a.name, countryName);
+  const compactB = compactStationNameKey(b.name, countryName);
+  if (compactA && compactA === compactB) return true;
+
+  const minLen = Math.min(compactA.length, compactB.length);
+  const distance = compactA && compactB ? levenshteinDistance(compactA, compactB) : 99;
+  if (minLen >= 6 && distance <= 2) return true;
+
+  const hostA = streamHostKey(a.streamUrl);
+  const hostB = streamHostKey(b.streamUrl);
+  if (hostA && hostA === hostB && minLen >= 5) {
+    if (compactA.includes(compactB) || compactB.includes(compactA)) return true;
+    if (distance <= 3) return true;
+  }
+  return false;
+}
+
+export function stationBelongsToSelectedCountry(
+  raw: RawRadioBrowserStation,
+  iso2: string,
+  countryName: string
+): boolean {
+  const selected = iso2.trim().toUpperCase();
+  const code = (raw.countrycode || '').trim().toUpperCase();
+  if (selected && code && code !== selected) return false;
+  if (stationIndicatesForeignCountry(raw, selected, countryName)) return false;
+  return true;
+}
+
 function cleanDisplayName(rawName: string): string {
   return rawName
     .replace(/[\r\n\t]+/g, ' ')
@@ -220,6 +338,7 @@ export function rankAndSelectTopStations(
     const resolvedUrl = (raw.url_resolved || raw.url || '').trim();
     if (!isSafeRadioStreamUrl(resolvedUrl)) continue;
     if (!isBrowserPlayableCodec(raw.codec, resolvedUrl, raw.hls)) continue;
+    if (!stationBelongsToSelectedCountry(raw, iso2, options.countryName)) continue;
 
     const urlKey = resolvedUrl.toLowerCase();
     if (seenUrls.has(urlKey)) continue;
@@ -264,7 +383,7 @@ export function rankAndSelectTopStations(
         language,
         codec,
         bitrateKbps: bitrate,
-        tags: cleanTags(raw.tags),
+        tags: sanitizeRadioGenreTags(name, cleanTags(raw.tags), iso2, options.countryName),
         votes: typeof raw.votes === 'number' && Number.isFinite(raw.votes) ? raw.votes : 0,
         clickCount:
           typeof raw.clickcount === 'number' && Number.isFinite(raw.clickcount) ? raw.clickcount : 0,
@@ -276,12 +395,12 @@ export function rankAndSelectTopStations(
 
   scored.sort((a, b) => b.score - a.score);
 
-  // Deduplicate broadcasters with identical normalized station names, keeping the highest-scored stream
+  // Deduplicate identical names and near-duplicates (similar names, or same stream host).
   const chosen: RadioStation[] = [];
-  const seenNames = new Set<string>();
   for (const item of scored) {
-    if (seenNames.has(item.nameKey)) continue;
-    seenNames.add(item.nameKey);
+    if (chosen.some((kept) => stationsAreNearDuplicates(kept, item.station, options.countryName))) {
+      continue;
+    }
     chosen.push({
       ...item.station,
       rank: chosen.length + 1,
@@ -310,10 +429,12 @@ export function mergeWithCuratedStations(
     const uKey = st.streamUrl.trim().toLowerCase();
     const nKey = normalizeStationNameKey(st.name) || uKey;
     if (seenUrls.has(uKey) || seenNames.has(nKey)) continue;
+    if (out.some((kept) => stationsAreNearDuplicates(kept, st, st.countryName))) continue;
     seenUrls.add(uKey);
     seenNames.add(nKey);
     out.push({
       ...st,
+      tags: sanitizeRadioGenreTags(st.name, st.tags, st.countryCode, st.countryName),
       rank: out.length + 1,
     });
     if (out.length >= cap) break;
@@ -335,8 +456,14 @@ export function resolvePlaybackUrl(station: Pick<RadioStation, 'streamUrl' | 'ne
 
 export function formatRadioStationMeta(station: RadioStation): string {
   const parts: string[] = [];
-  if (station.tags.length > 0) {
-    parts.push(station.tags.slice(0, 2).join(' / '));
+  const genreTags = sanitizeRadioGenreTags(
+    station.name,
+    station.tags,
+    station.countryCode,
+    station.countryName
+  );
+  if (genreTags.length > 0) {
+    parts.push(genreTags.slice(0, 2).join(' / '));
   }
   if (station.state) {
     parts.push(station.state);

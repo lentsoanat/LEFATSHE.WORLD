@@ -3747,7 +3747,7 @@ export async function createExpressApp(options?: {
       return;
     }
 
-    const cacheKey = `${iso2 || 'XX'}:${iso3 || countryName.toLowerCase()}`;
+    const cacheKey = `v2:${iso2 || 'XX'}:${iso3 || countryName.toLowerCase()}`;
     const cached = radioStationsCache.get(cacheKey);
     if (!force && cached && Date.now() - cached.ts < RADIO_STATIONS_TTL) {
       res.json(cached.data);
@@ -4200,7 +4200,7 @@ export async function createExpressApp(options?: {
     }
   });
 
-  // Live ECB foreign exchange rates (USD base) with 30-minute memory cache
+  // Live ECB foreign exchange rates (USD base). Revalidate at least daily, and every 30 minutes.
   let cachedFxPayload: {
     base: string;
     date: string;
@@ -4212,10 +4212,13 @@ export async function createExpressApp(options?: {
   app.get('/api/fx-rates', async (req, res) => {
     const forceRefresh = req.query.refresh === '1';
     const FX_TTL_MS = 1000 * 60 * 30;
+    const FX_MAX_AGE_MS = 1000 * 60 * 60 * 24;
+    const cacheAgeMs = cachedFxPayload ? Date.now() - cachedFxPayload.fetchedAtMs : Number.POSITIVE_INFINITY;
     if (
       !forceRefresh &&
       cachedFxPayload &&
-      Date.now() - cachedFxPayload.fetchedAtMs < FX_TTL_MS
+      cacheAgeMs < FX_TTL_MS &&
+      cacheAgeMs < FX_MAX_AGE_MS
     ) {
       res.setHeader('Cache-Control', 'public, max-age=900');
       res.json({
@@ -4228,7 +4231,7 @@ export async function createExpressApp(options?: {
     }
 
     try {
-      const upstream = await fetch('https://api.frankfurter.app/latest?from=USD', {
+      const upstream = await fetch('https://api.frankfurter.dev/v1/latest?from=USD', {
         signal: AbortSignal.timeout(5000),
         headers: { Accept: 'application/json' },
       });

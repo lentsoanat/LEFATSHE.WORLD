@@ -12,6 +12,8 @@ import {
   normalizeStationNameKey,
   rankAndSelectTopStations,
   resolvePlaybackUrl,
+  sanitizeRadioGenreTags,
+  stationsAreNearDuplicates,
   type RawRadioBrowserStation,
 } from './radioStations.ts';
 
@@ -44,6 +46,102 @@ test('isBrowserPlayableCodec accepts MP3/AAC/OGG/OPUS and rejects HLS/playlists/
   assert.equal(isBrowserPlayableCodec('MP3', 'https://radio.example.com/listen.pls', 0), false);
   assert.equal(isBrowserPlayableCodec('WMA', 'https://radio.example.com/live.wma', 0), false);
   assert.equal(isBrowserPlayableCodec('FLV', 'https://radio.example.com/live', 0), false);
+});
+
+test('rankAndSelectTopStations keeps the selected country, drops foreign names, and collapses near-duplicates', () => {
+  const raw: RawRadioBrowserStation[] = [
+    {
+      stationuuid: 'ke-kiss-a',
+      name: 'Kiss FM 100',
+      url_resolved: 'https://atunwadigital.streamguys1.com/kiss100fm',
+      countrycode: 'KE',
+      codec: 'MP3',
+      lastcheckok: 1,
+      clickcount: 4000,
+      tags: 'rap,hiphop',
+    },
+    {
+      stationuuid: 'ke-kiss-b',
+      name: 'Kiss 100 Kenya',
+      url_resolved: 'https://kiss100fm-atunwadigital.streamguys1.com/kiss100fm',
+      countrycode: 'KE',
+      codec: 'MP3',
+      lastcheckok: 1,
+      clickcount: 1800,
+      tags: 'africa,kenya',
+    },
+    {
+      stationuuid: 'ke-ghetto-a',
+      name: 'GHETTOO KENYA',
+      url_resolved: 'http://stream.zeno.fm/cs4q33arb2zuv',
+      countrycode: 'KE',
+      codec: 'MP3',
+      lastcheckok: 1,
+      clickcount: 900,
+      tags: 'classical',
+    },
+    {
+      stationuuid: 'ke-ghetto-b',
+      name: 'GHETTOKE KENYA',
+      url_resolved: 'http://stream-47.zeno.fm/gf58b0pt5x8uv',
+      countrycode: 'KE',
+      codec: 'MP3',
+      lastcheckok: 1,
+      clickcount: 800,
+      tags: 'classical',
+    },
+    {
+      stationuuid: 'jm-irie',
+      name: 'IRIE FM JAMAICA',
+      url_resolved: 'http://stream.zeno.fm/6zszyw9tarzuv',
+      countrycode: 'KE',
+      country: 'Kenya',
+      codec: 'MP3',
+      lastcheckok: 1,
+      clickcount: 5000,
+      tags: 'classical',
+    },
+    {
+      stationuuid: 'jm-real',
+      name: 'Irie FM',
+      url_resolved: 'https://radio.example.jm/irie.mp3',
+      countrycode: 'JM',
+      codec: 'MP3',
+      lastcheckok: 1,
+      clickcount: 6000,
+      tags: 'reggae',
+    },
+    {
+      stationuuid: 'ke-kbc',
+      name: 'KBC',
+      url_resolved: 'https://stream.example.ke/kbc.mp3',
+      countrycode: 'KE',
+      codec: 'MP3',
+      lastcheckok: 1,
+      clickcount: 2200,
+      tags: 'classical',
+    },
+  ];
+
+  const ranked = rankAndSelectTopStations(raw, { iso2: 'KE', countryName: 'Kenya', limit: 20 });
+  const names = ranked.map((s) => s.name);
+  assert.equal(names.includes('IRIE FM JAMAICA'), false);
+  assert.equal(names.includes('Irie FM'), false);
+  assert.equal(names.filter((n) => /ghetto/i.test(n)).length, 1);
+  assert.equal(names.filter((n) => /kiss/i.test(n)).length, 1);
+  const kbc = ranked.find((s) => s.name === 'KBC');
+  assert.ok(kbc);
+  assert.deepEqual(kbc.tags, []);
+  assert.equal(formatRadioStationMeta(kbc).includes('Classical'), false);
+  assert.equal(sanitizeRadioGenreTags('Classic FM UK', ['Classical', 'Culture'], 'GB', 'United Kingdom').includes('Classical'), true);
+  assert.equal(
+    stationsAreNearDuplicates(
+      { name: 'GHETTOO KENYA', streamUrl: 'http://stream.zeno.fm/a' },
+      { name: 'GHETTOKE KENYA', streamUrl: 'http://stream-47.zeno.fm/b' },
+      'Kenya'
+    ),
+    true
+  );
 });
 
 test('normalizeStationNameKey collapses bitrate and stream format suffixes', () => {

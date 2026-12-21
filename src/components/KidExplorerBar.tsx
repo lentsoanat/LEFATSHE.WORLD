@@ -540,7 +540,7 @@ export function KidExplorerBar({
                   <span className="truncate font-display text-xs font-extrabold text-slate-950 dark:text-white sm:text-sm">
                     {rank.title}
                   </span>
-                  <span className="font-mono text-[11px] font-bold text-amber-700 dark:text-amber-300 tabular-nums shrink-0">
+                  <span className="font-display text-[11px] font-bold text-amber-700 dark:text-amber-300 tabular-nums shrink-0">
                     {stamps.length} {stamps.length === 1 ? 'Stamp' : 'Stamps'}
                   </span>
                 </div>

@@ -154,7 +154,7 @@ export async function fetchUsdRate(currency: string): Promise<{ date: string; pe
   const code = currency.trim().toUpperCase();
   if (!/^[A-Z]{3}$/.test(code) || code === 'USD') return null;
   try {
-    const res = await fetch(`https://api.frankfurter.app/latest?from=USD&to=${code}`, {
+    const res = await fetch(`https://api.frankfurter.dev/v1/latest?from=USD&to=${code}`, {
       signal: AbortSignal.timeout(5000),
       headers: { Accept: 'application/json' },
     });

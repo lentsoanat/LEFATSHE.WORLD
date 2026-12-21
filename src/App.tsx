@@ -1428,8 +1428,8 @@ export default function App() {
       setLoadingAiIso3((prev) => ({ ...prev, [upper]: true }));
       setAiErrorByIso3((prev) => ({ ...prev, [upper]: null }));
       const internetPct =
-        overviewByIso3[upper]?.internetUsers?.value ??
         indicatorsByIso3[upper]?.['IT.NET.USER.ZS']?.latest?.value ??
+        overviewByIso3[upper]?.internetUsers?.value ??
         null;
       try {
         const data = await fetchCountryAiIntelligence({

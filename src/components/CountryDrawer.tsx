@@ -1455,8 +1455,10 @@ export function CountryDrawer({
             {(() => {
               const aiBaseline = AI_READINESS_BASELINES[country.cca3] ?? null;
               const readinessScore = aiIntel?.readinessIndex ?? aiBaseline?.readinessIndex ?? null;
-              const internetUsersPct =
-                overview?.internetUsers?.value ?? aiIntel?.infrastructureScore ?? null;
+              const internetPoint =
+                indicators?.['IT.NET.USER.ZS']?.latest ?? overview?.internetUsers ?? null;
+              const internetUsersPct = internetPoint?.value ?? null;
+              const internetUsersYear = internetPoint?.year ?? null;
               const sentimentLabel = trendsData?.overallSentiment ?? null;
               const topTopics = (trendsData?.topics ?? []).slice(0, 3);
               return (
@@ -1521,6 +1523,11 @@ export function CountryDrawer({
                       <motion.div layout="position" className="mt-0.5 font-mono text-sm font-bold text-cyan-700 dark:text-cyan-300 tabular-nums">
                         {internetUsersPct !== null ? `${internetUsersPct.toFixed(1)}%` : DATA_NA_LABEL}
                       </motion.div>
+                      {internetUsersYear !== null && (
+                        <motion.div layout="position" className="text-[10px] text-slate-500 dark:text-slate-400">
+                          {internetUsersYear}
+                        </motion.div>
+                      )}
                     </motion.div>
                     <motion.div
                       layout

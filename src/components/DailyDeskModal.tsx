@@ -647,7 +647,7 @@ export const DailyDeskModal: React.FC<DailyDeskModalProps> = ({
                         </h3>
                         <p className="text-xs text-slate-500 dark:text-slate-400 tabular-nums">
                           {fxSnapshot?.source === 'ecb-live'
-                            ? `European Central Bank rates · ${fxSnapshot.date}`
+                            ? `ECB reference rates as of ${fxSnapshot.date}`
                             : fxLoading
                             ? 'Fetching live ECB exchange rates…'
                             : 'Reference rates (offline mode)'}
